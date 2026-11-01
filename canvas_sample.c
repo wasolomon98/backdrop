@@ -5,13 +5,14 @@
  * A test tool for the sheet, not a program of the book. It maps the sigl canvas at PATH and reads
  * the whole picture again and again, with no regard for the writer, until the canvas's seq reaches
  * LAST_SEQ (or 20 seconds pass). A picture is torn if it holds less than half the ink (pixels with
- * a red channel under 200: every shape's strong line, never the ground) of the fullest picture seen.
- * A writer that draws in place shows the bare ground to a reader that comes between the ground and
- * the shapes; one that publishes whole pictures never does. The first frame published is where
- * counting starts: a canvas that is still zeros is not torn, just not started.
+ * a red channel under 200: every shape's strong line, never the ground) of the fullest picture
+ * seen. A writer that draws in place shows the bare ground to a reader that comes between the
+ * ground and the shapes; one that publishes whole pictures never does. The first frame published is
+ * where counting starts: a canvas that is still zeros is not torn, just not started.
  *
  * Prints "samples N torn M" on stdout. Exit 0 if it ran, 1 if it could not open the canvas.
- * Assumes: sigl (sigl_shm_open, sigl_shm_seq); the canvas is the XRGB the shared canvas always is. */
+ * Assumes: sigl (sigl_shm_open, sigl_shm_seq); the canvas is the XRGB the shared canvas always
+ * is. */
 #include "sigl.h"
 
 #include <stdio.h>
@@ -36,7 +37,10 @@ int main(int argc, char **argv)
     if (argc != 3) { fprintf(stderr, "usage: canvas_sample PATH LAST_SEQ\n"); return 1; }
     char *end;
     unsigned long last = strtoul(argv[2], &end, 10);
-    if (*argv[2] == '\0' || *end) { fprintf(stderr, "canvas_sample: LAST_SEQ is not a number: '%s'\n", argv[2]); return 1; }
+    if (*argv[2] == '\0' || *end) {
+        fprintf(stderr, "canvas_sample: LAST_SEQ is not a number: '%s'\n", argv[2]);
+        return 1;
+    }
     sigl_shm *c = sigl_shm_open(argv[1]);
     if (!c) { perror("canvas_sample: cannot open the canvas"); return 1; }
 

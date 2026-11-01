@@ -1,5 +1,5 @@
-/* backdrop.c -- print one frame of the animated sacred-geometry backdrop as a binary PPM (P6),
- * or run the animation into a surface at a rate.
+/* backdrop.c -- print one frame of the animated sacred-geometry backdrop as a binary PPM (P6), or
+ * run the animation into a surface at a rate.
  *
  * A source (CONTRACT 12): flags only, nothing on stdin, one picture on stdout. The frame is a
  * function of the seed, the frame number and the loop length alone (scene.h), so the same flags
@@ -14,13 +14,13 @@
  * order. A frame is drawn off to the side, in a canvas of our own, and copied into the surface in
  * one go: the surface's pixels are what a presenter reads at any moment, and drawing in place would
  * show it the ground alone (the ground goes down first, the shapes after) whenever it came between.
- * Writing a picture to a wallpaper file, and telling the desktop about it, is still the
- * shell's job (backdrop.sh).
+ * Writing a picture to a wallpaper file, and telling the desktop about it, is still the shell's job
+ * (backdrop.sh).
  *
- * Assumes POSIX.1-2008 (built with -D_POSIX_C_SOURCE=200809L) for what the portability layer does not
- * provide yet (C.md G10): signal (a stop request on SIGINT and SIGTERM), clock_gettime and
- * clock_nanosleep (CLOCK_MONOTONIC, TIMER_ABSTIME, for the frame clock), strdup (the canvas path) and
- * stat (the canvas inode). */
+ * Assumes POSIX.1-2008 (built with -D_POSIX_C_SOURCE=200809L) for what the portability layer does
+ * not provide yet (C.md G10): signal (a stop request on SIGINT and SIGTERM), clock_gettime and
+ * clock_nanosleep (CLOCK_MONOTONIC, TIMER_ABSTIME, for the frame clock), strdup (the canvas path)
+ * and stat (the canvas inode). */
 #include "scene.h"
 #include "sigl.h"
 
@@ -40,7 +40,8 @@
 
 static void usage(FILE *to)
 {
-    fprintf(to, "usage: " PROG " [-S SEED] [-n FRAME] [-p PERIOD] [-s WxH] [-o HINT] [-r RATE] [-c COUNT]\n"
+    fprintf(to, "usage: " PROG " [-S SEED] [-n FRAME] [-p PERIOD] [-s WxH]"
+                " [-o HINT] [-r RATE] [-c COUNT]\n"
                 "       " PROG " --help\n");
 }
 
@@ -50,7 +51,8 @@ static int refuse(const char *what, const char *got)
     return 1;
 }
 
-/* A whole non-negative decimal number, or refuses. No sign, no spaces, no trailing text, no overflow. */
+/* A whole non-negative decimal number, or refuses. No sign,
+ * no spaces, no trailing text, no overflow. */
 static int parse_count(const char *s, unsigned long long max, unsigned long long *out)
 {
     if (!*s || *s < '0' || *s > '9') return 0;
@@ -83,7 +85,8 @@ static volatile sig_atomic_t stop;            /* SIGINT or SIGTERM: finish the f
 static void on_stop(int sig) { (void)sig; stop = 1; }
 
 /* The inode behind the canvas file, 0 for no file (or no canvas: path NULL). frame replaces the
- * canvas by rename, so a changed inode means our mapping is the orphan and the screen shows another file. */
+ * canvas by rename, so a changed inode means our mapping is the orphan and the screen shows another
+ * file. */
 static ino_t canvas_inode(const char *path)
 {
     struct stat st;
@@ -91,7 +94,8 @@ static ino_t canvas_inode(const char *path)
 }
 
 /* Copies the finished picture into the surface's canvas, row by row: the one step a reader of the
- * surface can catch half done, and then it sees two whole pictures, a frame apart, never a bare ground. */
+ * surface can catch half done, and then it sees two whole pictures, a frame apart, never a bare
+ * ground. */
 static void publish(sigl_fb *canvas, const sigl_fb *picture)
 {
     for (int y = 0; y < canvas->h; y++)
@@ -112,37 +116,73 @@ int main(int argc, char **argv)
     int w = 1920, h = 1200;
 
     int i = 1;
-    for (; i < argc && argv[i][0] == '-' && !(argv[i][1] >= '0' && argv[i][1] <= '9') && argv[i][1] != '.'; i++) {
+    for (; i < argc && argv[i][0] == '-' && !(argv[i][1] >= '0' && argv[i][1] <= '9')
+         && argv[i][1] != '.'; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(stdout); return 0; }
-        if (strlen(a) != 2 || !strchr("Snpsorc", a[1])) { fprintf(stderr, PROG ": unknown flag '%s'\n", a); usage(stderr); return 1; }
-        if (i + 1 >= argc) { fprintf(stderr, PROG ": %s needs a value\n", a); usage(stderr); return 1; }
+        if (strlen(a) != 2 || !strchr("Snpsorc", a[1])) {
+            fprintf(stderr, PROG ": unknown flag '%s'\n", a);
+            usage(stderr);
+            return 1;
+        }
+        if (i + 1 >= argc) {
+            fprintf(stderr, PROG ": %s needs a value\n", a);
+            usage(stderr);
+            return 1;
+        }
         const char *v = argv[++i];
         switch (a[1]) {
-        case 'S': if (!parse_count(v, ULLONG_MAX, &seed)) return refuse("seed is not a whole number", v); break;
-        case 'n': if (!parse_count(v, LONG_MAX / 2, &frame_no)) return refuse("frame is not a whole number", v); break;
-        case 'p': if (!parse_count(v, 1000000000ULL, &period) || period == 0) return refuse("period is not a whole number of frames, 1 or more", v); break;
-        case 's': if (!parse_size(v, &w, &h)) return refuse("size is not WxH, each 16 to 8192", v); break;
-        case 'o': if (strncmp(v, "ppm:", 4) && strncmp(v, "shm:", 4)) return refuse("surface is not ppm:PATH, ppm:- or shm:[PATH]", v);
-                  hint = v; break;
-        case 'r': if (!parse_count(v, RATE_MAX, &rate) || rate == 0) return refuse("rate is not a whole number of frames a second, 1 to 240", v); break;
-        case 'c': if (!parse_count(v, LONG_MAX / 2, &count) || count == 0) return refuse("count is not a whole number of frames, 1 or more", v); break;
+        case 'S':
+            if (!parse_count(v, ULLONG_MAX, &seed)) return refuse("seed is not a whole number", v);
+            break;
+        case 'n':
+            if (!parse_count(v, LONG_MAX / 2, &frame_no))
+                return refuse("frame is not a whole number", v);
+            break;
+        case 'p':
+            if (!parse_count(v, 1000000000ULL, &period) || period == 0)
+                return refuse("period is not a whole number of frames, 1 or more", v);
+            break;
+        case 's':
+            if (!parse_size(v, &w, &h)) return refuse("size is not WxH, each 16 to 8192", v);
+            break;
+        case 'o':
+            if (strncmp(v, "ppm:", 4) && strncmp(v, "shm:", 4))
+                return refuse("surface is not ppm:PATH, ppm:- or shm:[PATH]", v);
+            hint = v;
+            break;
+        case 'r':
+            if (!parse_count(v, RATE_MAX, &rate) || rate == 0)
+                return refuse("rate is not a whole number of frames a second, 1 to 240", v);
+            break;
+        case 'c':
+            if (!parse_count(v, LONG_MAX / 2, &count) || count == 0)
+                return refuse("count is not a whole number of frames, 1 or more", v);
+            break;
         }
     }
-    if (i < argc) { fprintf(stderr, PROG ": takes no operands, got '%s'\n", argv[i]); usage(stderr); return 1; }
+    if (i < argc) {
+        fprintf(stderr, PROG ": takes no operands, got '%s'\n", argv[i]);
+        usage(stderr);
+        return 1;
+    }
     if (count && !rate) { fprintf(stderr, PROG ": -c needs -r\n"); usage(stderr); return 1; }
 
     int rc = 0;
     sigl_surface *s = NULL;
-    sigl_fb *work = NULL;                              /* the frame in progress; the surface's size */
-    char *path = NULL;                                 /* the canvas file to watch, resolved once (sigl's default lives in a static buffer) */
-    struct timespec next, now, step = { .tv_sec = (time_t)(1 / (rate ? rate : 1)),
-                                        .tv_nsec = (long)(1000000000ULL / (rate ? rate : 1) % 1000000000ULL) };
+    sigl_fb *work = NULL;  /* the frame in progress; the surface's size */
+    /* the canvas file to watch, resolved once (sigl's default lives in a static buffer) */
+    char *path = NULL;
+    struct timespec next, now, step = {
+        .tv_sec = (time_t)(1 / (rate ? rate : 1)),
+        .tv_nsec = (long)(1000000000ULL / (rate ? rate : 1) % 1000000000ULL) };
 
-    if (strncmp(hint, "shm:", 4) == 0 && sigl_shm_path(hint + 4)) path = strdup(sigl_shm_path(hint + 4));
-    /* The inode BEFORE the open: frame replacing the canvas between the two leaves ino the old file's
-     * and the surface the new one's at worst, which the check at the top of the run loop catches. Taken
-     * after the open it could be the new file's while we map the old, and nothing would ever notice. */
+    if (strncmp(hint, "shm:", 4) == 0 && sigl_shm_path(hint + 4))
+        path = strdup(sigl_shm_path(hint + 4));
+    /* The inode BEFORE the open: frame replacing the canvas between the two leaves ino the old
+     * file's and the surface the new one's at worst, which the check at the top of the run loop
+     * catches. Taken after the open it could be the new file's while we map the old, and nothing
+     * would ever notice. */
     ino_t ino = canvas_inode(path);
     if (!(s = sigl_open(w, h, hint))) { rc = cannot("open the surface"); goto out; }
 
@@ -166,20 +206,26 @@ int main(int argc, char **argv)
             ino = now_ino;
         }
         sigl_fb *canvas = sigl_canvas(s);
-        if (!work || work->w != canvas->w || work->h != canvas->h) {   /* first frame, or a canvas of a new size */
+        if (!work || work->w != canvas->w || work->h != canvas->h) {
+            /* first frame, or a canvas of a new size */
             sigl_fb_free(work);
-            if (!(work = sigl_fb_alloc(canvas->w, canvas->h))) { rc = cannot("allocate a frame"); goto out; }
+            if (!(work = sigl_fb_alloc(canvas->w, canvas->h))) {
+                rc = cannot("allocate a frame");
+                goto out;
+            }
         }
         scene_draw_frame(work, (uint64_t)seed, (long)frame_no, (long)period);
         publish(canvas, work);
         if (sigl_present(s) != 0) { rc = cannot("write the picture"); goto out; }
         frame_no = (frame_no + 1) % period;            /* stays small forever */
-        if (count && ++done == count) break;           /* the last frame is not followed by a wait */
+        if (count && ++done == count) break;  /* the last frame is not followed by a wait */
         next.tv_nsec += step.tv_nsec; next.tv_sec += step.tv_sec;
         if (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
         clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec > next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec > next.tv_nsec)) next = now;
-        else while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR && !stop) ;
+        if (now.tv_sec > next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec > next.tv_nsec))
+            next = now;
+        else while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next,
+                                    NULL) == EINTR && !stop) ;
     }
 out:
     if (s) sigl_close(s);

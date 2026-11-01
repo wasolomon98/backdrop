@@ -73,7 +73,11 @@ int main(int argc, char **argv)
     int level = 0, i = 1;
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(stdout); return 0; }
-        if (strcmp(argv[i], "-z") != 0) { fprintf(stderr, PROG ": unknown flag '%s'\n", argv[i]); usage(stderr); return 1; }
+        if (strcmp(argv[i], "-z") != 0) {
+            fprintf(stderr, PROG ": unknown flag '%s'\n", argv[i]);
+            usage(stderr);
+            return 1;
+        }
         if (++i >= argc) { fprintf(stderr, PROG ": -z needs a value\n"); usage(stderr); return 1; }
         if (strlen(argv[i]) != 1 || argv[i][0] < '0' || argv[i][0] > '9') {
             fprintf(stderr, PROG ": level is not 0 to 9: '%s'\n", argv[i]);
@@ -81,15 +85,22 @@ int main(int argc, char **argv)
         }
         level = argv[i][0] - '0';
     }
-    if (i < argc) { fprintf(stderr, PROG ": takes no operands, got '%s'\n", argv[i]); usage(stderr); return 1; }
+    if (i < argc) {
+        fprintf(stderr, PROG ": takes no operands, got '%s'\n", argv[i]);
+        usage(stderr);
+        return 1;
+    }
 
-    if (getc(stdin) != 'P' || getc(stdin) != '6') return fail("input is not a P6 picture (no 'P6' magic)");
+    if (getc(stdin) != 'P' || getc(stdin) != '6')
+        return fail("input is not a P6 picture (no 'P6' magic)");
     long w = header_number(stdin), h = header_number(stdin), maxval = header_number(stdin);
     if (w < 1 || h < 1) return fail("header has no width and height");
-    if (w > SIZE_MAX_PX || h > SIZE_MAX_PX) return fail("picture is larger than 16384 pixels a side");
+    if (w > SIZE_MAX_PX || h > SIZE_MAX_PX)
+        return fail("picture is larger than 16384 pixels a side");
     if (maxval != 255) return fail("maxval is not 255 (only 8-bit pictures)");
     int sep = getc(stdin);
-    if (sep != ' ' && sep != '\t' && sep != '\n' && sep != '\r') return fail("header does not end in one white space byte");
+    if (sep != ' ' && sep != '\t' && sep != '\n' && sep != '\r')
+        return fail("header does not end in one white space byte");
 
     size_t row = (size_t)w * 3;
     size_t raw_len = (row + 1) * (size_t)h;
@@ -98,25 +109,37 @@ int main(int argc, char **argv)
     for (long y = 0; y < h; y++) {
         unsigned char *r = raw + (size_t)y * (row + 1);
         r[0] = 0;                                          // PNG filter type 0: none
-        if (fread(r + 1, 1, row, stdin) != row) { free(raw); return fail("body is shorter than the header says"); }
+        if (fread(r + 1, 1, row, stdin) != row) {
+            free(raw);
+            return fail("body is shorter than the header says");
+        }
     }
     if (getc(stdin) != EOF) { free(raw); return fail("bytes after the end of the picture"); }
 
     uLongf z_len = compressBound((uLong)raw_len);
     unsigned char *z = malloc(z_len);
     if (!z) { free(raw); return fail("out of memory"); }
-    if (compress2(z, &z_len, raw, (uLong)raw_len, level) != Z_OK) { free(raw); free(z); return fail("deflate failed"); }
+    if (compress2(z, &z_len, raw, (uLong)raw_len, level) != Z_OK) {
+        free(raw);
+        free(z);
+        return fail("deflate failed");
+    }
     free(raw);
 
     static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
     unsigned char ihdr[13];
     put32(ihdr, (unsigned long)w);
     put32(ihdr + 4, (unsigned long)h);
-    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;    // 8 bits, truecolour, deflate, adaptive filtering, no interlace
+    // 8 bits, truecolour, deflate, adaptive filtering, no interlace
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
     int ok = fwrite(sig, 1, 8, stdout) == 8 && write_chunk(stdout, "IHDR", ihdr, 13) &&
-             write_chunk(stdout, "IDAT", z, (unsigned long)z_len) && write_chunk(stdout, "IEND", NULL, 0) &&
+             write_chunk(stdout, "IDAT", z, (unsigned long)z_len) &&
+             write_chunk(stdout, "IEND", NULL, 0) &&
              fflush(stdout) == 0;
     free(z);
-    if (!ok) { fprintf(stderr, PROG ": cannot write the picture: %s\n", strerror(errno)); return 1; }
+    if (!ok) {
+        fprintf(stderr, PROG ": cannot write the picture: %s\n", strerror(errno));
+        return 1;
+    }
     return 0;
 }
