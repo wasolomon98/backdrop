@@ -19,7 +19,6 @@
  * other seed gives each shape its own starting turn and breath, a fixed function of the seed.
  * Assumes: see scene.h. Angles in radians, counter-clockwise, as in the maths; the canvas has y down. */
 #include "scene.h"
-#include "aa.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -143,25 +142,34 @@ static void draw_axes_and_dial(const struct view *v, double loop_pos)
 {
     sigl_fb *c = v->canvas;
     double u = v->unit, r = v->radius;
-    aa_draw_line(c, 0, v->cy, c->w, v->cy, u, 0x9a9aa8, 0.20, 0, 0);
-    aa_draw_line(c, v->cx, 0, v->cx, c->h, u, 0x9a9aa8, 0.20, 0, 0);
+    sigl_line_aa(c, 0, v->cy, c->w, v->cy, u, 0x9a9aa8, 0.20);
+    sigl_line_aa(c, v->cx, 0, v->cx, c->h, u, 0x9a9aa8, 0.20);
     for (int i = -12; i <= 12; i++) {                                      // ticks on both axes, every eighth of the radius
         if (i == 0) continue;
         double len = (i % 8 == 0) ? 9 * u : 4 * u;
         double off = r * i / 8.0;
-        aa_draw_line(c, v->cx + off, v->cy - len / 2, v->cx + off, v->cy + len / 2, u, 0x7a7a8c, 0.30, 0, 0);
-        aa_draw_line(c, v->cx - len / 2, v->cy + off, v->cx + len / 2, v->cy + off, u, 0x7a7a8c, 0.30, 0, 0);
+        sigl_line_aa(c, v->cx + off, v->cy - len / 2, v->cx + off, v->cy + len / 2, u, 0x7a7a8c, 0.30);
+        sigl_line_aa(c, v->cx - len / 2, v->cy + off, v->cx + len / 2, v->cy + off, u, 0x7a7a8c, 0.30);
     }
     double dial = r * 1.04;
-    aa_draw_circle(c, v->cx, v->cy, dial, u, 0xa8a8b0, 0.55, 0, 0);
+    sigl_ring_aa(c, v->cx, v->cy, dial, u, 0xa8a8b0, 0.55, 0, 0);
     double spin = SCENE_TAU / 12 * loop_pos;                                // a twelfth of a turn per loop: the 6-degree ticks line up again
     for (int i = 0; i < 60; i++) {                                         // a tick every 6 degrees; every fifth is long
         double a = SCENE_TAU * i / 60 + spin;
         double len = (i % 5 == 0) ? 14 * u : 6 * u;
         double x0 = v->cx + dial * cos(a), y0 = v->cy - dial * sin(a);
         double x1 = v->cx + (dial + len) * cos(a), y1 = v->cy - (dial + len) * sin(a);
-        aa_draw_line(c, x0, y0, x1, y1, u, 0x8a8a98, (i % 5 == 0) ? 0.55 : 0.38, 0, 0);
+        sigl_line_aa(c, x0, y0, x1, y1, u, 0x8a8a98, (i % 5 == 0) ? 0.55 : 0.38);
     }
+}
+
+/* The closed outline of n vertices as one stroke with its corners joined (sigl_stroke_poly_aa). */
+static void outline(sigl_fb *canvas, const double *x, const double *y, int n, double width,
+                    uint32_t rgb, double alpha)
+{
+    sigl_pt pts[5];                                                        // the most sides any shape here has
+    for (int j = 0; j < n; j++) pts[j] = (sigl_pt){ x[j], y[j] };
+    sigl_stroke_poly_aa(canvas, pts, (size_t)n, 1, width, rgb, alpha);
 }
 
 /* The faint construction lines of one level, drawn under the strong ones. */
@@ -175,26 +183,24 @@ static void draw_construction(const struct view *v, int level, double loop_pos, 
     double tp = turn_angle(SHAPE_PENTAGON, level, loop_pos, p);
     for (int j = 0; j < 5; j++) vertex(v, rp, 5, tp, j, &x[j], &y[j]);
     for (int j = 0; j < 5; j++)                                           // the pentagram: every second vertex
-        aa_draw_line(c, x[j], y[j], x[(j + 2) % 5], y[(j + 2) % 5], u, colour[SHAPE_PENTAGON], 0.22, 0, 0);
+        sigl_line_aa(c, x[j], y[j], x[(j + 2) % 5], y[(j + 2) % 5], u, colour[SHAPE_PENTAGON], 0.22);
 
     double rt = scale * breath_scale(SHAPE_TRIANGLE, level, loop_pos, p);
     double tt = turn_angle(SHAPE_TRIANGLE, level, loop_pos, p) + SCENE_PI;   // the triangle pointing the other way
     for (int j = 0; j < 3; j++) vertex(v, rt, 3, tt, j, &x2[j], &y2[j]);
-    for (int j = 0; j < 3; j++)
-        aa_draw_line(c, x2[j], y2[j], x2[(j + 1) % 3], y2[(j + 1) % 3], u, colour[SHAPE_TRIANGLE], 0.16, 0, 0);
+    outline(c, x2, y2, 3, u, colour[SHAPE_TRIANGLE], 0.16);
 
     double rs = scale * breath_scale(SHAPE_SQUARE, level, loop_pos, p);
     double ts = turn_angle(SHAPE_SQUARE, level, loop_pos, p) + SCENE_PI / 4;  // the square standing on its side: tangent to the circle
     double side = rs * sqrt(2.0);
     for (int j = 0; j < 4; j++) vertex(v, side, 4, ts, j, &x2[j % 4], &y2[j % 4]);
-    for (int j = 0; j < 4; j++)
-        aa_draw_line(c, x2[j], y2[j], x2[(j + 1) % 4], y2[(j + 1) % 4], u, colour[SHAPE_SQUARE], 0.24, 0, 0);
+    outline(c, x2, y2, 4, u, colour[SHAPE_SQUARE], 0.24);
 
     if (level == 0) {                                                      // rays and dashed circles: the outer figure only
         double rc = scale * breath_scale(SHAPE_CIRCLE, level, loop_pos, p);
-        for (int j = 0; j < 5; j++) aa_draw_line(c, v->cx, v->cy, x[j], y[j], u, 0x969698, 0.26, 0, 0);
-        aa_draw_circle(c, v->cx, v->cy, rc * 0.62, u, colour[SHAPE_PENTAGON], 0.45, 7 * u, 6 * u);
-        aa_draw_circle(c, v->cx, v->cy, rc * 0.55, u, colour[SHAPE_SQUARE], 0.45, 7 * u, 6 * u);
+        for (int j = 0; j < 5; j++) sigl_line_aa(c, v->cx, v->cy, x[j], y[j], u, 0x969698, 0.26);
+        sigl_ring_aa(c, v->cx, v->cy, rc * 0.62, u, colour[SHAPE_PENTAGON], 0.45, 7 * u, 6 * u);
+        sigl_ring_aa(c, v->cx, v->cy, rc * 0.55, u, colour[SHAPE_SQUARE], 0.45, 7 * u, 6 * u);
     }
 }
 
@@ -208,8 +214,8 @@ static void draw_level(const struct view *v, int level, double loop_pos, const s
     if (width < 1.0) width = 1.0;                                          // a hairline is a pixel at least, on any canvas size
     double x[5], y[5];
 
-    aa_draw_circle(c, v->cx, v->cy, scale * breath_scale(SHAPE_CIRCLE, level, loop_pos, p),
-                   width * 1.4, colour[SHAPE_CIRCLE], alpha, 0, 0);
+    sigl_ring_aa(c, v->cx, v->cy, scale * breath_scale(SHAPE_CIRCLE, level, loop_pos, p),
+                 width * 1.4, colour[SHAPE_CIRCLE], alpha, 0, 0);
 
     static const enum shape order[3] = { SHAPE_SQUARE, SHAPE_PENTAGON, SHAPE_TRIANGLE };
     for (int o = 0; o < 3; o++) {
@@ -217,8 +223,7 @@ static void draw_level(const struct view *v, int level, double loop_pos, const s
         int n = sides[k];
         double r = scale * breath_scale(k, level, loop_pos, p), t = turn_angle(k, level, loop_pos, p);
         for (int j = 0; j < n; j++) vertex(v, r, n, t, j, &x[j], &y[j]);
-        for (int j = 0; j < n; j++)
-            aa_draw_line(c, x[j], y[j], x[(j + 1) % n], y[(j + 1) % n], width, colour[k], alpha, 0, 0);
+        outline(c, x, y, n, width, colour[k], alpha);
     }
 }
 
@@ -233,14 +238,14 @@ static void draw_vertices(const struct view *v, double loop_pos, const struct ph
         for (int j = 0; j < n; j++) {
             double x, y;
             vertex(v, r, n, t, j, &x, &y);
-            aa_draw_dot(v->canvas, x, y, dot, 0x73767e, 0.95);
+            sigl_disc_aa(v->canvas, x, y, dot, 0x73767e, 0.95);
         }
         double r1 = v->radius / 2 * breath_scale(k, 1, loop_pos, p), t1 = turn_angle(k, 1, loop_pos, p);
         for (int j = 0; j < n; j++) {
             double x, y;
             vertex(v, r1, n, t1, j, &x, &y);
-            aa_draw_dot(v->canvas, x, y, 2.5 * u, 0xf6f6f6, 0.9);
-            aa_draw_circle(v->canvas, x, y, 2.5 * u, u, colour[k], 0.8, 0, 0);
+            sigl_disc_aa(v->canvas, x, y, 2.5 * u, 0xf6f6f6, 0.9);
+            sigl_ring_aa(v->canvas, x, y, 2.5 * u, u, colour[k], 0.8, 0, 0);
         }
     }
 }
@@ -426,9 +431,11 @@ int main(void)
     CHECK(px_channel(big, 3, 3, 0) == px_channel(big, 3, 3, 16) + 1);
     // the vertical axis, high above every shape
     CHECK(px_channel(big, 959, 100, 16) < px_channel(big, 940, 100, 16) - 5 || px_channel(big, 960, 100, 16) < px_channel(big, 940, 100, 16) - 5);
-    // axis ticks, every eighth of the radius (54 px): the third, on each side, is a short mark above the axis
-    CHECK(px_channel(big, 960 + 162, 597, 16) <= px_channel(big, 960 + 166, 597, 16) - 3);
-    CHECK(px_channel(big, 960 - 162, 597, 16) <= px_channel(big, 960 - 166, 597, 16) - 3);
+    // axis ticks, every eighth of the radius (54 px): the third, on each side, is a short mark above the
+    // axis, from row 598 to 602 (ends square at the endpoints, as sigl_line_aa's are)
+    CHECK(px_channel(big, 960 + 162, 598, 16) <= px_channel(big, 960 + 166, 598, 16) - 3);
+    CHECK(px_channel(big, 960 - 162, 598, 16) <= px_channel(big, 960 - 166, 598, 16) - 3);
+    CHECK(px_channel(big, 960 + 162, 597, 16) == px_channel(big, 960 + 166, 597, 16));   // and none beyond its end
     // six levels deep: the fifth level's circle is 432 / 32 = 13.5 px, faint green
     found = 0;
     for (int d = -1; d <= 1; d++) {

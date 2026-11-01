@@ -127,14 +127,19 @@ above its idle load of about 3 percent of one core):
 One frame costs about 15 ms of drawing, 10 ms of PNG and 20 ms of process starts
 and file writing. `-s 1280x800` is about 45 percent cheaper (GNOME scales it up).
 
+The drawing alone, `scene_draw_frame` in a loop of 300 frames at 1920x1200, same laptop:
+3.9 ms with the ground painted every frame, 2.1 ms with it cached per canvas size, 4.2 ms
+with the strokes drawn by sigl's coverage model (3840x2400 is about four times that).
+
 ## Where it lives, and why
 
 A new project, not part of athanor, sigl or Scry, so that no open decision
 (Q78: athanor's own renderer or Scry's; Q79: who owns Scry) is settled by where
 this code sits. It reads nothing from athanor. If Scry starts, `scene.c` is a
-candidate to move there; `aa.[ch]` (antialiased lines, circles and dots on a sigl
-canvas) is a candidate for sigl, which draws only 1-pixel opaque shapes, once a
-second program wants it (STYLE M12). Nothing is moved until one does.
+candidate to move there. The antialiased strokes it needs (rings, dashed rings, joined
+outlines) live in sigl (`sigl_ring_aa`, `sigl_stroke_poly_aa`, with `sigl_line_aa` and
+`sigl_disc_aa`), so sigl has one antialiasing model, by coverage; backdrop draws only
+through it.
 
 ## Building and testing
 
