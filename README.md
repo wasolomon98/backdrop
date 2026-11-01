@@ -83,7 +83,8 @@ The extension also starts the writer, once frame's window is up and the canvas e
 default `~/code/backdrop/backdrop -r 30 -o shm:` in `~/code/backdrop`, or the first line of
 `~/.config/backdrop/app` that is not blank or a `#` comment (split like a shell, the program an
 absolute path), so another writer is one file away. Exit 0 leaves the last frame up; a nonzero
-exit is respawned after 1, 2 and 4 seconds, three times, then logged and left. Disabling the
+exit is respawned after 1, 2 and 4 seconds, three times, then logged and left. A command that is already running (same program and arguments, say one started by hand) is not started a
+second time. If `frame` dies it is started again the same way. Disabling the
 extension sends SIGTERM to the writer, then to `frame`. To run the writer by hand instead, put
 a command that exits at once in the app file (`/bin/true`) and run
 `./backdrop -r 30 -o shm:` in a terminal (or under `nohup`), Ctrl-C to stop. The

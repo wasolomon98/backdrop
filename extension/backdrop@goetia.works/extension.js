@@ -48,6 +48,14 @@
  * and 4 seconds, three times at most (a writer that then ran a minute clears the count); then it
  * says it gives up. disable() sends SIGTERM to the writer, then to frame.
  *
+ * frame gets the same treatment: if it dies it is started again after 1, 2 and 4 seconds, three times
+ * at most, and the writer keeps running (the new frame adopts the canvas file). A command already
+ * running (same program name and arguments, found in /proc: an earlier life's writer, one started by
+ * hand) is not started a second time. The window handlers are dropped when frame's window starts to
+ * be unmanaged ('unmanaging'): a stick() while mutter unmanages it aborts the shell. The journal gets
+ * a line when something happens (start, map, a fit that changes the window, a writer exit), not for a
+ * workspace switch that changes nothing.
+ *
  * Nothing here touches the wallpaper settings, so there is nothing to restore. Disabling the
  * extension ends frame; the canvas file stays, as it does when frame closes any other way.
  *
