@@ -78,7 +78,14 @@ the link):
     # log out, log in
     gnome-extensions enable backdrop@goetia.works
 
-Then `./backdrop -r 30 -o shm:` in a terminal (or under `nohup`), Ctrl-C to stop. The
+The extension also starts the writer, once frame's window is up and the canvas exists: by
+default `~/code/backdrop/backdrop -r 30 -o shm:` in `~/code/backdrop`, or the first line of
+`~/.config/backdrop/app` that is not blank or a `#` comment (split like a shell, the program an
+absolute path), so another writer is one file away. Exit 0 leaves the last frame up; a nonzero
+exit is respawned after 1, 2 and 4 seconds, three times, then logged and left. Disabling the
+extension sends SIGTERM to the writer, then to `frame`. To run the writer by hand instead, put
+a command that exits at once in the app file (`/bin/true`) and run
+`./backdrop -r 30 -o shm:` in a terminal (or under `nohup`), Ctrl-C to stop. The
 picture stays on the canvas when the writer stops; `wipe` clears it; disabling the
 extension ends `frame`. Nothing touches the wallpaper settings on this route, so there is
 nothing to restore. `-p 36000` makes the loop 20 minutes at 30 a second, as the

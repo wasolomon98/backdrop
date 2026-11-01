@@ -53,7 +53,8 @@ Nothing is committed to git in either repo; `git diff` is the review. Nothing pu
     ln -s ~/code/backdrop/extension/backdrop@goetia.works ~/.local/share/gnome-shell/extensions/
     # log out and in (Wayland loads extensions at login)
     gnome-extensions enable backdrop@goetia.works
-    ./backdrop -r 30 -o shm:                    # Ctrl-C stops; the last frame stays on screen
+    # nothing more: the extension starts the writer (~/.config/backdrop/app swaps the command)
+    ./backdrop -r 30 -o shm:                    # by hand: Ctrl-C stops; the last frame stays on screen
 
 Without the extension, `frame -w -S 1 &` then `./backdrop -r 30 -o shm:` shows the same
 thing in an undecorated window — the way to see it work before the login round trip.

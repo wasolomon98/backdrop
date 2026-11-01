@@ -36,6 +36,18 @@
  * (idle, then 50, 200, 500, 1500 ms, and whenever the window's size or position changes while it
  * is not the monitor's rectangle), each time only if the rectangle is wrong, a few tries at most.
  *
+ * The extension also runs the writer, so the wallpaper animates from login with nothing else to
+ * start: once frame's window is up and the shared canvas file exists, it spawns the app command
+ * (default `~/code/backdrop/backdrop -r 30 -o shm:`, working directory ~/code/backdrop). The command
+ * is the first line of ~/.config/backdrop/app that is not blank or a # comment, split like a shell
+ * would (quotes work, no expansion beyond a leading ~/ in the program), and its program must be an
+ * absolute path; swap the file's contents to run another writer. The writer inherits the shell's
+ * environment (so $SIGL_CANVAS, or the default $XDG_RUNTIME_DIR/sigl/canvas, is the same canvas
+ * frame makes) and its output goes to the journal. Exit 0: the writer is done, the last frame stays
+ * up, one log line. Exit nonzero (or killed by a signal that was not ours): respawned after 1, 2
+ * and 4 seconds, three times at most (a writer that then ran a minute clears the count); then it
+ * says it gives up. disable() sends SIGTERM to the writer, then to frame.
+ *
  * Nothing here touches the wallpaper settings, so there is nothing to restore. Disabling the
  * extension ends frame; the canvas file stays, as it does when frame closes any other way.
  *
@@ -50,6 +62,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const FRAME_ARGS = ['-w', '-S', '1'];
+const RESPAWN_DELAYS = [1000, 2000, 4000];     /* ms before the 1st, 2nd and 3rd respawn of a failing writer */
+const WRITER_HEALTHY_US = 60 * 1000000;        /* a writer that ran this long was fine: its crashes start the count over */
+const CANVAS_WAIT_MS = 5000;                   /* start the writer anyway after this long without a canvas file */
 
 /* Starts frame as a client of the shell. Returns {client, subprocess}. GNOME 49 and later have
  * Meta.WaylandClient.new_subprocess; 45 to 48 had new(context, launcher) and spawnv; 42 to 44
@@ -96,12 +111,16 @@ export default class BackdropExtension extends Extension {
         this._timeouts = [];
         this._fitTries = 0;
         this._dumps = 0;
+        this._gen = (this._gen || 0) + 1;      /* a new life: callbacks of an earlier one see a different number */
+        this._writer = null;
+        this._writerStarted = false;
+        this._respawns = 0;
         this._bgAddedId = Main.layoutManager._backgroundGroup.connect('child-added', () => this._raiseActor('wallpaper added'));
         try {
             const started = startFrame([frame, ...FRAME_ARGS]);
             this._client = started.client;
             this._subprocess = started.subprocess;
-            console.log(`backdrop: started ${frame} ${FRAME_ARGS.join(' ')}`);
+            console.log(`backdrop: started ${frame} ${FRAME_ARGS.join(' ')} (pid ${this._subprocess.get_identifier()})`);
         } catch (e) {
             console.error(`backdrop: cannot start ${frame}: ${e.message}`);
             this.disable();
@@ -135,8 +154,112 @@ export default class BackdropExtension extends Extension {
         this._fitTries = 0;
         for (const ms of [0, 50, 200, 500, 1500])
             this._later(ms, () => this._settle(`map +${ms}ms`));
+        this._startWriterWhenCanvas(0);
         this._later(1000, () => this._dump('1s after map'));
         this._later(8000, () => this._dump('8s after map'));
+    }
+
+    /* ---- the writer ---- */
+
+    /* The app command: first useful line of ~/.config/backdrop/app, else the default. Null if unusable. */
+    _writerCommand() {
+        const home = GLib.get_home_dir();
+        const cwd = GLib.build_filenamev([home, 'code', 'backdrop']);
+        let line = `${GLib.build_filenamev([cwd, 'backdrop'])} -r 30 -o shm:`;
+        const cfg = GLib.build_filenamev([GLib.get_user_config_dir(), 'backdrop', 'app']);
+        try {
+            const [, bytes] = GLib.file_get_contents(cfg);
+            const found = new TextDecoder().decode(bytes).split('\n').map(l => l.trim())
+                .find(l => l !== '' && !l.startsWith('#'));
+            if (found) {
+                line = found;
+                console.log(`backdrop: app command from ${cfg}: ${line}`);
+            } else {
+                console.log(`backdrop: ${cfg} has no command; using the default: ${line}`);
+            }
+        } catch (e) {
+            if (!e.matches || !e.matches(GLib.FileError, GLib.FileError.NOENT))
+                console.error(`backdrop: cannot read ${cfg}: ${e.message}; using the default`);
+        }
+        let argv;
+        try {
+            argv = GLib.shell_parse_argv(line)[1];
+        } catch (e) {
+            console.error(`backdrop: cannot parse the app command "${line}": ${e.message}`);
+            return null;
+        }
+        if (argv[0].startsWith('~/')) argv[0] = GLib.build_filenamev([home, argv[0].slice(2)]);
+        if (!argv[0].startsWith('/')) {
+            console.error(`backdrop: the app command's program must be an absolute path, not "${argv[0]}"`);
+            return null;
+        }
+        return {argv, cwd};
+    }
+
+    /* Waits for the shared canvas file (frame makes it before its window maps, so usually it is there),
+     * then starts the writer once. */
+    _startWriterWhenCanvas(waited) {
+        if (this._writerStarted || !this._window) return;
+        const canvas = GLib.getenv('SIGL_CANVAS') ||
+            GLib.build_filenamev([GLib.get_user_runtime_dir(), 'sigl', 'canvas']);
+        if (!GLib.file_test(canvas, GLib.FileTest.EXISTS) && waited < CANVAS_WAIT_MS) {
+            this._later(100, () => this._startWriterWhenCanvas(waited + 100));
+            return;
+        }
+        if (!GLib.file_test(canvas, GLib.FileTest.EXISTS))
+            console.error(`backdrop: no canvas at ${canvas} after ${CANVAS_WAIT_MS} ms; starting the writer anyway`);
+        else
+            console.log(`backdrop: the canvas is there (${canvas}) and the window is up; starting the writer`);
+        this._writerStarted = true;
+        this._spawnWriter();
+    }
+
+    _spawnWriter() {
+        const cmd = this._writerCommand();
+        if (!cmd) return;
+        const gen = this._gen;
+        let proc;
+        try {
+            const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+            launcher.set_cwd(cmd.cwd);
+            proc = launcher.spawnv(cmd.argv);
+        } catch (e) {
+            console.error(`backdrop: cannot start the writer ${cmd.argv.join(' ')} in ${cmd.cwd}: ${e.message}`);
+            this._writerFailed(gen, -1, 0);
+            return;
+        }
+        this._writer = proc;
+        const started = GLib.get_monotonic_time();
+        console.log(`backdrop: started the writer ${cmd.argv.join(' ')} in ${cmd.cwd} (pid ${proc.get_identifier()})`);
+        proc.wait_async(null, (p, res) => {
+            try { p.wait_finish(res); } catch (e) { /* cancelled or gone: the status below says */ }
+            if (gen !== this._gen) return;          /* disabled meanwhile: nothing to say or do */
+            if (this._writer === p) this._writer = null;
+            const exited = p.get_if_exited();
+            const status = exited ? p.get_exit_status() : 128 + p.get_term_sig();
+            const ranUs = GLib.get_monotonic_time() - started;
+            if (exited && status === 0) {
+                console.log('backdrop: the writer exited 0; leaving the last frame up');
+                return;
+            }
+            console.error(`backdrop: the writer ${exited ? `exited ${status}` : `was killed by signal ${status - 128}`} ` +
+                          `after ${(ranUs / 1000000).toFixed(1)} s`);
+            this._writerFailed(gen, status, ranUs);
+        });
+    }
+
+    /* A writer that failed: respawn after a backoff, three times at most. */
+    _writerFailed(gen, status, ranUs) {
+        if (gen !== this._gen) return;
+        if (ranUs >= WRITER_HEALTHY_US) this._respawns = 0;
+        if (this._respawns >= RESPAWN_DELAYS.length) {
+            console.error(`backdrop: the writer failed ${RESPAWN_DELAYS.length} respawns in a row; giving up ` +
+                          '(the last frame stays up; fix ~/.config/backdrop/app or the writer, then disable and enable the extension)');
+            return;
+        }
+        const delay = RESPAWN_DELAYS[this._respawns++];
+        console.log(`backdrop: respawning the writer in ${delay} ms (respawn ${this._respawns} of ${RESPAWN_DELAYS.length})`);
+        this._later(delay, () => this._spawnWriter());
     }
 
     _later(ms, fn) {
@@ -303,6 +426,12 @@ export default class BackdropExtension extends Extension {
         if (this._window)
             for (const id of this._windowIds) this._window.disconnect(id);
         this._windowIds = [];
+        this._gen = (this._gen || 0) + 1;            /* callbacks of this life stop here */
+        if (this._writer) {
+            console.log(`backdrop: stopping the writer (pid ${this._writer.get_identifier()})`);
+            this._writer.send_signal(15);            /* SIGTERM first: the writer's loop ends, the last frame stays */
+            this._writer = null;
+        }
         if (this._subprocess) {
             this._subprocess.send_signal(15);        /* SIGTERM: frame's loop ends, the canvas stays */
             this._subprocess = null;
