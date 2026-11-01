@@ -5,7 +5,7 @@ LDLIBS  = $(SIGL)/libsigl.a -lm
 # sigl is the sibling library; the Makefile builds it if its archive is missing.
 SIGL    ?= ../sigl
 
-MODULES  = aa
+MODULES  = aa scene
 OBJS     = $(MODULES:=.o)
 TESTS    = $(MODULES:=_test)
 
@@ -14,7 +14,8 @@ TESTS    = $(MODULES:=_test)
 $(SIGL)/libsigl.a:
 	$(MAKE) -C $(SIGL) libsigl.a
 
-aa.o: aa.c aa.h $(SIGL)/include/sigl.h
+aa.o:    aa.c aa.h $(SIGL)/include/sigl.h
+scene.o: scene.c scene.h aa.h $(SIGL)/include/sigl.h
 
 %.o: %.c | $(SIGL)/libsigl.a
 	$(CC) $(CFLAGS) -c -o $@ $<
