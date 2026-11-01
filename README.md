@@ -10,8 +10,16 @@ original wallpaper file.
 
 ## Start it
 
+Two routes. The direct one draws into sigl's shared canvas and the spellbook's `frame`
+shows it as the desktop window (see "The direct route" below; needs the extension once):
+
     cd ~/code/backdrop
     make                       # builds backdrop and p6png (and sigl, if needed)
+    ./backdrop -r 30 -o shm:   # 30 frames a second into the canvas, until Ctrl-C
+
+The wallpaper route rewrites the wallpaper file and tells GNOME each time; it needs no
+extension and is capped by GNOME's reload at a few frames a second with a dissolve:
+
     sh backdrop.sh run         # one frame a second; Ctrl-C stops it and restores
     sh backdrop.sh run -r 2    # up to 4 frames a second
     sh backdrop.sh stop        # from another terminal: the same as Ctrl-C
@@ -42,11 +50,54 @@ written; `restore/original.sha256` holds its checksum, so `sha256sum
 
 | Program | What it is |
 | --- | --- |
-| `backdrop [-S SEED] [-n FRAME] [-p PERIOD] [-s WxH]` | a source: one frame as a binary PPM (P6) on stdout. Default 1920x1200, frame 0, seed 0, loop of 1200 frames |
+| `backdrop [-S SEED] [-n FRAME] [-p PERIOD] [-s WxH] [-o HINT] [-r RATE] [-c COUNT]` | a source: one frame as a binary PPM (P6) on stdout. Default 1920x1200, frame 0, seed 0, loop of 1200 frames. `-o` names a sigl surface (`ppm:-`, `ppm:PATH`, `shm:` or `shm:PATH`); `-r` keeps going at RATE frames a second from frame FRAME, `-c` for COUNT frames, else until SIGINT or SIGTERM. On a pipe the frames are P6 pictures back to back |
 | `p6png [-z LEVEL]` | a filter: P6 on stdin to PNG on stdout (GNOME reads PNG, not PPM). Level 0, the default, is stored uncompressed: cheapest to write |
 | `backdrop.sh` | the driver, in sh: `run`, `once`, `stop`, `restore` (see its header) |
 
 `backdrop -n 300 | p6png > frame.png` is how to look at a frame.
+
+## The direct route
+
+The wallpaper route costs a PNG, a file write, two `gsettings` calls and a gnome-shell
+reload with a one-second dissolve per frame, which is why it tops out at a few frames a
+second. The direct route has none of that: `backdrop -r RATE -o shm:` draws straight
+into sigl's shared canvas (`$XDG_RUNTIME_DIR/sigl/canvas`, the one `frame`, `wipe` and
+`blit` use) and bumps its seq; `frame` hands that same file to the compositor as a
+`wl_shm` pool and re-attaches it whenever seq moves; the extension in
+`extension/backdrop@goetia.works` starts `frame -w -S 1` as a Wayland client of the
+shell and marks its window the desktop window, so it sits below every window and above
+the wallpaper. The cost of a frame is then the drawing: about 15 ms at 1920x1200 on this
+laptop, so 30 a second is comfortable and 60 is within reach once the ground is cached
+(it is half the frame; see sigl's review notes).
+
+Install the extension once (Wayland loads extensions at login, so log out and in after
+the link):
+
+    mkdir -p ~/.local/share/gnome-shell/extensions
+    ln -s ~/code/backdrop/extension/backdrop@goetia.works ~/.local/share/gnome-shell/extensions/
+    # log out, log in
+    gnome-extensions enable backdrop@goetia.works
+
+Then `./backdrop -r 30 -o shm:` in a terminal (or under `nohup`), Ctrl-C to stop. The
+picture stays on the canvas when the writer stops; `wipe` clears it; disabling the
+extension ends `frame`. Nothing touches the wallpaper settings on this route, so there is
+nothing to restore. `-p 36000` makes the loop 20 minutes at 30 a second, as the
+wallpaper route's 1200 frames are at 1.
+
+What to expect, and what is not settled by a sheet:
+
+- `frame` needs the spellbook built (`make` in `~/code/spellbook`) and the extension looks
+  for it at `~/code/spellbook/bin/frame` (or `$BACKDROP_FRAME`).
+- The extension needs `Meta.WaylandClient.make_desktop`, which mutter grew for the
+  desktop-icons extension; if yours lacks it the extension logs so and does nothing
+  (`journalctl --user -b | grep backdrop`). Check in Looking Glass (Alt-F2, `lg`):
+  `Meta.WaylandClient.prototype.make_desktop`.
+- Ubuntu's desktop icons are a desktop window too; `frame` is lowered under them.
+- One page: a frame drawn while the compositor is reading the canvas can tear. At 30 a
+  second with a 15 ms draw the reads land in the idle gap; at 60 they would not, and that
+  is what the canvas's reserved second page is for.
+- `-S 1` draws logical pixels on a 2x output and the GPU upscales; drop it in the
+  extension's `FRAME_ARGS` for native pixels (four times the drawing).
 
 ## How the animation works
 

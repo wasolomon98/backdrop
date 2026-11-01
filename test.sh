@@ -94,6 +94,53 @@ cmp -s "$tmp/out" "$tmp/b.ppm" && ok || bad "frame 607 of a 60-frame loop is not
 echo junk | ./backdrop -s 160x100 -p 60 | cmp -s - "$tmp/a.ppm" && ok || bad "stdin junk changes the picture"
 ./backdrop -s 160x100 -p 60 <&- | cmp -s - "$tmp/a.ppm" && ok || bad "closed stdin changes the picture"
 
+# ---- -r: the run. Frames back to back on the pipe; into the shared canvas, seq counts them ----
+want "rate zero" 1 ./backdrop -r 0
+says "rate zero" "rate" backdrop
+want "rate huge" 1 ./backdrop -r 241
+says "rate huge" "rate" backdrop
+want "rate not a number" 1 ./backdrop -r x
+says "rate not a number" "rate" backdrop
+want "count zero" 1 ./backdrop -r 1 -c 0
+says "count zero" "count" backdrop
+want "count without rate" 1 ./backdrop -c 3
+says "count without rate" "needs -r" backdrop
+want "surface unknown" 1 ./backdrop -o png:-
+says "surface unknown" "surface" backdrop
+want "surface bare shm" 1 ./backdrop -o shm
+says "surface bare shm" "surface" backdrop
+
+want "three frames on the pipe" 0 ./backdrop -r 240 -c 3 -s 16x16
+[ "$(wc -c < "$tmp/out")" -eq $((3 * (13 + 16 * 16 * 3))) ] && ok || bad "three 16x16 frames are 3 x (13 + 768) bytes"
+./backdrop -s 16x16 -n 0 > "$tmp/f0.ppm"; ./backdrop -s 16x16 -n 1 > "$tmp/f1.ppm"
+head -c 781 "$tmp/out" | cmp -s - "$tmp/f0.ppm" && ok || bad "the run's first frame is frame 0"
+tail -c +782 "$tmp/out" | head -c 781 | cmp -s - "$tmp/f1.ppm" && ok || bad "the run's second frame is frame 1"
+want "run from frame 7" 0 ./backdrop -r 240 -c 1 -s 16x16 -n 7 -p 60
+./backdrop -s 16x16 -n 7 -p 60 | cmp -s - "$tmp/out" && ok || bad "-n is where the run starts"
+
+# into the shared canvas: a fresh one at -s, "SIGL" at byte 0, seq counts the frames, nothing on stdout
+want "run into a canvas" 0 ./backdrop -r 240 -c 3 -s 16x16 -o "shm:$tmp/canvas"
+[ ! -s "$tmp/out" ] && ok || bad "a canvas run prints nothing"
+[ "$(head -c 4 "$tmp/canvas")" = "SIGL" ] && ok || bad "the canvas file starts with SIGL"
+[ "$(od -An -tu4 -j 28 -N 4 "$tmp/canvas" | tr -d ' ')" = "3" ] && ok || bad "seq is 3 after three frames"
+[ "$(wc -c < "$tmp/canvas")" -eq $((64 + 64 * 16)) ] && ok || bad "a 16x16 canvas is 64 + 64*16 bytes"
+# the one that is there is adopted at ITS size, whatever -s says, and seq goes on counting
+want "adopt the canvas" 0 ./backdrop -r 240 -c 2 -s 160x100 -o "shm:$tmp/canvas"
+[ "$(od -An -tu4 -j 8 -N 4 "$tmp/canvas" | tr -d ' ')" = "16" ] && ok || bad "the canvas kept its width"
+[ "$(od -An -tu4 -j 28 -N 4 "$tmp/canvas" | tr -d ' ')" = "5" ] && ok || bad "seq is 5 after two more frames"
+# the picture in the canvas is the picture on the pipe: frame 0's pixel (0,0), B G R X against R G B
+want "one frame into a fresh canvas" 0 ./backdrop -r 240 -c 1 -s 16x16 -o "shm:$tmp/c0"
+[ "$(od -An -tx1 -j 64 -N 3 "$tmp/c0" | tr -d ' \n')" = "$(od -An -tx1 -j 13 -N 3 "$tmp/f0.ppm" | awk '{print $3 $2 $1}')" ] && ok || bad "canvas pixel (0,0) is frame 0's, bytes reversed"
+# a run stops on SIGTERM with exit 0, after the frame it was on
+./backdrop -r 100 -s 16x16 -o "shm:$tmp/c1" & pid=$!
+sleep 0.3; kill -TERM $pid; wait $pid; [ $? -eq 0 ] && ok || bad "SIGTERM ends a run with exit 0"
+[ "$(od -An -tu4 -j 28 -N 4 "$tmp/c1" | tr -d ' ')" -ge 10 ] && ok || bad "a 100 fps run drew at least 10 frames in 0.3 s"
+# a run follows a canvas replaced under it by rename (what frame does when the screen size differs)
+./backdrop -r 100 -s 16x16 -o "shm:$tmp/c2" & pid=$!
+sleep 0.15; ./backdrop -r 240 -c 1 -s 32x32 -o "shm:$tmp/c2.new"; mv -f "$tmp/c2.new" "$tmp/c2"
+sleep 0.25; kill -TERM $pid; wait $pid
+[ "$(od -An -tu4 -j 8 -N 4 "$tmp/c2" | tr -d ' ')" = "32" ] && [ "$(od -An -tu4 -j 28 -N 4 "$tmp/c2" | tr -d ' ')" -ge 5 ] && ok || bad "the run moved to the replacement canvas"
+
 # ---- p6png: a filter --------------------------------------------------------------------------
 want "p6png help" 0 ./p6png --help
 grep -q '^usage: p6png' "$tmp/out" && ok || bad "p6png help prints usage on stdout"
