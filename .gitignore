@@ -4,4 +4,7 @@
 *_test
 *.ppm
 *.png
-/ref/
+/ref/*
+!/ref/archive/
+/ref/archive/*
+!/ref/archive/README.md
