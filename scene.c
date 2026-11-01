@@ -23,6 +23,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define SCENE_TAU 6.28318530717958647692
 #define SCENE_PI  3.14159265358979323846
@@ -92,12 +93,14 @@ static double breath_scale(int k, int level, double loop_pos, const struct phase
 
 static double turn_angle(int k, int level, double loop_pos, const struct phases *p)
 {
+    if (sides[k] == 0) return p->turn[level][k];                          // a circle has no sides to turn by
     double step = SCENE_TAU / sides[k];
     int dir = (level & 1) ? -turn_dir[k] : turn_dir[k];
     return p->turn[level][k] + dir * step * (1 + level) * loop_pos;
 }
 
-static void draw_ground(sigl_fb *canvas)
+// Paints the ground into canvas from scratch: the slow part of a frame (half of it, 3 ms of 6.5).
+static void paint_ground(sigl_fb *canvas)
 {
     double cx = canvas->w / 2.0, cy = canvas->h / 2.0;
     double per_dist2 = 7.0 / (cx * cx + cy * cy);                          // 250 at the centre, 243 at the corners
@@ -117,6 +120,23 @@ static void draw_ground(sigl_fb *canvas)
         }
     }
     free(dx2);
+}
+
+// The ground depends on the canvas size and nothing else, so it is painted once per size and each
+// frame copies it. One size at a time: a run that changes size repaints once. Kept for the life of
+// the process (not freed: it is the next frame's ground), and not shared between threads.
+static sigl_fb *ground_cache;
+
+static void draw_ground(sigl_fb *canvas)
+{
+    if (!ground_cache || ground_cache->w != canvas->w || ground_cache->h != canvas->h) {
+        sigl_fb_free(ground_cache);
+        ground_cache = sigl_fb_alloc(canvas->w, canvas->h);
+        if (ground_cache) paint_ground(ground_cache);
+    }
+    if (!ground_cache) { paint_ground(canvas); return; }                   // out of memory: paint it directly
+    for (int y = 0; y < canvas->h; y++)
+        memcpy(sigl_px(canvas, 0, y), sigl_px(ground_cache, 0, y), (size_t)canvas->w * 4);
 }
 
 static void draw_axes_and_dial(const struct view *v, double loop_pos)
@@ -252,10 +272,6 @@ void scene_draw_frame(sigl_fb *canvas, uint64_t seed, long frame_no, long period
 
 #ifdef SCENE_TEST
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#define AA_PI 3.14159265358979323846
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
@@ -382,14 +398,14 @@ int main(void)
     // and a long tick is 14 px), is a grey mark on the ground; 60 equal ticks put one there, 59 do not
     found = 0;
     for (int d = -1; d <= 1; d++) {
-        int x = 960 + (int)floor(456.0 * cos(30.0 * AA_PI / 180) + 0.5) + d, y = 600 - (int)floor(456.0 * sin(30.0 * AA_PI / 180) + 0.5);
+        int x = 960 + (int)floor(456.0 * cos(30.0 * SCENE_PI / 180) + 0.5) + d, y = 600 - (int)floor(456.0 * sin(30.0 * SCENE_PI / 180) + 0.5);
         if (px_channel(big, x, y, 16) < 240) found = 1;
     }
     CHECK(found);
     // and the last of the sixty, a short one at 354 degrees, 3 px out
     found = 0;
     for (int d = -1; d <= 1; d++) {
-        int x = 960 + (int)floor(452.3 * cos(354.0 * AA_PI / 180) + 0.5), y = 600 - (int)floor(452.3 * sin(354.0 * AA_PI / 180) + 0.5) + d;
+        int x = 960 + (int)floor(452.3 * cos(354.0 * SCENE_PI / 180) + 0.5), y = 600 - (int)floor(452.3 * sin(354.0 * SCENE_PI / 180) + 0.5) + d;
         if (px_channel(big, x, y, 16) < 238) found = 1;
     }
     CHECK(found);
@@ -452,7 +468,7 @@ int main(void)
         // the square (q 5) is at 1.03 and the pentagon (q 4) at 1; they turned 30, -22.5 and 18 degrees
         CHECK(fabs(green_radius(q, 520, 300) - 432.0 * 0.97) < 1.6);
         double tri = 432.0, sq = 432.0 * 1.03, pent = 432.0;
-        double ta = (90.0 + 30.0) * AA_PI / 180, sa = (90.0 - 22.5) * AA_PI / 180, pa = (90.0 + 18.0) * AA_PI / 180;
+        double ta = (90.0 + 30.0) * SCENE_PI / 180, sa = (90.0 - 22.5) * SCENE_PI / 180, pa = (90.0 + 18.0) * SCENE_PI / 180;
         CHECK(abs(px_channel(q, 960 + (int)floor(tri * cos(ta) + 0.5), 600 - (int)floor(tri * sin(ta) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(q, 960 + (int)floor(sq * cos(sa) + 0.5), 600 - (int)floor(sq * sin(sa) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(q, 960 + (int)floor(pent * cos(pa) + 0.5), 600 - (int)floor(pent * sin(pa) + 0.5), 16) - 0x73) < 14);
@@ -475,7 +491,7 @@ int main(void)
         // the second level breathes a step behind (0.7 radians a level): its circle (q 3) is at
         // 216 (1 + 0.03 (sin(2 pi 3/8 + 0.7) - sin 0.7)), a little smaller than half the outer one
         sigl_fb *e = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
-        double want1 = 216.0 * (1.0 + 0.03 * (sin(AA_PI * 0.75 + 0.7) - sin(0.7)));
+        double want1 = 216.0 * (1.0 + 0.03 * (sin(SCENE_PI * 0.75 + 0.7) - sin(0.7)));
         CHECK(fabs(green_radius(e, 240, 195) - want1) < 1.6);
         sigl_fb_free(e);
     }
@@ -522,7 +538,7 @@ int main(void)
     sigl_fb *eighth = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
     {
         double rt = 432.0 * 1.03, rs = 432.0 * (1.0 - 0.03 * 0.70710678), rp = 432.0;
-        double ta = (90.0 + 15.0) * AA_PI / 180, sa = (90.0 - 11.25) * AA_PI / 180, pa = (90.0 + 9.0) * AA_PI / 180;
+        double ta = (90.0 + 15.0) * SCENE_PI / 180, sa = (90.0 - 11.25) * SCENE_PI / 180, pa = (90.0 + 9.0) * SCENE_PI / 180;
         CHECK(abs(px_channel(eighth, 960 + (int)floor(rt * cos(ta) + 0.5), 600 - (int)floor(rt * sin(ta) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(eighth, 960 + (int)floor(rs * cos(sa) + 0.5), 600 - (int)floor(rs * sin(sa) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(eighth, 960 + (int)floor(rp * cos(pa) + 0.5), 600 - (int)floor(rp * sin(pa) + 0.5), 16) - 0x73) < 14);
@@ -530,7 +546,7 @@ int main(void)
         CHECK(px_channel(eighth, 960, 600 - 432, 16) > 0x90);
         // the next level in turns the other way: its triangle (c = 2, reversed) is at -30 degrees, so its apex
         // at 60 degrees, with the breath 1 + 0.03 (cos(0.7) - sin(0.7)) of a 216 radius. A light mark sits there.
-        double r1 = 216.0 * (1.0 + 0.03 * (cos(0.7) - sin(0.7))), a1 = 60.0 * AA_PI / 180;
+        double r1 = 216.0 * (1.0 + 0.03 * (cos(0.7) - sin(0.7))), a1 = 60.0 * SCENE_PI / 180;
         int mx = 960 + (int)floor(r1 * cos(a1) + 0.5), my = 600 - (int)floor(r1 * sin(a1) + 0.5);
         int light = 0, ring = 0;
         for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (px_channel(eighth, mx + dx, my + dy, 16) > 235) light = 1;
@@ -542,9 +558,9 @@ int main(void)
         // was at 30 degrees is at 33.75, and no tick is left where it was
         int moved = 0, stayed = 0;
         for (int d = -1; d <= 1; d++) {
-            int x = 960 + (int)floor(456.0 * cos(33.75 * AA_PI / 180) + 0.5) + d, y = 600 - (int)floor(456.0 * sin(33.75 * AA_PI / 180) + 0.5);
+            int x = 960 + (int)floor(456.0 * cos(33.75 * SCENE_PI / 180) + 0.5) + d, y = 600 - (int)floor(456.0 * sin(33.75 * SCENE_PI / 180) + 0.5);
             if (px_channel(eighth, x, y, 16) < 240) moved = 1;
-            int xo = 960 + (int)floor(456.0 * cos(30.0 * AA_PI / 180) + 0.5) + d, yo = 600 - (int)floor(456.0 * sin(30.0 * AA_PI / 180) + 0.5);
+            int xo = 960 + (int)floor(456.0 * cos(30.0 * SCENE_PI / 180) + 0.5) + d, yo = 600 - (int)floor(456.0 * sin(30.0 * SCENE_PI / 180) + 0.5);
             if (px_channel(eighth, xo, yo, 16) < 240) stayed = 1;
         }
         CHECK(moved && !stayed);
@@ -596,6 +612,17 @@ int main(void)
     // small and odd canvases do not fault (the real check is the sanitizer)
     sigl_fb *tiny = frame(1, 1, 3, 4, P), *thin = frame(3, 1000, 3, 4, P), *wide = frame(1000, 3, 3, 4, P);
     sigl_fb_free(tiny); sigl_fb_free(thin); sigl_fb_free(wide);
+
+    // the ground is cached per canvas size: one size, another, and back must give the first
+    // picture again, and a canvas full of other pixels must come out the same as a fresh one
+    sigl_fb *sz1 = frame(200, 120, 2, 9, P), *sz2 = frame(120, 200, 2, 9, P), *sz3 = frame(200, 120, 2, 9, P);
+    CHECK(same(sz1, sz3));
+    sigl_fb *dirty = sigl_fb_alloc(200, 120);
+    CHECK(dirty != NULL);
+    sigl_fill(dirty, 0x00123456);
+    scene_draw_frame(dirty, 2, 9, P);
+    CHECK(same(sz1, dirty));
+    sigl_fb_free(sz1); sigl_fb_free(sz2); sigl_fb_free(sz3); sigl_fb_free(dirty);
 
     sigl_fb_free(f0); sigl_fb_free(a); sigl_fb_free(b); sigl_fb_free(other); sigl_fb_free(later);
     sigl_fb_free(seed0); sigl_fb_free(s7); sigl_fb_free(zero_again); sigl_fb_free(loop1); sigl_fb_free(loop2);
