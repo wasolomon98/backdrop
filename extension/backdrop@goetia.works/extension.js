@@ -254,9 +254,57 @@ export default class BackdropExtension extends Extension {
         this._spawnWriter();
     }
 
-    _spawnWriter() {
-        const cmd = this._writerCommand();
+    /* The pid of a process of ours already running this very command (same program name, same
+     * arguments), 0 if none. Read from /proc: a writer from an earlier life of the extension, or one
+     * started by hand. Zombies have no command line and do not count; a process of someone else
+     * has an exe link we cannot read and does not count. */
+    _findRunning(argv) {
+        const want = GLib.path_get_basename(argv[0]);
+        const decoder = new TextDecoder();
+        const own = this._writer ? parseInt(this._writer.get_identifier()) : 0;
+        let dir;
+        try {
+            dir = Gio.File.new_for_path('/proc').enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        } catch (e) {
+            return 0;
+        }
+        let info;
+        while ((info = dir.next_file(null)) !== null) {
+            const name = info.get_name();
+            if (!/^[0-9]+$/.test(name) || parseInt(name) === own) continue;
+            try {
+                const [, bytes] = GLib.file_get_contents(`/proc/${name}/cmdline`);
+                const parts = decoder.decode(bytes).split('\0');
+                if (parts[parts.length - 1] === '') parts.pop();
+                if (parts.length !== argv.length || GLib.path_get_basename(parts[0]) !== want) continue;
+                if (!parts.slice(1).every((a, i) => a === argv[i + 1])) continue;
+                GLib.file_read_link(`/proc/${name}/exe`);
+                dir.close(null);
+                return parseInt(name);
+            } catch (e) {
+                continue;
+            }
+        }
+        dir.close(null);
+        return 0;
+    }
+
+    /* Starts the writer unless one is already running. A writer that is just ending (the last life's
+     * got SIGTERM) gets three seconds to go before we decide there is a second one. */
+    _spawnWriter(known = null, waited = 0) {
+        const cmd = known || this._writerCommand();
         if (!cmd) return;
+        const running = this._findRunning(cmd.argv);
+        if (running) {
+            if (waited < 3000) {
+                if (waited === 0)
+                    console.log(`backdrop: the app command is already running (pid ${running}); waiting up to 3 s in case it is ending`);
+                this._later(500, () => this._spawnWriter(cmd, waited + 500));
+                return;
+            }
+            console.log(`backdrop: the app command is already running (pid ${running}); not starting a second writer`);
+            return;
+        }
         const gen = this._gen;
         let proc;
         try {

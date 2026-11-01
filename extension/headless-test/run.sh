@@ -19,13 +19,13 @@ mkdir -p "$work/config/backdrop"
 export XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data GSETTINGS_BACKEND=memory SIGL_CANVAS=$work/canvas FAKEICONS_CANVAS=$work/canvas-icons BACKDROP_FRAME=$work/frame.sh
 gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x800 > "$work/shell.log" 2>&1 &
 shell=$!
+[ -n "$PRESTART" ] && { sh -c "exec $PRESTART" & prestart=$!; }   # PRESTART="/bin/sleep 300": a process already running the app command
 sleep 6
 gnome-extensions enable probe@local
 [ -n "$WITH_DING" ] && gnome-extensions enable ding@rastersoft.com
 [ "$FAKE_ICONS" = before ] && gnome-extensions enable fakeicons@local
 gnome-extensions enable backdrop@goetia.works
 [ "$FAKE_ICONS" = after ] && { sleep 3; gnome-extensions enable fakeicons@local; }
-sleep ${HEADLESS_SECONDS:-14}
 if [ -n "$FRAME_KILL" ]; then   # FRAME_KILL=1: frame (the pid the extension logged) dies of SIGKILL once, at 6 s
     sleep 6
     kpid=$(sed -n 's/.*started .*frame.sh .*(pid \([0-9]*\)).*/\1/p' "$work/shell.log" | head -1)
