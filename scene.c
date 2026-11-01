@@ -27,6 +27,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef SCENE_TEST
+/* The test makes one allocation fail: the next malloc of exactly fail_size bytes returns NULL. */
+static size_t fail_size;
+static void *failing_malloc(size_t n)
+{
+    if (fail_size && n == fail_size) { fail_size = 0; return NULL; }
+    return malloc(n);
+}
+#define malloc failing_malloc
+#endif
+
 #define SCENE_TAU 6.28318530717958647692
 #define SCENE_PI  3.14159265358979323846
 
@@ -109,12 +120,13 @@ static void figure_vertices(const struct view *v, int level, int k, double loop_
 }
 
 // Paints the ground into canvas from scratch: the slow part of a frame (half of it, 3 ms of 6.5).
-static void paint_ground(sigl_fb *canvas)
+// Returns 0, or -1 when it could not get its scratch memory and painted a flat ground instead.
+static int paint_ground(sigl_fb *canvas)
 {
     double cx = canvas->w / 2.0, cy = canvas->h / 2.0;
     double per_dist2 = 7.0 / (cx * cx + cy * cy);                          // 250 at the centre, 243 at the corners
     double *dx2 = malloc((size_t)canvas->w * sizeof *dx2);                 // the squared distance across, once per column
-    if (!dx2) { sigl_fill(canvas, sigl_rgb(247, 247, 248)); return; }      // out of memory: a flat ground, not a crash
+    if (!dx2) { sigl_fill(canvas, sigl_rgb(247, 247, 248)); return -1; }      // out of memory: a flat ground, not a crash
     for (int x = 0; x < canvas->w; x++) {
         double dx = x + 0.5 - cx;
         dx2[x] = dx * dx * per_dist2;
@@ -129,11 +141,13 @@ static void paint_ground(sigl_fb *canvas)
         }
     }
     free(dx2);
+    return 0;
 }
 
 // The ground depends on the canvas size and nothing else, so it is painted once per size and each
 // frame copies it. One size at a time: a run that changes size repaints once. Kept for the life of
-// the process (not freed: it is the next frame's ground), and not shared between threads.
+// the process (not freed: it is the next frame's ground), and not shared between threads. An allocation
+// that fails leaves it empty, so the frame paints directly and the next one tries again.
 static sigl_fb *ground_cache;
 
 static void draw_ground(sigl_fb *canvas)
@@ -141,7 +155,10 @@ static void draw_ground(sigl_fb *canvas)
     if (!ground_cache || ground_cache->w != canvas->w || ground_cache->h != canvas->h) {
         sigl_fb_free(ground_cache);
         ground_cache = sigl_fb_alloc(canvas->w, canvas->h);
-        if (ground_cache) paint_ground(ground_cache);
+        if (ground_cache && paint_ground(ground_cache) != 0) {              // a flat stand-in is not the ground: do not keep it
+            sigl_fb_free(ground_cache);
+            ground_cache = NULL;
+        }
     }
     if (!ground_cache) { paint_ground(canvas); return; }                   // out of memory: paint it directly
     for (int y = 0; y < canvas->h; y++)
@@ -761,6 +778,22 @@ int main(void)
     scene_draw_frame(dirty, 2, 9, P);
     CHECK(same(sz1, dirty));
     sigl_fb_free(sz1); sigl_fb_free(sz2); sigl_fb_free(sz3); sigl_fb_free(dirty);
+
+    // out of memory while painting the ground (its column table is 8 bytes a column): that frame gets a
+    // flat ground, and the flat one is not kept: the cache is empty or the true ground afterwards
+    {
+        enum { GW = 44, GH = 26 };
+        sigl_fb *truth = sigl_fb_alloc(GW, GH);
+        CHECK(truth != NULL);
+        paint_ground(truth);
+        fail_size = GW * 8;
+        sigl_fb *flat = frame(GW, GH, 2, 9, P);
+        CHECK(fail_size == 0);                                 // the allocation did fail
+        CHECK(ground_cache == NULL || same(ground_cache, truth));
+        sigl_fb *next_frame = frame(GW, GH, 2, 9, P);
+        CHECK(ground_cache != NULL && same(ground_cache, truth));
+        sigl_fb_free(truth); sigl_fb_free(flat); sigl_fb_free(next_frame);
+    }
 
     sigl_fb_free(f0); sigl_fb_free(a); sigl_fb_free(b); sigl_fb_free(other); sigl_fb_free(later);
     sigl_fb_free(seed0); sigl_fb_free(s7); sigl_fb_free(zero_again); sigl_fb_free(loop1); sigl_fb_free(loop2);
