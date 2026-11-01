@@ -15,7 +15,12 @@
  * one go: the surface's pixels are what a presenter reads at any moment, and drawing in place would
  * show it the ground alone (the ground goes down first, the shapes after) whenever it came between.
  * Writing a picture to a wallpaper file, and telling the desktop about it, is still the
- * shell's job (backdrop.sh). */
+ * shell's job (backdrop.sh).
+ *
+ * Assumes POSIX.1-2008 (built with -D_POSIX_C_SOURCE=200809L) for what the portability layer does not
+ * provide yet (C.md G10): signal (a stop request on SIGINT and SIGTERM), clock_gettime and
+ * clock_nanosleep (CLOCK_MONOTONIC, TIMER_ABSTIME, for the frame clock), strdup (the canvas path) and
+ * stat (the canvas inode). */
 #include "scene.h"
 #include "sigl.h"
 
@@ -127,52 +132,58 @@ int main(int argc, char **argv)
     if (i < argc) { fprintf(stderr, PROG ": takes no operands, got '%s'\n", argv[i]); usage(stderr); return 1; }
     if (count && !rate) { fprintf(stderr, PROG ": -c needs -r\n"); usage(stderr); return 1; }
 
-    sigl_surface *s = sigl_open(w, h, hint);
-    if (!s) return cannot("open the surface");
-    /* the canvas file to watch, resolved once (sigl's default lives in a static buffer) */
-    char *path = strncmp(hint, "shm:", 4) == 0 && sigl_shm_path(hint + 4) ? strdup(sigl_shm_path(hint + 4)) : NULL;
+    int rc = 0;
+    sigl_surface *s = NULL;
+    sigl_fb *work = NULL;                              /* the frame in progress; the surface's size */
+    char *path = NULL;                                 /* the canvas file to watch, resolved once (sigl's default lives in a static buffer) */
+    struct timespec next, now, step = { .tv_sec = (time_t)(1 / (rate ? rate : 1)),
+                                        .tv_nsec = (long)(1000000000ULL / (rate ? rate : 1) % 1000000000ULL) };
+
+    if (strncmp(hint, "shm:", 4) == 0 && sigl_shm_path(hint + 4)) path = strdup(sigl_shm_path(hint + 4));
+    /* The inode BEFORE the open: frame replacing the canvas between the two leaves ino the old file's
+     * and the surface the new one's at worst, which the check at the top of the run loop catches. Taken
+     * after the open it could be the new file's while we map the old, and nothing would ever notice. */
     ino_t ino = canvas_inode(path);
+    if (!(s = sigl_open(w, h, hint))) { rc = cannot("open the surface"); goto out; }
 
     if (!rate) {                                       /* one frame, as before */
         scene_draw_frame(sigl_canvas(s), (uint64_t)seed, (long)frame_no, (long)period);
-        int rc = sigl_present(s) != 0 ? cannot("write the picture") : 0;
-        sigl_close(s);
-        return rc;
+        if (sigl_present(s) != 0) rc = cannot("write the picture");
+        goto out;
     }
 
     /* The run: a fixed step on the monotonic clock. A frame that comes late is drawn at once and
      * the clock restarts from it, so a stall is skipped frames, never a burst to catch up. */
-    sigl_fb *work = NULL;                              /* the frame in progress; the surface's size */
     signal(SIGINT, on_stop);
     signal(SIGTERM, on_stop);
-    struct timespec next, step = { .tv_sec = (time_t)(1 / rate), .tv_nsec = (long)(1000000000ULL / rate % 1000000000ULL) };
     clock_gettime(CLOCK_MONOTONIC, &next);
     for (unsigned long long done = 0; !stop;) {
         ino_t now_ino = canvas_inode(path);
         if (now_ino != ino) {                          /* frame made a new canvas: follow it */
             sigl_close(s);
-            if (!(s = sigl_open(w, h, hint))) return cannot("reopen the surface");
+            s = NULL;
+            if (!(s = sigl_open(w, h, hint))) { rc = cannot("reopen the surface"); goto out; }
             ino = now_ino;
         }
         sigl_fb *canvas = sigl_canvas(s);
         if (!work || work->w != canvas->w || work->h != canvas->h) {   /* first frame, or a canvas of a new size */
             sigl_fb_free(work);
-            if (!(work = sigl_fb_alloc(canvas->w, canvas->h))) { sigl_close(s); return cannot("allocate a frame"); }
+            if (!(work = sigl_fb_alloc(canvas->w, canvas->h))) { rc = cannot("allocate a frame"); goto out; }
         }
         scene_draw_frame(work, (uint64_t)seed, (long)frame_no, (long)period);
         publish(canvas, work);
-        if (sigl_present(s) != 0) { int rc = cannot("write the picture"); sigl_close(s); sigl_fb_free(work); return rc; }
+        if (sigl_present(s) != 0) { rc = cannot("write the picture"); goto out; }
         frame_no = (frame_no + 1) % period;            /* stays small forever */
         if (count && ++done == count) break;           /* the last frame is not followed by a wait */
         next.tv_nsec += step.tv_nsec; next.tv_sec += step.tv_sec;
         if (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
-        struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (now.tv_sec > next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec > next.tv_nsec)) next = now;
         else while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR && !stop) ;
     }
-    sigl_close(s);
+out:
+    if (s) sigl_close(s);
     sigl_fb_free(work);
     free(path);
-    return 0;
+    return rc;
 }
