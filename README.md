@@ -88,10 +88,16 @@ What to expect, and what is not settled by a sheet:
 
 - `frame` needs the spellbook built (`make` in `~/code/spellbook`) and the extension looks
   for it at `~/code/spellbook/bin/frame` (or `$BACKDROP_FRAME`).
-- The extension needs `Meta.WaylandClient.make_desktop`, which mutter grew for the
-  desktop-icons extension; if yours lacks it the extension logs so and does nothing
-  (`journalctl --user -b | grep backdrop`). Check in Looking Glass (Alt-F2, `lg`):
-  `Meta.WaylandClient.prototype.make_desktop`.
+- The extension makes frame's window the desktop window with `Meta.Window.set_type(DESKTOP)`
+  (GNOME Shell 50, mutter 18: that mutter has no `make_desktop`; one that does gets that
+  call instead). A desktop window is on every workspace, below every other window, out of
+  alt-tab and focus; the extension also sticks it to all workspaces and puts it back if
+  anything unsticks it, un-maximizes it (mutter maximizes a window the size of the screen,
+  which would keep it under the top bar) and sizes it to the primary monitor. Each step is
+  logged: `journalctl --user -b | grep backdrop` shows "window type 1 (desktop is 1), on all
+  workspaces: true" when it worked. Tried in a headless gnome-shell 50.1 with two workspaces
+  and a switch: type 1, all workspaces, layer 0 (desktop), 0,0 at the full monitor size, on
+  both. Not tried: a second monitor plugged in, or the real session.
 - Ubuntu's desktop icons are a desktop window too; `frame` is lowered under them.
 - One page: the compositor can read the canvas at any moment. A run draws each frame off
   to the side and copies it in (about a millisecond), so a read that lands in the copy sees

@@ -61,7 +61,9 @@ thing in an undecorated window — the way to see it work before the login round
 ## If it does not
 
 - `journalctl --user -b | grep backdrop` has the extension's complaints: frame not built,
-  or no `make_desktop` on this mutter. The latter means the fallback the wallpaperengine
+  or a mutter with neither `make_desktop` nor `Meta.Window.set_type`. (GNOME 50 has no
+  `make_desktop`; the extension uses `set_type(DESKTOP)` there, and sticks the window to all
+  workspaces.) The latter means the fallback the wallpaperengine
   prototype used (a Clutter.Clone of frame's window actor in `Main.layoutManager
   ._backgroundGroup`, the window minimized) — but a minimized window gets no frame
   callbacks, so frame would stop presenting; it would need a `-t` that ticks on its own
