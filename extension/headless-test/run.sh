@@ -26,13 +26,18 @@ gnome-extensions enable probe@local
 gnome-extensions enable backdrop@goetia.works
 [ "$FAKE_ICONS" = after ] && { sleep 3; gnome-extensions enable fakeicons@local; }
 sleep ${HEADLESS_SECONDS:-14}
+if [ -n "$FRAME_KILL" ]; then   # FRAME_KILL=1: frame (the pid the extension logged) dies of SIGKILL once, at 6 s
+    sleep 6
+    kpid=$(sed -n 's/.*started .*frame.sh .*(pid \([0-9]*\)).*/\1/p' "$work/shell.log" | head -1)
+    [ -n "$kpid" ] && kill -KILL "$kpid"
+fi
 if [ -n "$DISABLE_TEST" ]; then
     # the writer drew into the canvas; then disable must leave no frame and no writer behind
     seq() { od -An -tu4 -j28 -N4 "$work/canvas" | tr -d ' '; }
     s1=$(seq); sleep 1; s2=$(seq)
     echo "canvas: seq $s1 -> $s2 in one second"
     wpid=$(sed -n 's/.*started the writer .*(pid \([0-9]*\)).*/\1/p' "$work/shell.log" | tail -1)
-    fpid=$(sed -n 's/.*started .*frame.sh .*(pid \([0-9]*\)).*/\1/p' "$work/shell.log" | head -1)
+    fpid=$(sed -n 's/.*started .*frame.sh .*(pid \([0-9]*\)).*/\1/p' "$work/shell.log" | tail -1)
     echo "before disable: writer $wpid alive=$(kill -0 "$wpid" 2>/dev/null && echo yes || echo no) frame $fpid alive=$(kill -0 "$fpid" 2>/dev/null && echo yes || echo no)"
     gnome-extensions disable backdrop@goetia.works
     sleep 2

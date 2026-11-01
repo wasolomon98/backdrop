@@ -116,15 +116,53 @@ export default class BackdropExtension extends Extension {
         this._writerStarted = false;
         this._respawns = 0;
         this._bgAddedId = Main.layoutManager._backgroundGroup.connect('child-added', () => this._raiseActor('wallpaper added'));
+        this._frame = frame;
+        this._frameRespawns = 0;
+        this._spawnFrame();
+    }
+
+    /* Starts frame (again, after it died: same backoff as the writer). */
+    _spawnFrame() {
+        const gen = this._gen;
+        let started;
         try {
-            const started = startFrame([frame, ...FRAME_ARGS]);
-            this._client = started.client;
-            this._subprocess = started.subprocess;
-            console.log(`backdrop: started ${frame} ${FRAME_ARGS.join(' ')} (pid ${this._subprocess.get_identifier()})`);
+            started = startFrame([this._frame, ...FRAME_ARGS]);
         } catch (e) {
-            console.error(`backdrop: cannot start ${frame}: ${e.message}`);
-            this.disable();
+            console.error(`backdrop: cannot start ${this._frame}: ${e.message}`);
+            this._frameFailed(gen, 0);
+            return;
         }
+        const proc = started.subprocess;
+        this._client = started.client;
+        this._subprocess = proc;
+        const t0 = GLib.get_monotonic_time();
+        console.log(`backdrop: started ${this._frame} ${FRAME_ARGS.join(' ')} (pid ${proc.get_identifier()})`);
+        proc.wait_async(null, (p, res) => {
+            try { p.wait_finish(res); } catch (e) { /* the status below says */ }
+            if (gen !== this._gen) return;          /* disabled meanwhile: that was our SIGTERM */
+            if (this._subprocess === p) this._subprocess = null;
+            const exited = p.get_if_exited();
+            const status = exited ? p.get_exit_status() : 128 + p.get_term_sig();
+            const ranUs = GLib.get_monotonic_time() - t0;
+            console.error(`backdrop: frame ${exited ? `exited ${status}` : `was killed by signal ${status - 128}`} ` +
+                          `after ${(ranUs / 1000000).toFixed(1)} s`);
+            this._frameFailed(gen, ranUs);
+        });
+    }
+
+    /* frame is gone (its window with it): start it again after a backoff, three times at most. The
+     * writer, if any, keeps running: the new frame adopts the same canvas file. */
+    _frameFailed(gen, ranUs) {
+        if (gen !== this._gen) return;
+        if (ranUs >= WRITER_HEALTHY_US) this._frameRespawns = 0;
+        if (this._frameRespawns >= RESPAWN_DELAYS.length) {
+            console.error(`backdrop: frame failed ${RESPAWN_DELAYS.length} respawns in a row; giving up ` +
+                          '(the desktop shows no wallpaper; fix frame, then disable and enable the extension)');
+            return;
+        }
+        const delay = RESPAWN_DELAYS[this._frameRespawns++];
+        console.log(`backdrop: respawning frame in ${delay} ms (respawn ${this._frameRespawns} of ${RESPAWN_DELAYS.length})`);
+        this._later(delay, () => this._spawnFrame());
     }
 
     /* The map of frame's toplevel: make it the desktop window, on every workspace, sized to the primary monitor. */
@@ -132,6 +170,8 @@ export default class BackdropExtension extends Extension {
         const win = actor.meta_window;
         if (!this._client || this._window || !this._client.owns_window(win)) return;
         this._window = win;
+        this._dumps = 0;
+        this._fitTries = 0;
         if (typeof this._client.hide_from_window_list === 'function')
             this._client.hide_from_window_list(win);         /* not in the overview, not in alt-tab */
         if (typeof this._client.make_desktop === 'function')
