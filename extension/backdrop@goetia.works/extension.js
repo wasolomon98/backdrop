@@ -350,6 +350,16 @@ export default class BackdropExtension extends Extension {
         this._later(delay, () => this._spawnWriter());
     }
 
+    _forgetWindow() {
+        if (!this._window) return;
+        console.log('backdrop: the frame window is going away');
+        for (const id of this._windowIds) {
+            try { this._window.disconnect(id); } catch (e) { /* already gone */ }
+        }
+        this._windowIds = [];
+        this._window = null;
+    }
+
     _later(ms, fn) {
         const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._timeouts = this._timeouts.filter(t => t !== id);
@@ -438,27 +448,20 @@ export default class BackdropExtension extends Extension {
         try {
             this._windowIds.push(this._window.connect(name, handler));
         } catch (e) {
-    _forgetWindow() {
-        if (!this._window) return;
-        console.log('backdrop: the frame window is going away');
-        for (const id of this._windowIds) {
-            try { this._window.disconnect(id); } catch (e) { /* already gone */ }
-        }
-        this._windowIds = [];
-        this._window = null;
-    }
-
             console.error(`backdrop: cannot watch '${name}' on the window: ${e.message}`);
         }
     }
 
-    /* On every workspace, now and after any change; says what mutter reports. */
+    /* On every workspace, now and after any change. Says what mutter reports when mapped and when
+     * it had to put the window back; a workspace switch that changes nothing says nothing. */
     _stick(why) {
         const win = this._window;
         if (!win) return;
-        if (!win.is_on_all_workspaces()) win.stick();
-        console.log(`backdrop: ${why}: window type ${win.get_window_type()} (desktop is ${Meta.WindowType.DESKTOP}), ` +
-                    `on all workspaces: ${win.is_on_all_workspaces()}`);
+        const was = win.is_on_all_workspaces();
+        if (!was) win.stick();
+        if (why === 'mapped' || !was)
+            console.log(`backdrop: ${why}: window type ${win.get_window_type()} (desktop is ${Meta.WindowType.DESKTOP}), ` +
+                        `on all workspaces: ${win.is_on_all_workspaces()}${was ? '' : ' (was not: stuck again)'}`);
         if (!win.is_on_all_workspaces())
             console.error('backdrop: the frame window is NOT on all workspaces; it will show on one only');
     }
