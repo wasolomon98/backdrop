@@ -262,6 +262,12 @@ drvwant "bad size" 1 run -s 100x -n 1 -d "$tmp/run"
 says "bad size" "size" backdrop.sh
 drvwant "bad size 2" 1 run -s "1920 x 1200" -n 1 -d "$tmp/run"
 says "bad size 2" "size" backdrop.sh
+# no $XDG_RUNTIME_DIR and no -d: refused, never a default under /tmp
+for c in once "run -n 1" stop; do
+    env -u XDG_RUNTIME_DIR sh "$proj/backdrop.sh" $c > "$tmp/out" 2> "$tmp/err" < /dev/null; got=$?
+    [ "$got" -eq 1 ] && ok || bad "'$c' without XDG_RUNTIME_DIR or -d (exit $got, want 1)"
+    says "'$c' without XDG_RUNTIME_DIR" "XDG_RUNTIME_DIR" backdrop.sh
+done
 drvwant "flag that does not apply" 1 once -r 2 -d "$tmp/run"
 says "flag that does not apply" "does not apply" backdrop.sh
 drvwant "operand" 1 run extra

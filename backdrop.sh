@@ -17,7 +17,8 @@
 # restore sets picture-uri, picture-uri-dark and picture-options back to restore/original.settings.
 #
 # Nothing here installs anything or starts at login. The original wallpaper file is never written.
-# picture-options is never changed. DIR defaults to $XDG_RUNTIME_DIR/backdrop (memory, not disk).
+# picture-options is never changed. DIR defaults to $XDG_RUNTIME_DIR/backdrop (memory, not disk); with no
+# $XDG_RUNTIME_DIR it must be given: nothing is ever put under /tmp.
 # Environment: GSETTINGS names the gsettings program (the sheet puts a fake there).
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -76,7 +77,7 @@ point_at() {
 
 # Common flags. Sets rate seed first count size dir keep; the command says which it accepts.
 rate=1 seed=0 first=0 count= size=1920x1200 zlevel=0 keep=0
-dir=${XDG_RUNTIME_DIR:-/tmp}/backdrop
+dir=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/backdrop}      # no default under /tmp: world-writable, guessable
 parse_flags() {
     allowed=$1; shift
     while [ $# -gt 0 ]; do
@@ -103,6 +104,7 @@ parse_flags() {
         *) misuse "takes no operands, got '$1'" ;;
         esac
     done
+    [ -n "$dir" ] || die "XDG_RUNTIME_DIR is not set; give -d DIR"
 }
 
 case ${1:-} in
