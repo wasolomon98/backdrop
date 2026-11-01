@@ -1,9 +1,11 @@
 /* scene.h -- the sacred-geometry backdrop: a frame of it, from a seed and a frame number.
  *
- * Provides: scene_draw_frame, scene_default_period.
+ * Provides: scene_draw_frame, and the constants SCENE_LEVELS and SCENE_PERIOD.
  * Assumes: a frame is a pure function of (seed, frame, period, canvas size). Nothing
- * else is read: no clock, no state kept between calls, no files. Frame 0 of seed 0 is the
- * original composition; the animation closes a loop at every multiple of the period. */
+ * else is read: no clock, no files. The one thing kept between calls is a cache of the
+ * ground for the last canvas size (a static: not for threads), which never changes a
+ * picture. Frame 0 of seed 0 is the original composition; the animation closes a loop at
+ * every multiple of the period. */
 #ifndef SCENE_H
 #define SCENE_H
 
