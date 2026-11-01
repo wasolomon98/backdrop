@@ -31,6 +31,7 @@ if [ -n "$FRAME_KILL" ]; then   # FRAME_KILL=1: frame (the pid the extension log
     kpid=$(sed -n 's/.*started .*frame.sh .*(pid \([0-9]*\)).*/\1/p' "$work/shell.log" | head -1)
     [ -n "$kpid" ] && kill -KILL "$kpid"
 fi
+sleep ${HEADLESS_SECONDS:-14}
 if [ -n "$DISABLE_TEST" ]; then
     # the writer drew into the canvas; then disable must leave no frame and no writer behind
     seq() { od -An -tu4 -j28 -N4 "$work/canvas" | tr -d ' '; }
@@ -43,6 +44,7 @@ if [ -n "$DISABLE_TEST" ]; then
     sleep 2
     echo "after disable: writer alive=$(kill -0 "$wpid" 2>/dev/null && echo yes || echo no) frame alive=$(kill -0 "$fpid" 2>/dev/null && echo yes || echo no)"
 fi
+[ -n "$prestart" ] && kill $prestart
 kill $shell
 sleep 1
 [ -n "$KEEP_LOG" ] && cp "$work/shell.log" "$KEEP_LOG"
