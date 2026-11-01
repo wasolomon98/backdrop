@@ -1,6 +1,7 @@
 *.o
 /backdrop
 /p6png
+/canvas_sample
 *_test
 *.ppm
 *.png

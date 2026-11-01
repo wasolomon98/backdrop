@@ -7,6 +7,7 @@ SIGL    ?= ../sigl
 
 MODULES  = scene
 PROGRAMS = backdrop p6png
+TOOLS    = canvas_sample
 OBJS     = $(MODULES:=.o)
 TESTS    = $(MODULES:=_test)
 
@@ -19,6 +20,7 @@ $(SIGL)/libsigl.a:
 
 scene.o:    scene.c scene.h $(SIGL)/include/sigl.h
 backdrop.o: backdrop.c scene.h $(SIGL)/include/sigl.h
+canvas_sample.o: canvas_sample.c $(SIGL)/include/sigl.h
 p6png.o:    p6png.c
 
 %.o: %.c | $(SIGL)/libsigl.a
@@ -30,12 +32,16 @@ backdrop: backdrop.o scene.o
 p6png: p6png.o
 	$(CC) $(CFLAGS) -o $@ $^ -lz
 
+# a test tool: reads the shared canvas as a presenter does (test.sh uses it), not part of `make`
+canvas_sample: canvas_sample.o
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
 # <module>_test compiles <module>.c with -D<MODULE>_TEST (its test block on) and links the other
 # modules' plain objects: exactly one main.
 %_test: %.c %.h $(OBJS) | $(SIGL)/libsigl.a
 	$(CC) $(CFLAGS) -D$(shell echo $* | tr a-z A-Z)_TEST $< $(filter-out $*.o,$(OBJS)) $(LDLIBS) -o $@
 
-test: $(TESTS) $(PROGRAMS)
+test: $(TESTS) $(PROGRAMS) $(TOOLS)
 	@for t in $(TESTS); do printf '%s: ' $$t; ./$$t || exit 1; done
 	@sh test.sh
 
@@ -47,4 +53,4 @@ sanitize:
 	$(MAKE) clean
 
 clean:
-	rm -f $(OBJS) $(TESTS) $(PROGRAMS) backdrop.o p6png.o
+	rm -f $(OBJS) $(TESTS) $(PROGRAMS) $(TOOLS) backdrop.o p6png.o canvas_sample.o

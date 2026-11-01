@@ -93,9 +93,12 @@ What to expect, and what is not settled by a sheet:
   (`journalctl --user -b | grep backdrop`). Check in Looking Glass (Alt-F2, `lg`):
   `Meta.WaylandClient.prototype.make_desktop`.
 - Ubuntu's desktop icons are a desktop window too; `frame` is lowered under them.
-- One page: a frame drawn while the compositor is reading the canvas can tear. At 30 a
-  second with a 15 ms draw the reads land in the idle gap; at 60 they would not, and that
-  is what the canvas's reserved second page is for.
+- One page: the compositor can read the canvas at any moment. A run draws each frame off
+  to the side and copies it in (about a millisecond), so a read that lands in the copy sees
+  two whole pictures a frame apart, never the bare ground (it used to draw in place, ground
+  first, and a read between the two showed the wallpaper with no shapes: the stutter). The
+  copy can still show a seam; at 60 a second that is what the canvas's reserved second page
+  is for.
 - `-S 1` draws logical pixels on a 2x output and the GPU upscales; drop it in the
   extension's `FRAME_ARGS` for native pixels (four times the drawing).
 

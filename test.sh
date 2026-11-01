@@ -131,6 +131,18 @@ want "adopt the canvas" 0 ./backdrop -r 240 -c 2 -s 160x100 -o "shm:$tmp/canvas"
 # the picture in the canvas is the picture on the pipe: frame 0's pixel (0,0), B G R X against R G B
 want "one frame into a fresh canvas" 0 ./backdrop -r 240 -c 1 -s 16x16 -o "shm:$tmp/c0"
 [ "$(od -An -tx1 -j 64 -N 3 "$tmp/c0" | tr -d ' \n')" = "$(od -An -tx1 -j 13 -N 3 "$tmp/f0.ppm" | awk '{print $3 $2 $1}')" ] && ok || bad "canvas pixel (0,0) is frame 0's, bytes reversed"
+# the picture a presenter reads is never half drawn: a reader that ignores the writer (canvas_sample) and
+# reads the canvas over and over while backdrop runs at 240 a second never sees the bare ground or a
+# partial figure. Drawn in place into the canvas, the ground goes down first and the shapes follow, so a
+# reader that comes between sees the ground alone; the frame is drawn off to the side and copied in.
+./backdrop -r 240 -c 1 -s 480x300 -o "shm:$tmp/c3"
+./backdrop -r 240 -c 400 -s 480x300 -o "shm:$tmp/c3" & pid=$!
+./canvas_sample "$tmp/c3" 401 > "$tmp/out" 2> "$tmp/err"; got=$?
+wait $pid
+[ "$got" -eq 0 ] && ok || bad "canvas_sample could not read the canvas (exit $got: $(head -c 100 "$tmp/err"))"
+set -- $(cat "$tmp/out")
+[ "$2" -gt 100 ] && ok || bad "canvas_sample took fewer than 100 samples ($(cat "$tmp/out"))"
+[ "$4" -eq 0 ] && ok || bad "a reader saw a torn picture: $(cat "$tmp/out")"
 # a run stops on SIGTERM with exit 0, after the frame it was on
 ./backdrop -r 100 -s 16x16 -o "shm:$tmp/c1" & pid=$!
 sleep 0.3; kill -TERM $pid; wait $pid; [ $? -eq 0 ] && ok || bad "SIGTERM ends a run with exit 0"

@@ -11,7 +11,10 @@
  * gsettings, no process per frame; the cost of a frame is the drawing. A canvas that is there is
  * adopted at ITS size (frame makes it the screen's size), and if frame replaces the canvas file
  * under us (a new size) the next frame notices and reopens it, so the two may start in either
- * order. Writing a picture to a wallpaper file, and telling the desktop about it, is still the
+ * order. A frame is drawn off to the side, in a canvas of our own, and copied into the surface in
+ * one go: the surface's pixels are what a presenter reads at any moment, and drawing in place would
+ * show it the ground alone (the ground goes down first, the shapes after) whenever it came between.
+ * Writing a picture to a wallpaper file, and telling the desktop about it, is still the
  * shell's job (backdrop.sh). */
 #include "scene.h"
 #include "sigl.h"
@@ -82,6 +85,14 @@ static ino_t canvas_inode(const char *path)
     return path && stat(path, &st) == 0 ? st.st_ino : 0;
 }
 
+/* Copies the finished picture into the surface's canvas, row by row: the one step a reader of the
+ * surface can catch half done, and then it sees two whole pictures, a frame apart, never a bare ground. */
+static void publish(sigl_fb *canvas, const sigl_fb *picture)
+{
+    for (int y = 0; y < canvas->h; y++)
+        memcpy(sigl_px(canvas, 0, y), sigl_px(picture, 0, y), (size_t)canvas->w * 4);
+}
+
 static int cannot(const char *what)
 {
     fprintf(stderr, PROG ": cannot %s: %s\n", what, strerror(errno));
@@ -131,6 +142,7 @@ int main(int argc, char **argv)
 
     /* The run: a fixed step on the monotonic clock. A frame that comes late is drawn at once and
      * the clock restarts from it, so a stall is skipped frames, never a burst to catch up. */
+    sigl_fb *work = NULL;                              /* the frame in progress; the surface's size */
     signal(SIGINT, on_stop);
     signal(SIGTERM, on_stop);
     struct timespec next, step = { .tv_sec = (time_t)(1 / rate), .tv_nsec = (long)(1000000000ULL / rate % 1000000000ULL) };
@@ -142,8 +154,14 @@ int main(int argc, char **argv)
             if (!(s = sigl_open(w, h, hint))) return cannot("reopen the surface");
             ino = now_ino;
         }
-        scene_draw_frame(sigl_canvas(s), (uint64_t)seed, (long)frame_no, (long)period);
-        if (sigl_present(s) != 0) { int rc = cannot("write the picture"); sigl_close(s); return rc; }
+        sigl_fb *canvas = sigl_canvas(s);
+        if (!work || work->w != canvas->w || work->h != canvas->h) {   /* first frame, or a canvas of a new size */
+            sigl_fb_free(work);
+            if (!(work = sigl_fb_alloc(canvas->w, canvas->h))) { sigl_close(s); return cannot("allocate a frame"); }
+        }
+        scene_draw_frame(work, (uint64_t)seed, (long)frame_no, (long)period);
+        publish(canvas, work);
+        if (sigl_present(s) != 0) { int rc = cannot("write the picture"); sigl_close(s); sigl_fb_free(work); return rc; }
         frame_no = (frame_no + 1) % period;            /* stays small forever */
         if (count && ++done == count) break;           /* the last frame is not followed by a wait */
         next.tv_nsec += step.tv_nsec; next.tv_sec += step.tv_sec;
@@ -154,6 +172,7 @@ int main(int argc, char **argv)
         else while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR && !stop) ;
     }
     sigl_close(s);
+    sigl_fb_free(work);
     free(path);
     return 0;
 }
