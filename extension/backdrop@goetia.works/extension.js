@@ -474,7 +474,7 @@ export default class BackdropExtension extends Extension {
         this._fit(why);
         this._raiseActor(why);
         this._later(300, () => this._settle(why));
-        this._dump(why);
+        if (why === 'monitors changed') this._dump(why);
     }
 
     /* Mutter maximizes a new window that is about the size of the screen, and a maximized window
@@ -502,8 +502,10 @@ export default class BackdropExtension extends Extension {
         win.move_to_monitor(index);
         win.move_resize_frame(false, geo.x, geo.y, geo.width, geo.height);
         const after = win.get_frame_rect();
-        console.log(`backdrop: fit (${why}): ${before.x},${before.y} ${before.width}x${before.height} -> ` +
-                    `${after.x},${after.y} ${after.width}x${after.height} (monitor ${geo.x},${geo.y} ${geo.width}x${geo.height})`);
+        const changed = before.x !== geo.x || before.y !== geo.y || before.width !== geo.width || before.height !== geo.height;
+        if (changed)                                  /* a fit that finds it already right says nothing */
+            console.log(`backdrop: fit (${why}): ${before.x},${before.y} ${before.width}x${before.height} -> ` +
+                        `asked ${geo.x},${geo.y} ${geo.width}x${geo.height}, now ${after.x},${after.y} ${after.width}x${after.height}`);
     }
 
     disable() {
