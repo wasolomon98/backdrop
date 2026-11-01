@@ -2,7 +2,7 @@
 
 An animated desktop background: the sacred-geometry wallpaper (a circle with a
 triangle, a square and a pentagon inscribed in it, six levels deep) redrawn in
-code with sigl, with the shapes slowly turning and breathing against each other.
+code with sigl, with the shapes slowly turning against each other.
 Each frame is a pure function of the seed and the frame number.
 
 Local only. It is not installed, starts nothing at login, and never writes the
@@ -103,13 +103,15 @@ What to expect, and what is not settled by a sheet:
 
 Frame `n` of a loop of `P` frames is the position `n mod P` in it. The triangle
 and pentagon turn one way and the square the other, odd levels reversed, deeper
-levels faster; every shape also breathes by 3 percent at its own rate, the
-breath running inward level by level; the dial ring turns. Every rate is a whole
-number of symmetry steps or breaths per loop, so the loop closes without a seam.
+levels faster; the dial ring turns. Every rate is a whole number of symmetry
+steps per loop, so the loop closes without a seam. Nothing changes size: each
+level's circle has one fixed radius and every vertex of its polygons stays on
+it, so a polygon traces its circle exactly (the sheet checks the distance of
+every vertex from the centre at every frame of the loop).
 At 1 frame a second the 1200-frame loop takes 20 minutes; the outer triangle
 turns 120 degrees in it, the innermost shapes 720.
 
-The seed gives each shape its own starting turn and breath. Seed 0, frame 0 is
+The seed gives each shape its own starting turn. Seed 0, frame 0 is
 the original composition. Same seed and frame, same bytes, any day, any order.
 
 ## Cost

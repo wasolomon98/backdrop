@@ -11,12 +11,15 @@
  *
  * The motion: every polygon at every level turns about the centre, the triangle and the
  * pentagon one way and the square the other, odd levels reversed and deeper levels faster, so
- * the figure unscrews and re-aligns. Every circle and polygon also breathes, each shape at its
- * own rate, the breath travelling inward level by level. The dial ring turns. All rates are whole
- * numbers of turns, symmetry steps or breaths per loop, so frame period_frames is frame 0 again.
+ * the figure unscrews and re-aligns. The dial ring turns. Nothing else moves: a level's circle
+ * has one fixed radius (level_radius) and every vertex of every strong polygon of that level
+ * stays on it, so a polygon traces its circle exactly. (There used to be a breath, a swell and
+ * shrink of each shape at its own rate; it pulled the vertices off their circle and the circles
+ * in and out, and was taken out.) All rates are whole numbers of turns or symmetry steps per
+ * loop, so frame period_frames is frame 0 again.
  *
  * The seed: seed 0 is the original, with every shape standing on its vertex at frame 0. Any
- * other seed gives each shape its own starting turn and breath, a fixed function of the seed.
+ * other seed gives each shape its own starting turn, a fixed function of the seed.
  * Assumes: see scene.h. Angles in radians, counter-clockwise, as in the maths; the canvas has y down. */
 #include "scene.h"
 
@@ -31,17 +34,13 @@ enum shape { SHAPE_CIRCLE, SHAPE_TRIANGLE, SHAPE_SQUARE, SHAPE_PENTAGON, SHAPE_C
 
 static const int      sides[SHAPE_COUNT]     = { 0, 3, 4, 5 };
 static const int      turn_dir[SHAPE_COUNT]  = { 0, 1, -1, 1 };     // triangle and pentagon one way, square the other
-static const int      breath_q[SHAPE_COUNT]  = { 3, 2, 5, 4 };      // breaths per loop: different, so they phase against each other
 static const uint32_t colour[SHAPE_COUNT]    = { 0x18ff18, 0x303030, 0x3838d6, 0xff3030 };
 static const double   level_alpha[SCENE_LEVELS] = { 0.95, 0.80, 0.62, 0.50, 0.42, 0.36 };
 
 #define CONSTRUCTION_LEVELS 2   // faint construction lines on the two outer levels only: deeper in they are mud
-#define BREATH_DEPTH 0.03       // a shape swells and shrinks by this fraction of its radius
-#define BREATH_LAG   0.7        // radians of breath phase between one level and the next in
 
 struct phases {
     double turn[SCENE_LEVELS][SHAPE_COUNT];     // the starting turn of each shape
-    double breath[SCENE_LEVELS][SHAPE_COUNT];   // the starting phase of each shape's breath
 };
 
 static uint64_t splitmix(uint64_t *state)
@@ -58,16 +57,17 @@ static double unit_draw(uint64_t *state)
 }
 
 /* Always draws in the same order, so adding a level never changes the levels before it.
- * Seed 0 draws and discards: the original has no offsets. */
+ * Seed 0 draws and discards: the original has no offsets. Each shape still draws a second
+ * number, the old breath phase, and drops it: so every seed keeps the turns it always had. */
 static void phases_from_seed(uint64_t seed, struct phases *p)
 {
     uint64_t state = seed;
     for (int level = 0; level < SCENE_LEVELS; level++)
         for (int k = 0; k < SHAPE_COUNT; k++) {
-            double turn = unit_draw(&state), breath = unit_draw(&state);
+            double turn = unit_draw(&state);
+            (void)unit_draw(&state);                             // the dropped breath phase
             double step = sides[k] ? SCENE_TAU / sides[k] : 0;   // one symmetry step: the figure looks the same after it
             p->turn[level][k] = seed ? turn * step : 0;
-            p->breath[level][k] = BREATH_LAG * level + (seed ? breath * SCENE_TAU : 0);
         }
 }
 
@@ -84,18 +84,28 @@ static void vertex(const struct view *v, double r, int n, double turn, int j, do
     *y = v->cy - r * sin(a);
 }
 
-static double breath_scale(int k, int level, double loop_pos, const struct phases *p)
-{
-    double phase = p->breath[level][k];
-    return 1 + BREATH_DEPTH * (sin(SCENE_TAU * breath_q[k] * loop_pos + phase) - sin(phase));
-}
-
 static double turn_angle(int k, int level, double loop_pos, const struct phases *p)
 {
     if (sides[k] == 0) return p->turn[level][k];                          // a circle has no sides to turn by
     double step = SCENE_TAU / sides[k];
     int dir = (level & 1) ? -turn_dir[k] : turn_dir[k];
     return p->turn[level][k] + dir * step * (1 + level) * loop_pos;
+}
+
+/* The radius of a level's circle, and of the circle its strong polygons are inscribed in: one
+ * number per level, never a function of the frame, so no vertex can leave its circle. */
+static double level_radius(const struct view *v, int level)
+{
+    return v->radius / (double)(1L << level);
+}
+
+/* The vertices of shape k's polygon at a level, at factor times the level's radius and turned
+ * extra radians beyond turn_angle: factor 1 and extra 0 is the strong polygon, inscribed. */
+static void figure_vertices(const struct view *v, int level, int k, double loop_pos, const struct phases *p,
+                            double factor, double extra, double *x, double *y)
+{
+    double r = level_radius(v, level) * factor, t = turn_angle(k, level, loop_pos, p) + extra;
+    for (int j = 0; j < sides[k]; j++) vertex(v, r, sides[k], t, j, &x[j], &y[j]);
 }
 
 // Paints the ground into canvas from scratch: the slow part of a frame (half of it, 3 ms of 6.5).
@@ -176,28 +186,22 @@ static void outline(sigl_fb *canvas, const double *x, const double *y, int n, do
 static void draw_construction(const struct view *v, int level, double loop_pos, const struct phases *p)
 {
     sigl_fb *c = v->canvas;
-    double u = v->unit, scale = v->radius / (double)(1L << level);
+    double u = v->unit;
     double x[5], y[5], x2[5], y2[5];
 
-    double rp = scale * breath_scale(SHAPE_PENTAGON, level, loop_pos, p);
-    double tp = turn_angle(SHAPE_PENTAGON, level, loop_pos, p);
-    for (int j = 0; j < 5; j++) vertex(v, rp, 5, tp, j, &x[j], &y[j]);
+    figure_vertices(v, level, SHAPE_PENTAGON, loop_pos, p, 1, 0, x, y);
     for (int j = 0; j < 5; j++)                                           // the pentagram: every second vertex
         sigl_line_aa(c, x[j], y[j], x[(j + 2) % 5], y[(j + 2) % 5], u, colour[SHAPE_PENTAGON], 0.22);
 
-    double rt = scale * breath_scale(SHAPE_TRIANGLE, level, loop_pos, p);
-    double tt = turn_angle(SHAPE_TRIANGLE, level, loop_pos, p) + SCENE_PI;   // the triangle pointing the other way
-    for (int j = 0; j < 3; j++) vertex(v, rt, 3, tt, j, &x2[j], &y2[j]);
+    figure_vertices(v, level, SHAPE_TRIANGLE, loop_pos, p, 1, SCENE_PI, x2, y2);   // pointing the other way
     outline(c, x2, y2, 3, u, colour[SHAPE_TRIANGLE], 0.16);
 
-    double rs = scale * breath_scale(SHAPE_SQUARE, level, loop_pos, p);
-    double ts = turn_angle(SHAPE_SQUARE, level, loop_pos, p) + SCENE_PI / 4;  // the square standing on its side: tangent to the circle
-    double side = rs * sqrt(2.0);
-    for (int j = 0; j < 4; j++) vertex(v, side, 4, ts, j, &x2[j % 4], &y2[j % 4]);
+    // the square standing on its side, tangent to the circle: its corners are sqrt(2) out
+    figure_vertices(v, level, SHAPE_SQUARE, loop_pos, p, sqrt(2.0), SCENE_PI / 4, x2, y2);
     outline(c, x2, y2, 4, u, colour[SHAPE_SQUARE], 0.24);
 
     if (level == 0) {                                                      // rays and dashed circles: the outer figure only
-        double rc = scale * breath_scale(SHAPE_CIRCLE, level, loop_pos, p);
+        double rc = level_radius(v, level);
         for (int j = 0; j < 5; j++) sigl_line_aa(c, v->cx, v->cy, x[j], y[j], u, 0x969698, 0.26);
         sigl_ring_aa(c, v->cx, v->cy, rc * 0.62, u, colour[SHAPE_PENTAGON], 0.45, 7 * u, 6 * u);
         sigl_ring_aa(c, v->cx, v->cy, rc * 0.55, u, colour[SHAPE_SQUARE], 0.45, 7 * u, 6 * u);
@@ -208,22 +212,19 @@ static void draw_construction(const struct view *v, int level, double loop_pos, 
 static void draw_level(const struct view *v, int level, double loop_pos, const struct phases *p)
 {
     sigl_fb *c = v->canvas;
-    double u = v->unit, scale = v->radius / (double)(1L << level);
+    double u = v->unit;
     double alpha = level_alpha[level];
     double width = u * (1.5 - 0.1 * level);
     if (width < 1.0) width = 1.0;                                          // a hairline is a pixel at least, on any canvas size
     double x[5], y[5];
 
-    sigl_ring_aa(c, v->cx, v->cy, scale * breath_scale(SHAPE_CIRCLE, level, loop_pos, p),
-                 width * 1.4, colour[SHAPE_CIRCLE], alpha, 0, 0);
+    sigl_ring_aa(c, v->cx, v->cy, level_radius(v, level), width * 1.4, colour[SHAPE_CIRCLE], alpha, 0, 0);
 
     static const enum shape order[3] = { SHAPE_SQUARE, SHAPE_PENTAGON, SHAPE_TRIANGLE };
     for (int o = 0; o < 3; o++) {
         enum shape k = order[o];
-        int n = sides[k];
-        double r = scale * breath_scale(k, level, loop_pos, p), t = turn_angle(k, level, loop_pos, p);
-        for (int j = 0; j < n; j++) vertex(v, r, n, t, j, &x[j], &y[j]);
-        outline(c, x, y, n, width, colour[k], alpha);
+        figure_vertices(v, level, k, loop_pos, p, 1, 0, x, y);
+        outline(c, x, y, sides[k], width, colour[k], alpha);
     }
 }
 
@@ -233,28 +234,26 @@ static void draw_vertices(const struct view *v, double loop_pos, const struct ph
     double u = v->unit;
     double dot = 4.5 * u;
     for (int k = SHAPE_TRIANGLE; k < SHAPE_COUNT; k++) {
-        int n = sides[k];
-        double r = v->radius * breath_scale(k, 0, loop_pos, p), t = turn_angle(k, 0, loop_pos, p);
-        for (int j = 0; j < n; j++) {
-            double x, y;
-            vertex(v, r, n, t, j, &x, &y);
-            sigl_disc_aa(v->canvas, x, y, dot, 0x73767e, 0.95);
-        }
-        double r1 = v->radius / 2 * breath_scale(k, 1, loop_pos, p), t1 = turn_angle(k, 1, loop_pos, p);
-        for (int j = 0; j < n; j++) {
-            double x, y;
-            vertex(v, r1, n, t1, j, &x, &y);
-            sigl_disc_aa(v->canvas, x, y, 2.5 * u, 0xf6f6f6, 0.9);
-            sigl_ring_aa(v->canvas, x, y, 2.5 * u, u, colour[k], 0.8, 0, 0);
+        double x[5], y[5];
+        figure_vertices(v, 0, k, loop_pos, p, 1, 0, x, y);
+        for (int j = 0; j < sides[k]; j++) sigl_disc_aa(v->canvas, x[j], y[j], dot, 0x73767e, 0.95);
+        figure_vertices(v, 1, k, loop_pos, p, 1, 0, x, y);
+        for (int j = 0; j < sides[k]; j++) {
+            sigl_disc_aa(v->canvas, x[j], y[j], 2.5 * u, 0xf6f6f6, 0.9);
+            sigl_ring_aa(v->canvas, x[j], y[j], 2.5 * u, u, colour[k], 0.8, 0, 0);
         }
     }
 }
 
-void scene_draw_frame(sigl_fb *canvas, uint64_t seed, long frame_no, long period_frames)
+/* The position in the loop, in [0, 1): the shape functions take whole turns of it, so frame_no
+ * and frame_no + period are the same picture, and only the remainder matters. */
+static double loop_position(long frame_no, long period_frames)
 {
-    struct phases p;
-    phases_from_seed(seed, &p);
+    return (double)(frame_no % period_frames) / (double)period_frames;
+}
 
+static struct view view_of(sigl_fb *canvas)
+{
     struct view v;
     v.canvas = canvas;
     v.cx = canvas->w / 2.0;
@@ -262,11 +261,16 @@ void scene_draw_frame(sigl_fb *canvas, uint64_t seed, long frame_no, long period
     double by_width = 0.225 * canvas->w, by_height = 0.36 * canvas->h;
     v.radius = by_width < by_height ? by_width : by_height;
     v.unit = canvas->w / 1920.0;
+    return v;
+}
 
-    // The position in the loop, in [0, 1): the shape functions take whole turns of it, so
-    // frame_no and frame_no + period are the same picture, and only the remainder matters.
-    long rest = frame_no % period_frames;
-    double loop_pos = (double)rest / (double)period_frames;
+void scene_draw_frame(sigl_fb *canvas, uint64_t seed, long frame_no, long period_frames)
+{
+    struct phases p;
+    phases_from_seed(seed, &p);
+    struct view v = view_of(canvas);
+
+    double loop_pos = loop_position(frame_no, period_frames);
 
     draw_ground(canvas);
     draw_axes_and_dial(&v, loop_pos);
@@ -317,21 +321,39 @@ static long distance_far(const sigl_fb *a, const sigl_fb *b)
     return n;
 }
 
+static int by_double(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
 static int px_channel(const sigl_fb *f, int x, int y, int shift)
 {
     return (int)((*sigl_px(f, x, y) >> shift) & 0xff);
 }
 
-/* A green circle's radius: walk in along the 45 degree ray (up and to the right) from hi to lo pixels
- * out from the centre and report the first green pixel, in pixels from the centre. 0 if none. */
+/* A green circle's radius: walk in from hi to lo pixels out from the centre along several rays in the
+ * upper right quadrant and report the median of the first green pixel on each, in pixels from the centre.
+ * (A line or a vertex mark may lie across the circle on one ray, hiding it there; not on most.)
+ * 0 if fewer than three rays find it. */
 static double green_radius(const sigl_fb *f, double hi, double lo)
 {
-    double cx = f->w / 2.0, cy = f->h / 2.0;
-    for (double r = hi; r > lo; r -= 0.25) {
-        int x = (int)floor(cx + r * 0.70710678), y = (int)floor(cy - r * 0.70710678);
-        if (px_channel(f, x, y, 8) > 190 && px_channel(f, x, y, 16) < 150 && px_channel(f, x, y, 0) < 150) return r;
+    static const double degrees[7] = { 45, 37, 53, 29, 61, 21, 69 };
+    double cx = f->w / 2.0, cy = f->h / 2.0, found[7];
+    int n = 0;
+    for (int k = 0; k < 7; k++) {
+        double c = cos(degrees[k] * SCENE_PI / 180), s = sin(degrees[k] * SCENE_PI / 180);
+        for (double r = hi; r > lo; r -= 0.25) {
+            int x = (int)floor(cx + r * c), y = (int)floor(cy - r * s);
+            if (px_channel(f, x, y, 8) > 190 && px_channel(f, x, y, 16) < 150 && px_channel(f, x, y, 0) < 150) {
+                found[n++] = r;
+                break;
+            }
+        }
     }
-    return 0;
+    if (n < 3) return 0;
+    qsort(found, (size_t)n, sizeof *found, by_double);
+    return found[n / 2];
 }
 
 int main(void)
@@ -471,10 +493,10 @@ int main(void)
     // the outer circle's radius, found by walking in from outside along the 45 degree ray
     {
         sigl_fb *q = frame(CW, CH, 0, SCENE_PERIOD / 4, SCENE_PERIOD);
-        // at a quarter loop the circle (q 3) has breathed to 1 - 0.03, the triangle (q 2) is back at 1,
-        // the square (q 5) is at 1.03 and the pentagon (q 4) at 1; they turned 30, -22.5 and 18 degrees
-        CHECK(fabs(green_radius(q, 520, 300) - 432.0 * 0.97) < 1.6);
-        double tri = 432.0, sq = 432.0 * 1.03, pent = 432.0;
+        // at a quarter loop the circle is still 432 (nothing breathes) and so is every polygon's
+        // circumradius; the polygons turned 30, -22.5 and 18 degrees
+        CHECK(fabs(green_radius(q, 520, 300) - 432.0) < 1.6);
+        double tri = 432.0, sq = 432.0, pent = 432.0;
         double ta = (90.0 + 30.0) * SCENE_PI / 180, sa = (90.0 - 22.5) * SCENE_PI / 180, pa = (90.0 + 18.0) * SCENE_PI / 180;
         CHECK(abs(px_channel(q, 960 + (int)floor(tri * cos(ta) + 0.5), 600 - (int)floor(tri * sin(ta) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(q, 960 + (int)floor(sq * cos(sa) + 0.5), 600 - (int)floor(sq * sin(sa) + 0.5), 16) - 0x73) < 14);
@@ -482,25 +504,20 @@ int main(void)
         sigl_fb_free(q);
     }
 
-    // the seed moves the breath: the circle's radius at an eighth of a loop differs between two seeds
-    // (circles do not turn, so only the breath can move it), and seed 0's is the unshifted breath
+    // the seed moves the turn, not the size: the circle is 432 at an eighth of a loop for any seed,
+    // and the second level's is 216. (Circles do not turn, so nothing could move them.)
     {
-        sigl_fb *z = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
-        sigl_fb *a7 = frame(CW, CH, 7, SCENE_PERIOD / 8, SCENE_PERIOD);
-        sigl_fb *a9 = frame(CW, CH, 9, SCENE_PERIOD / 8, SCENE_PERIOD);
-        double r0 = green_radius(z, 520, 300), r7 = green_radius(a7, 520, 300), r9 = green_radius(a9, 520, 300);
-        CHECK(fabs(r0 - 432.0 * (1.0 + 0.03 * 0.70710678)) < 1.6);      // sin(2 pi 3/8) = 0.7071
-        CHECK(fabs(r7 - r9) > 2.0);
-        CHECK(fabs(r7 - r0) > 2.0);
-        CHECK(r7 > 432.0 * 0.93 && r7 < 432.0 * 1.07 && r9 > 432.0 * 0.93 && r9 < 432.0 * 1.07);
-        sigl_fb_free(z); sigl_fb_free(a7); sigl_fb_free(a9);
-
-        // the second level breathes a step behind (0.7 radians a level): its circle (q 3) is at
-        // 216 (1 + 0.03 (sin(2 pi 3/8 + 0.7) - sin 0.7)), a little smaller than half the outer one
-        sigl_fb *e = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
-        double want1 = 216.0 * (1.0 + 0.03 * (sin(SCENE_PI * 0.75 + 0.7) - sin(0.7)));
-        CHECK(fabs(green_radius(e, 240, 195) - want1) < 1.6);
-        sigl_fb_free(e);
+        uint64_t seeds[] = { 0, 7, 9 };
+        for (int k = 0; k < 3; k++) {
+            sigl_fb *z = frame(CW, CH, seeds[k], SCENE_PERIOD / 8, SCENE_PERIOD);
+            CHECK(fabs(green_radius(z, 520, 300) - 432.0) < 1.6);
+            CHECK(fabs(green_radius(z, 240, 195) - 216.0) < 1.6);
+            sigl_fb_free(z);
+        }
+        sigl_fb *z0 = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
+        sigl_fb *z7 = frame(CW, CH, 7, SCENE_PERIOD / 8, SCENE_PERIOD);
+        CHECK(distance_far(z0, z7) > 1000);                              // but the polygons stand elsewhere
+        sigl_fb_free(z0); sigl_fb_free(z7);
     }
 
     // the seam: the last frame of the loop and the first of the next are one frame apart, like any two
@@ -538,25 +555,24 @@ int main(void)
         sigl_fb_free(wide); sigl_fb_free(tall); sigl_fb_free(huge); sigl_fb_free(thin);
     }
 
-    // an eighth of the way round the loop, the grey dots stand where the rotation and the breathing put them.
-    // Turns are counter-clockwise for the triangle and the pentagon, clockwise for the square, by one
-    // symmetry step a loop: 15, 9 and -11.25 degrees. A shape of q breaths a loop is scaled by
-    // 1 + 0.03 sin(2 pi q / 8): the triangle (q 2) by 1.03, the square (q 5) by 0.9788, the pentagon (q 4) by 1.
+    // an eighth of the way round the loop, the grey dots stand where the rotation puts them, all on the
+    // 432 circle. Turns are counter-clockwise for the triangle and the pentagon, clockwise for the square,
+    // by one symmetry step a loop: 15, 9 and -11.25 degrees.
     sigl_fb *eighth = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
     {
-        double rt = 432.0 * 1.03, rs = 432.0 * (1.0 - 0.03 * 0.70710678), rp = 432.0;
+        double rt = 432.0, rs = 432.0, rp = 432.0;
         double ta = (90.0 + 15.0) * SCENE_PI / 180, sa = (90.0 - 11.25) * SCENE_PI / 180, pa = (90.0 + 9.0) * SCENE_PI / 180;
         CHECK(abs(px_channel(eighth, 960 + (int)floor(rt * cos(ta) + 0.5), 600 - (int)floor(rt * sin(ta) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(eighth, 960 + (int)floor(rs * cos(sa) + 0.5), 600 - (int)floor(rs * sin(sa) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(eighth, 960 + (int)floor(rp * cos(pa) + 0.5), 600 - (int)floor(rp * sin(pa) + 0.5), 16) - 0x73) < 14);
         // and not where they stood at frame 0
-        CHECK(px_channel(eighth, 960, 600 - 432, 16) > 0x90);
+        CHECK(abs(px_channel(eighth, 960, 600 - 432, 16) - 0x73) > 14);
         // the next level in turns the other way: its triangle (c = 2, reversed) is at -30 degrees, so its apex
-        // at 60 degrees, with the breath 1 + 0.03 (cos(0.7) - sin(0.7)) of a 216 radius. A light mark sits there.
-        double r1 = 216.0 * (1.0 + 0.03 * (cos(0.7) - sin(0.7))), a1 = 60.0 * SCENE_PI / 180;
+        // at 60 degrees, on the 216 circle. A light mark sits there.
+        double r1 = 216.0, a1 = 60.0 * SCENE_PI / 180;
         int mx = 960 + (int)floor(r1 * cos(a1) + 0.5), my = 600 - (int)floor(r1 * sin(a1) + 0.5);
         int light = 0, ring = 0;
-        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (px_channel(eighth, mx + dx, my + dy, 16) > 235) light = 1;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (px_channel(eighth, mx + dx, my + dy, 16) > 215) light = 1;
         for (int dy = -3; dy <= 3; dy++)                                    // and a dark outline (or the lines meeting there) round it
             for (int dx = -3; dx <= 3; dx++)
                 if (dx * dx + dy * dy >= 3 && dx * dx + dy * dy <= 10 && px_channel(eighth, mx + dx, my + dy, 16) < 170) ring = 1;
@@ -573,6 +589,59 @@ int main(void)
         CHECK(moved && !stayed);
     }
     sigl_fb_free(eighth);
+
+    // Every vertex of every strong polygon stays on its level's circle for the whole loop and past the
+    // seam: the distance from the centre is the circle's radius (432 / 2^level), not a function of the
+    // frame, for the triangle, square and pentagon, at every level, for the original and for seeds. The
+    // construction polygons keep theirs too: the opposite triangle's corners at the radius, the tangent
+    // square's at the radius times sqrt(2).
+    {
+        sigl_fb *geometry = sigl_fb_alloc(CW, CH);
+        CHECK(geometry != NULL);
+        struct view v = view_of(geometry);
+        CHECK(fabs(v.radius - 432.0) < 1e-9);
+        uint64_t seeds[] = { 0, 7, 12345 };
+        long off_circle = 0, checked = 0;
+        for (int sk = 0; sk < 3; sk++) {
+            struct phases p;
+            phases_from_seed(seeds[sk], &p);
+            for (long n = 0; n <= 2 * SCENE_PERIOD; n++) {
+                double pos = loop_position(n, SCENE_PERIOD);
+                for (int level = 0; level < SCENE_LEVELS; level++)
+                    for (int k = SHAPE_TRIANGLE; k < SHAPE_COUNT; k++) {
+                        double x[5], y[5], want = 432.0 / (double)(1L << level);
+                        figure_vertices(&v, level, k, pos, &p, 1, 0, x, y);
+                        for (int j = 0; j < sides[k]; j++, checked++)
+                            if (fabs(hypot(x[j] - v.cx, y[j] - v.cy) - want) > 1e-9) off_circle++;
+                        if (k == SHAPE_TRIANGLE) {
+                            figure_vertices(&v, level, k, pos, &p, 1, SCENE_PI, x, y);
+                            for (int j = 0; j < 3; j++, checked++)
+                                if (fabs(hypot(x[j] - v.cx, y[j] - v.cy) - want) > 1e-9) off_circle++;
+                        }
+                        if (k == SHAPE_SQUARE) {
+                            figure_vertices(&v, level, k, pos, &p, sqrt(2.0), SCENE_PI / 4, x, y);
+                            for (int j = 0; j < 4; j++, checked++)
+                                if (fabs(hypot(x[j] - v.cx, y[j] - v.cy) - want * sqrt(2.0)) > 1e-9) off_circle++;
+                        }
+                    }
+            }
+        }
+        CHECK(checked > 100000);
+        CHECK(off_circle == 0);
+        sigl_fb_free(geometry);
+
+        // and the drawn circles agree: the green outer ring and the second level's measure 432 and 216
+        // from the pixels, every fiftieth frame of the loop (they used to swell and shrink by 3 percent)
+        long drawn_off = 0, seen = 0;
+        for (long n = 0; n < SCENE_PERIOD; n += 50) {
+            sigl_fb *g = frame(CW, CH, 0, n, SCENE_PERIOD);
+            if (fabs(green_radius(g, 520, 300) - 432.0) > 1.6) drawn_off++;
+            if (fabs(green_radius(g, 240, 195) - 216.0) > 1.6) drawn_off++;
+            seen++;
+            sigl_fb_free(g);
+        }
+        CHECK(seen == 24 && drawn_off == 0);
+    }
 
     sigl_fb *f0 = frame(W, H, 0, 0, P);
 
