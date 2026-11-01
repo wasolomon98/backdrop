@@ -1,0 +1,7 @@
+{
+  "uuid": "backdrop@goetia.works",
+  "name": "backdrop",
+  "description": "Runs the spellbook's frame as a Wayland client of the shell and makes its window the desktop window, so sigl's shared canvas is the wallpaper. Local only; nothing is fetched or listened for.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "url": ""
+}
