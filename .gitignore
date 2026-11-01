@@ -1,0 +1,7 @@
+*.o
+/backdrop
+/p6png
+*_test
+*.ppm
+*.png
+/ref/
