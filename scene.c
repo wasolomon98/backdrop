@@ -321,6 +321,30 @@ static long distance_far(const sigl_fb *a, const sigl_fb *b)
     return n;
 }
 
+/* How much of each shape's colour a picture holds, counting only pixels the ground does not account for:
+ * out[0] green (circles), out[1] dark (triangles), out[2] blue (squares), out[3] red (pentagons), out[4] any. */
+static void ink_classes(const sigl_fb *f, const sigl_fb *ground, long out[5])
+{
+    for (int i = 0; i < 5; i++) out[i] = 0;
+    for (int y = 0; y < f->h; y++)
+        for (int x = 0; x < f->w; x++) {
+            uint32_t p = *sigl_px(f, x, y);
+            if (p == *sigl_px(ground, x, y)) continue;
+            int r = (int)((p >> 16) & 0xff), g = (int)((p >> 8) & 0xff), b = (int)(p & 0xff);
+            out[4]++;
+            if (g > r + 40 && g > b + 40) out[0]++;
+            if (r < 130 && g < 130 && b < 130) out[1]++;
+            if (b > r + 40 && b > g + 40) out[2]++;
+            if (r > g + 40 && r > b + 40) out[3]++;
+        }
+}
+
+static int by_long(const void *a, const void *b)
+{
+    long x = *(const long *)a, y = *(const long *)b;
+    return (x > y) - (x < y);
+}
+
 static int by_double(const void *a, const void *b)
 {
     double x = *(const double *)a, y = *(const double *)b;
@@ -641,6 +665,44 @@ int main(void)
             sigl_fb_free(g);
         }
         CHECK(seen == 24 && drawn_off == 0);
+    }
+
+    // No frame of the loop loses its shapes: every frame from 0 to the period, and the frames either side
+    // of the seam (period - 1, period, period + 1, twice the period), is inked in every shape's colour,
+    // within half of the median frame. The seed 0 sweep is every frame; seed 7 every seventh.
+    {
+        sigl_fb *ground = sigl_fb_alloc(W, H);
+        sigl_fb *g = sigl_fb_alloc(W, H);
+        long *all[5];
+        long count = 0, cap = 4 * SCENE_PERIOD + 16;
+        for (int i = 0; i < 5; i++) all[i] = malloc((size_t)cap * sizeof **all);
+        CHECK(ground && g && all[0] && all[1] && all[2] && all[3] && all[4]);
+        draw_ground(ground);
+        long floor_hit[5] = { 1L << 40, 1L << 40, 1L << 40, 1L << 40, 1L << 40 };
+        long seam[5] = { SCENE_PERIOD - 1, SCENE_PERIOD, SCENE_PERIOD + 1, 2 * SCENE_PERIOD - 1, 2 * SCENE_PERIOD };
+        for (int sk = 0; sk < 2; sk++) {
+            uint64_t seed = sk ? 7 : 0;
+            long step = sk ? 7 : 1;
+            for (long i = 0; i <= 2 * SCENE_PERIOD + 5; i++) {
+                long n = i;
+                if (i > 2 * SCENE_PERIOD) n = seam[i - 2 * SCENE_PERIOD - 1];       // the five seam frames, after the sweep
+                else if (i % step != 0) continue;
+                scene_draw_frame(g, seed, n, SCENE_PERIOD);
+                long ink[5];
+                ink_classes(g, ground, ink);
+                for (int c = 0; c < 5; c++) { all[c][count] = ink[c]; if (ink[c] < floor_hit[c]) floor_hit[c] = ink[c]; }
+                count++;
+            }
+        }
+        CHECK(count > SCENE_PERIOD);
+        for (int i = 0; i < 5; i++) {
+            qsort(all[i], (size_t)count, sizeof **all, by_long);
+            long median = all[i][count / 2];
+            CHECK(median >= 30);                                            // there is something of every colour
+            CHECK(floor_hit[i] * 2 >= median);                              // and no frame is far below the usual
+            free(all[i]);
+        }
+        sigl_fb_free(ground); sigl_fb_free(g);
     }
 
     sigl_fb *f0 = frame(W, H, 0, 0, P);
