@@ -36,10 +36,11 @@ driver was killed hard (`kill -9`, a crash, power off) or was run with `-k`:
     sh ~/code/backdrop/restore/restore.sh
 
 That one line sets `picture-uri`, `picture-uri-dark` and `picture-options` from
-`restore/original.settings`, which was recorded before anything was changed:
+`restore/original.settings`, which was recorded before anything was changed (`$HOME` stands for
+the home directory it was recorded in):
 
-    picture-uri 'file:///home/jp7r/.config/background'
-    picture-uri-dark 'file:///home/jp7r/.config/background'
+    picture-uri 'file://$HOME/.config/background'
+    picture-uri-dark 'file://$HOME/.config/background'
     picture-options 'zoom'
 
 The file those point at, `~/.config/background` (a 3840x2400 PNG), is never
