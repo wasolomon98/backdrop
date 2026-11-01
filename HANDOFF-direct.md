@@ -68,8 +68,9 @@ thing in an undecorated window — the way to see it work before the login round
   ._backgroundGroup`, the window minimized) — but a minimized window gets no frame
   callbacks, so frame would stop presenting; it would need a `-t` that ticks on its own
   clock. Not written; ask if the journal says so.
-- The picture is behind the desktop icons but not the windows: `make_desktop` worked and
-  the ordering is right. Behind nothing: the extension did not claim the window; `-v` on
+- The picture is behind the desktop icons but not the windows: the `frame` actor lives in
+  `_backgroundGroup` (journal: `moved the frame window actor into the background group`; `stack (...)`
+  lines show the order). Behind nothing: the extension did not claim the window; `-v` on
   frame in `FRAME_ARGS` narrates its configures in the journal.
 - Tearing at 30: lower the rate or cache the ground (half the draw); at 60 it is the
   two-page protocol's turn (the header fields are reserved; frame's canvas_setup comment

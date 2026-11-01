@@ -98,14 +98,22 @@ What to expect, and what is not settled by a sheet:
   workspaces: true" when it worked. Tried in a headless gnome-shell 50.1 with two workspaces
   and a switch: type 1, all workspaces, layer 0 (desktop), 0,0 at the full monitor size, on
   both. Not tried: a second monitor plugged in, or the real session.
-- Ubuntu's desktop icons (Desktop Icons NG, `ding@rastersoft.com`) are a desktop window too, in the
-  same layer, and DING lowers itself under whatever is there each time it refreshes, so whoever lowered
-  last was at the bottom and the wallpaper hid the icons. The extension watches the stack (display
-  `restacked`, and every workspace or monitor change) and lowers `frame` again whenever another
-  desktop window is under it, so the order is wallpaper, icons, everything else. Tried against a
-  stand-in that lowers itself like DING does, once a second, started before and after the extension
-  (`FAKE_ICONS=before|after sh extension/headless-test/run.sh`): `frame` stays at the bottom. The real
-  DING maps no window in the headless shell, so it was not tried there.
+- Ubuntu's desktop icons (Desktop Icons NG, `ding@rastersoft.com`) are a desktop-type window too, and
+  DING lowers itself under whatever is there each time it refreshes. Lowering `frame` after it did not
+  hold on the real session, and the restack watcher never acted: the real DING window ("Desktop Icons
+  1", type 1, gjs) is in `window_group` but NOT in `global.get_window_actors()`, so a watcher built on
+  that list never saw it. The extension now moves `frame`'s window actor out of the window stack into
+  `Main.layoutManager._backgroundGroup`, above the wallpaper actor and under every window, DING's
+  included, so DING's stacking no longer matters. Mutter lowers the actor to the bottom of its parent
+  on a restack (under the wallpaper), so it is raised again after each `restacked` and when a wallpaper
+  actor is added. The actor is made non-reactive, so clicks fall through. Checked in the headless shell
+  with the real DING (`WITH_DING=1`), which does map a window there ("Received notification for
+  window"; the first runs mistook it for not mapping because the probe lists only
+  `get_window_actors()`), and with the stand-in (`FAKE_ICONS=before|after`). The journal line
+  `backdrop: stack (...)` lists `window_group` bottom to top with each window's type and size.
+- The first fit after the map did nothing on the real session: mutter places the window after the map
+  signal. The fit is repeated (idle, 50, 200, 500, 1500 ms, and on size or position changes) until the
+  window is the monitor's rectangle; headless it is full size one second after the map.
 - One page: the compositor can read the canvas at any moment. A run draws each frame off
   to the side and copies it in (about a millisecond), so a read that lands in the copy sees
   two whole pictures a frame apart, never the bare ground (it used to draw in place, ground

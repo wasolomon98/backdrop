@@ -17,15 +17,24 @@
  * explicitly, and put back if anything unsticks it, because a frame on one workspace only is the
  * failure to avoid. Every step says in the journal what it did and what it found.
  *
- * The desktop icons (Desktop Icons NG, ding@rastersoft.com) are a second desktop-type window in
- * the same layer, and they lower() themselves under whatever is there (on 'raised', on every
- * workspace change, whenever they refresh). Whoever lowered last was at the bottom, and that was
- * often not us: the wallpaper window sat on top of the icons and hid them. So this extension
- * watches the stack: whenever it changes (display 'restacked'), a desktop window of anyone else is
- * below ours, and ours is not the lowest of them, ours is lowered again. Ours is the bottom, the
- * icons are above it, and every other window is above both. Nothing is raised or reparented, and
- * the icons window keeps all the clicks (it is on top of ours and covers the screen). Once a
- * second of fighting is the most it will do; past that it logs and gives up for a while.
+ * The desktop icons (Desktop Icons NG, ding@rastersoft.com) are drawn by windows of their own that
+ * lower() themselves under whatever is there (on 'raised', on every workspace change, whenever
+ * they refresh), so no choice of type or lower() of ours reliably stays under them: on the real
+ * session the frame window covered the icons even with a restack watcher (which never found the
+ * icons window to be a desktop-type window below ours, so never acted). So the frame's window
+ * actor is not left in the window stack at all. It is moved into Main.layoutManager._backgroundGroup,
+ * above the wallpaper actors and below the whole of window_group's windows, icons included, and
+ * stays there no matter what DING does. Mutter's restack code (sync_actor_stacking) lowers the
+ * window actor to the bottom of ITS parent, i.e. under the wallpaper, whenever the stack changes,
+ * so the actor is raised back above the wallpaper after every 'restacked'. Disabling puts the
+ * actor back in window_group. The window itself stays a desktop-type, sticky, unfocusable
+ * window, so it takes no focus, is not in the window list, and is on every workspace.
+ *
+ * The first fit after the map did nothing on the real session (the window stayed 1280x720 in the
+ * middle of the monitor until a workspace change): mutter places a new window after the map
+ * signal, so the geometry set in the map handler is overwritten. The fit is therefore repeated
+ * (idle, then 50, 200, 500, 1500 ms, and whenever the window's size or position changes while it
+ * is not the monitor's rectangle), each time only if the rectangle is wrong, a few tries at most.
  *
  * Nothing here touches the wallpaper settings, so there is nothing to restore. Disabling the
  * extension ends frame; the canvas file stays, as it does when frame closes any other way.
@@ -81,8 +90,13 @@ export default class BackdropExtension extends Extension {
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._refit('monitors changed'));
         this._workspaceId = global.workspace_manager.connect('active-workspace-changed',
             () => this._refit('workspace changed'));
-        this._restackedId = global.display.connect('restacked', () => this._keepBelow('restacked'));
-        this._lowerTimes = [];
+        this._restackedId = global.display.connect('restacked', () => this._raiseActor('restacked'));
+        this._actor = null;
+        this._home = null;
+        this._timeouts = [];
+        this._fitTries = 0;
+        this._dumps = 0;
+        this._bgAddedId = Main.layoutManager._backgroundGroup.connect('child-added', () => this._raiseActor('wallpaper added'));
         try {
             const started = startFrame([frame, ...FRAME_ARGS]);
             this._client = started.client;
@@ -113,8 +127,100 @@ export default class BackdropExtension extends Extension {
             this._windowIds = [];
             this._window = null;
         });
+        for (const name of ['size-changed', 'position-changed'])
+            this._connectWindow(name, () => this._settle(name));
         this._stick('mapped');
         this._fit();
+        this._moveToBackground(actor);
+        this._fitTries = 0;
+        for (const ms of [0, 50, 200, 500, 1500])
+            this._later(ms, () => this._settle(`map +${ms}ms`));
+        this._later(1000, () => this._dump('1s after map'));
+        this._later(8000, () => this._dump('8s after map'));
+    }
+
+    _later(ms, fn) {
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            this._timeouts = this._timeouts.filter(t => t !== id);
+            fn();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._timeouts.push(id);
+    }
+
+    /* Refits while the window is not the monitor's rectangle. Bounded: a window that will not
+     * take the size (or a compositor that keeps moving it) is logged once and left alone. */
+    _settle(why) {
+        const win = this._window;
+        if (!win || this._fitting) return;
+        const geo = global.display.get_monitor_geometry(global.display.get_primary_monitor());
+        const r = win.get_frame_rect();
+        if (r.x === geo.x && r.y === geo.y && r.width === geo.width && r.height === geo.height) return;
+        if (this._fitTries >= 12) {
+            if (this._fitTries === 12) {
+                console.error(`backdrop: the frame window is ${r.x},${r.y} ${r.width}x${r.height}, not the monitor's ` +
+                              `${geo.width}x${geo.height}, and refitting does not hold; leaving it`);
+                this._fitTries++;
+            }
+            return;
+        }
+        this._fitTries++;
+        this._fitting = true;
+        try {
+            this._fit(why);
+        } finally {
+            this._fitting = false;
+        }
+    }
+
+    /* The frame's window actor goes out of the window stack into the background group, above the
+     * wallpaper actors, so every window (the icons included) is above it whatever they do. */
+    _moveToBackground(actor) {
+        const group = Main.layoutManager._backgroundGroup;
+        const parent = actor.get_parent();
+        if (!group || !parent) {
+            console.error('backdrop: no background group or no parent for the frame actor; it stays in the window stack');
+            return;
+        }
+        if (parent !== group) {
+            this._home = parent;
+            parent.remove_child(actor);
+            group.add_child(actor);
+        }
+        this._actor = actor;
+        this._destroyId = actor.connect('destroy', () => { this._actor = null; this._home = null; });
+        actor.set_reactive(false);                   /* clicks fall through to the shell's desktop menu or the icons */
+        this._raiseActor('moved');
+        console.log(`backdrop: moved the frame window actor into the background group (was in ${this._home ? this._home.constructor.name : 'it already'}, ` +
+                    `${group.get_n_children()} children there)`);
+    }
+
+    /* Above every wallpaper actor in the background group (mutter lowers it to the bottom on a restack). */
+    _raiseActor(why) {
+        const actor = this._actor, group = Main.layoutManager._backgroundGroup;
+        if (!actor || this._raising || actor.get_parent() !== group || group.get_last_child() === actor) return;
+        this._raising = true;
+        try {
+            group.set_child_above_sibling(actor, null);
+        } finally {
+            this._raising = false;
+        }
+    }
+
+    /* The journal's picture of the stack: every window, bottom to top, type and class, for the real session. */
+    _dump(why) {
+        if (!this._window || this._dumps >= 12) return;
+        this._dumps++;
+        const wins = global.get_window_actors().map(a => a.meta_window);
+        const order = global.display.sort_windows_by_stacking(wins);
+        const mine = this._actor, group = Main.layoutManager._backgroundGroup;
+        console.log(`backdrop: stack (${why}), bottom to top: ` + order.map(w =>
+            `${w === this._window ? 'FRAME' : (w.get_wm_class() || '?')}[${w === this._window ? (r => `${r.x},${r.y} ${r.width}x${r.height}`)(w.get_frame_rect()) + ' ' : ''}type ${w.get_window_type()} "${(w.get_title() || '').slice(0, 24)}"]`).join(' < ') +
+            `; window_group: ` + global.window_group.get_children().map(c =>
+                c === group ? `[background group: ${group.get_children().map(g => g === mine ? 'FRAME' : g.constructor.name).join(',')}]` :
+                (c.meta_window ? `${c.meta_window.get_wm_class() || '?'}[type ${c.meta_window.get_window_type()} "${(c.meta_window.get_title() || '').slice(0, 24)}" ${c.visible ? 'shown' : 'hidden'} ${c.meta_window.is_hidden() ? 'win-hidden' : ''} ${c.meta_window.get_frame_rect().width}x${c.meta_window.get_frame_rect().height} in-list:${global.get_window_actors().includes(c)}]` : c.constructor.name)).join(' < ') +
+            `; frame actor in ${mine && mine.get_parent() === group ? 'the background group' : 'the window group'}, ` +
+            `last of ${group.get_n_children()}: ${mine && group.get_last_child() === mine}`);
     }
 
     _connectWindow(name, handler) {
@@ -140,38 +246,11 @@ export default class BackdropExtension extends Extension {
     _refit(why) {
         if (!this._window) return;
         this._stick(why);
-        this._fit();
-        this._keepBelow(why);
-    }
-
-    /* Below every other desktop window (the icons), above the wallpaper. Lowers ours only when
-     * another desktop window is under it. Lowering restacks, which calls this again; the second
-     * time ours is already at the bottom and nothing happens. */
-    _keepBelow(why) {
-        const win = this._window;
-        if (!win || this._lowering) return;
-        const others = global.get_window_actors().map(a => a.meta_window)
-            .filter(w => w !== win && w.get_window_type() === Meta.WindowType.DESKTOP);
-        if (others.length === 0) return;
-        const order = global.display.sort_windows_by_stacking([win, ...others]);
-        if (order[0] === win) return;
-        const now = GLib.get_monotonic_time();
-        this._lowerTimes = this._lowerTimes.filter(t => now - t < 1000000);
-        if (this._lowerTimes.length >= 20) {          /* a fight: something re-lowers itself as fast as we do */
-            if (!this._gaveUp) console.error('backdrop: another desktop window keeps lowering itself under ours; waiting');
-            this._gaveUp = true;
-            return;
-        }
-        this._gaveUp = false;
-        this._lowerTimes.push(now);
-        this._lowering = true;
-        try {
-            win.lower();
-        } finally {
-            this._lowering = false;
-        }
-        console.log(`backdrop: ${why}: lowered the frame window under ${others.length} other desktop window(s) ` +
-                    `(${others.map(w => w.get_wm_class() || w.get_title()).join(', ')})`);
+        this._fitTries = 0;
+        this._fit(why);
+        this._raiseActor(why);
+        this._later(300, () => this._settle(why));
+        this._dump(why);
     }
 
     /* Mutter maximizes a new window that is about the size of the screen, and a maximized window
@@ -189,7 +268,7 @@ export default class BackdropExtension extends Extension {
     }
 
     /* The primary monitor's logical rectangle; frame answers the configure by resizing its canvas. */
-    _fit() {
+    _fit(why = 'map') {
         const win = this._window;
         if (!win) return;
         const index = global.display.get_primary_monitor();
@@ -198,9 +277,8 @@ export default class BackdropExtension extends Extension {
         this._unmaximize(win);
         win.move_to_monitor(index);
         win.move_resize_frame(false, geo.x, geo.y, geo.width, geo.height);
-        win.lower();                                 /* under any other desktop window (desktop icons) */
         const after = win.get_frame_rect();
-        console.log(`backdrop: fit: ${before.x},${before.y} ${before.width}x${before.height} -> ` +
+        console.log(`backdrop: fit (${why}): ${before.x},${before.y} ${before.width}x${before.height} -> ` +
                     `${after.x},${after.y} ${after.width}x${after.height} (monitor ${geo.x},${geo.y} ${geo.width}x${geo.height})`);
     }
 
@@ -209,6 +287,19 @@ export default class BackdropExtension extends Extension {
         if (this._monitorsId) { Main.layoutManager.disconnect(this._monitorsId); this._monitorsId = 0; }
         if (this._workspaceId) { global.workspace_manager.disconnect(this._workspaceId); this._workspaceId = 0; }
         if (this._restackedId) { global.display.disconnect(this._restackedId); this._restackedId = 0; }
+        if (this._bgAddedId) { Main.layoutManager._backgroundGroup.disconnect(this._bgAddedId); this._bgAddedId = 0; }
+        for (const id of this._timeouts || []) GLib.source_remove(id);
+        this._timeouts = [];
+        if (this._actor) {
+            if (this._destroyId) this._actor.disconnect(this._destroyId);
+            const parent = this._actor.get_parent();
+            if (this._home && parent && parent !== this._home) {
+                parent.remove_child(this._actor);
+                this._home.add_child(this._actor);
+            }
+        }
+        this._actor = null;
+        this._home = null;
         if (this._window)
             for (const id of this._windowIds) this._window.disconnect(id);
         this._windowIds = [];

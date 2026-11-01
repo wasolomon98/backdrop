@@ -25,5 +25,6 @@ gnome-extensions enable backdrop@goetia.works
 sleep ${HEADLESS_SECONDS:-14}
 kill $shell
 sleep 1
+[ -n "$KEEP_LOG" ] && cp "$work/shell.log" "$KEEP_LOG"
 grep -i "backdrop\|probe\|^frame\|ding\|fakeicons" "$work/shell.log"
 rm -rf "$work"
