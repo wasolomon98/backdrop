@@ -98,7 +98,14 @@ What to expect, and what is not settled by a sheet:
   workspaces: true" when it worked. Tried in a headless gnome-shell 50.1 with two workspaces
   and a switch: type 1, all workspaces, layer 0 (desktop), 0,0 at the full monitor size, on
   both. Not tried: a second monitor plugged in, or the real session.
-- Ubuntu's desktop icons are a desktop window too; `frame` is lowered under them.
+- Ubuntu's desktop icons (Desktop Icons NG, `ding@rastersoft.com`) are a desktop window too, in the
+  same layer, and DING lowers itself under whatever is there each time it refreshes, so whoever lowered
+  last was at the bottom and the wallpaper hid the icons. The extension watches the stack (display
+  `restacked`, and every workspace or monitor change) and lowers `frame` again whenever another
+  desktop window is under it, so the order is wallpaper, icons, everything else. Tried against a
+  stand-in that lowers itself like DING does, once a second, started before and after the extension
+  (`FAKE_ICONS=before|after sh extension/headless-test/run.sh`): `frame` stays at the bottom. The real
+  DING maps no window in the headless shell, so it was not tried there.
 - One page: the compositor can read the canvas at any moment. A run draws each frame off
   to the side and copies it in (about a millisecond), so a read that lands in the copy sees
   two whole pictures a frame apart, never the bare ground (it used to draw in place, ground

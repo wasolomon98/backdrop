@@ -17,6 +17,16 @@
  * explicitly, and put back if anything unsticks it, because a frame on one workspace only is the
  * failure to avoid. Every step says in the journal what it did and what it found.
  *
+ * The desktop icons (Desktop Icons NG, ding@rastersoft.com) are a second desktop-type window in
+ * the same layer, and they lower() themselves under whatever is there (on 'raised', on every
+ * workspace change, whenever they refresh). Whoever lowered last was at the bottom, and that was
+ * often not us: the wallpaper window sat on top of the icons and hid them. So this extension
+ * watches the stack: whenever it changes (display 'restacked'), a desktop window of anyone else is
+ * below ours, and ours is not the lowest of them, ours is lowered again. Ours is the bottom, the
+ * icons are above it, and every other window is above both. Nothing is raised or reparented, and
+ * the icons window keeps all the clicks (it is on top of ours and covers the screen). Once a
+ * second of fighting is the most it will do; past that it logs and gives up for a while.
+ *
  * Nothing here touches the wallpaper settings, so there is nothing to restore. Disabling the
  * extension ends frame; the canvas file stays, as it does when frame closes any other way.
  *
@@ -71,6 +81,8 @@ export default class BackdropExtension extends Extension {
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._refit('monitors changed'));
         this._workspaceId = global.workspace_manager.connect('active-workspace-changed',
             () => this._refit('workspace changed'));
+        this._restackedId = global.display.connect('restacked', () => this._keepBelow('restacked'));
+        this._lowerTimes = [];
         try {
             const started = startFrame([frame, ...FRAME_ARGS]);
             this._client = started.client;
@@ -129,6 +141,37 @@ export default class BackdropExtension extends Extension {
         if (!this._window) return;
         this._stick(why);
         this._fit();
+        this._keepBelow(why);
+    }
+
+    /* Below every other desktop window (the icons), above the wallpaper. Lowers ours only when
+     * another desktop window is under it. Lowering restacks, which calls this again; the second
+     * time ours is already at the bottom and nothing happens. */
+    _keepBelow(why) {
+        const win = this._window;
+        if (!win || this._lowering) return;
+        const others = global.get_window_actors().map(a => a.meta_window)
+            .filter(w => w !== win && w.get_window_type() === Meta.WindowType.DESKTOP);
+        if (others.length === 0) return;
+        const order = global.display.sort_windows_by_stacking([win, ...others]);
+        if (order[0] === win) return;
+        const now = GLib.get_monotonic_time();
+        this._lowerTimes = this._lowerTimes.filter(t => now - t < 1000000);
+        if (this._lowerTimes.length >= 20) {          /* a fight: something re-lowers itself as fast as we do */
+            if (!this._gaveUp) console.error('backdrop: another desktop window keeps lowering itself under ours; waiting');
+            this._gaveUp = true;
+            return;
+        }
+        this._gaveUp = false;
+        this._lowerTimes.push(now);
+        this._lowering = true;
+        try {
+            win.lower();
+        } finally {
+            this._lowering = false;
+        }
+        console.log(`backdrop: ${why}: lowered the frame window under ${others.length} other desktop window(s) ` +
+                    `(${others.map(w => w.get_wm_class() || w.get_title()).join(', ')})`);
     }
 
     /* Mutter maximizes a new window that is about the size of the screen, and a maximized window
@@ -165,6 +208,7 @@ export default class BackdropExtension extends Extension {
         if (this._mapId) { global.window_manager.disconnect(this._mapId); this._mapId = 0; }
         if (this._monitorsId) { Main.layoutManager.disconnect(this._monitorsId); this._monitorsId = 0; }
         if (this._workspaceId) { global.workspace_manager.disconnect(this._workspaceId); this._workspaceId = 0; }
+        if (this._restackedId) { global.display.disconnect(this._restackedId); this._restackedId = 0; }
         if (this._window)
             for (const id of this._windowIds) this._window.disconnect(id);
         this._windowIds = [];
