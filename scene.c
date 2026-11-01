@@ -1,7 +1,7 @@
 /* scene.c -- the sacred-geometry backdrop: a frame of it, from a seed and a frame number.
  *
- * The composition, read off the original wallpaper (a 3840x2400 still): an off-white ground that
- * darkens a little toward the corners; a circle, with a triangle, a square (a diamond: a vertex at
+ * The composition, read off the original wallpaper (a 3840x2400 still): a flat off-white ground,
+ * the house paper (GRAPHITE_BG); a circle, with a triangle, a square (a diamond: a vertex at
  * each of north, east, south, west) and a pentagon inscribed in it, every one standing on a vertex
  * at the top; the same figure again at half the size, and again, six levels deep, each fainter than
  * the last; green circles, a dark triangle, a blue square, a red pentagon; grey dots on the outer
@@ -27,16 +27,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef SCENE_TEST
-/* The test makes one allocation fail: the next malloc of exactly fail_size bytes returns NULL. */
-static size_t fail_size;
-static void *failing_malloc(size_t n)
-{
-    if (fail_size && n == fail_size) { fail_size = 0; return NULL; }
-    return malloc(n);
-}
-#define malloc failing_malloc
-#endif
+/* The house paper: Graphite's bg, a near-white (garden docs/VISUAL.md, section 3, ruled by Solomon;
+ * sigl has no palette header yet, so the value is named here, as sigl's frames2ppm example does). */
+#define GRAPHITE_BG 0xFAFAFAu
 
 #define SCENE_TAU 6.28318530717958647692
 #define SCENE_PI  3.14159265358979323846
@@ -124,54 +117,10 @@ static void figure_vertices(const struct view *v, int level, int k, double loop_
     for (int j = 0; j < sides[k]; j++) vertex(v, r, sides[k], t, j, &x[j], &y[j]);
 }
 
-// Paints the ground into canvas from scratch: the slow part of a frame (half of it, 3 ms of 6.5).
-// Returns 0, or -1 when it could not get its scratch memory and painted a flat ground instead.
-static int paint_ground(sigl_fb *canvas)
-{
-    double cx = canvas->w / 2.0, cy = canvas->h / 2.0;
-    double per_dist2 = 7.0 / (cx * cx + cy * cy);  // 250 at the centre, 243 at the corners
-    // the squared distance across, once per column
-    double *dx2 = malloc((size_t)canvas->w * sizeof *dx2);
-    // out of memory: a flat ground, not a crash
-    if (!dx2) { sigl_fill(canvas, sigl_rgb(247, 247, 248)); return -1; }
-    for (int x = 0; x < canvas->w; x++) {
-        double dx = x + 0.5 - cx;
-        dx2[x] = dx * dx * per_dist2;
-    }
-    for (int y = 0; y < canvas->h; y++) {
-        double dy = y + 0.5 - cy;
-        // the 0.5 rounds when the sum is cut to an int
-        double row_part = 250.5 - dy * dy * per_dist2;
-        uint32_t *row = sigl_px(canvas, 0, y);
-        for (int x = 0; x < canvas->w; x++) {
-            int lum = (int)(row_part - dx2[x]);
-            row[x] = sigl_rgb((uint8_t)lum, (uint8_t)lum, (uint8_t)(lum < 254 ? lum + 1 : lum));
-        }
-    }
-    free(dx2);
-    return 0;
-}
-
-// The ground depends on the canvas size and nothing else, so it is painted once per size and each
-// frame copies it. One size at a time: a run that changes size repaints once. Kept for the life of
-// the process (not freed: it is the next frame's ground), and not shared between threads. An
-// allocation that fails leaves it empty, so the frame paints directly and the next one tries again.
-static sigl_fb *ground_cache;
-
+// The ground: one flat house paper colour, painted over the whole canvas first.
 static void draw_ground(sigl_fb *canvas)
 {
-    if (!ground_cache || ground_cache->w != canvas->w || ground_cache->h != canvas->h) {
-        sigl_fb_free(ground_cache);
-        ground_cache = sigl_fb_alloc(canvas->w, canvas->h);
-        if (ground_cache && paint_ground(ground_cache) != 0) {
-            // a flat stand-in is not the ground: do not keep it
-            sigl_fb_free(ground_cache);
-            ground_cache = NULL;
-        }
-    }
-    if (!ground_cache) { paint_ground(canvas); return; }  // out of memory: paint it directly
-    for (int y = 0; y < canvas->h; y++)
-        memcpy(sigl_px(canvas, 0, y), sigl_px(ground_cache, 0, y), (size_t)canvas->w * 4);
+    sigl_fill(canvas, GRAPHITE_BG);
 }
 
 static void draw_axes_and_dial(const struct view *v, double loop_pos)
@@ -427,12 +376,13 @@ int main(void)
     enum { W = 480, H = 300, P = 60, CW = 1920, CH = 1200 };
 
     // the original composition at frame 0 on a 1920x1200 canvas: radius = min(0.225 * 1920, 0.36 *
-    // 1200) = 432, centre (960, 600). The ground first: 250 in the middle, darker toward the
-    // corners.
+    // 1200) = 432, centre (960, 600). The ground first: flat house paper, 250 everywhere.
     sigl_fb *big = frame(CW, CH, 0, 0, SCENE_PERIOD);
-    CHECK(px_channel(big, 3, 3, 16) >= 242 && px_channel(big, 3, 3, 16) <= 245);
-    CHECK(px_channel(big, 2, CH - 3, 16) >= 242 && px_channel(big, 2, CH - 3, 16) <= 245);
-    CHECK(px_channel(big, 3, 3, 16) < px_channel(big, 240, 160, 16));
+    CHECK(*sigl_px(big, 3, 3) == GRAPHITE_BG);
+    CHECK(*sigl_px(big, 2, CH - 3) == GRAPHITE_BG);
+    CHECK(*sigl_px(big, CW - 3, 3) == GRAPHITE_BG);
+    CHECK(*sigl_px(big, CW - 3, CH - 3) == GRAPHITE_BG);
+    CHECK(*sigl_px(big, 240, 160) == GRAPHITE_BG);
     // the top vertex is a grey dot, where the triangle, the pentagon and the square all stand
     CHECK(abs(px_channel(big, 960, 600 - 432, 16) - 0x73) < 12);
     CHECK(abs(px_channel(big, 960, 600 - 432, 0) - 0x7e) < 12);
@@ -536,8 +486,6 @@ int main(void)
         if (px_channel(big, x, y, 16) < 225) found = 1;
     }
     CHECK(found);
-    // the ground's blue runs one above its red, in the corners
-    CHECK(px_channel(big, 3, 3, 0) == px_channel(big, 3, 3, 16) + 1);
     // the vertical axis, high above every shape
     CHECK(px_channel(big, 959, 100, 16) < px_channel(big, 940, 100, 16) - 5
           || px_channel(big, 960, 100, 16) < px_channel(big, 940, 100, 16) - 5);
@@ -858,8 +806,8 @@ int main(void)
         *wide = frame(1000, 3, 3, 4, P);
     sigl_fb_free(tiny); sigl_fb_free(thin); sigl_fb_free(wide);
 
-    // the ground is cached per canvas size: one size, another, and back must give the first
-    // picture again, and a canvas full of other pixels must come out the same as a fresh one
+    // the ground is the same at every size, and a canvas full of other pixels must come out the
+    // same as a fresh one
     sigl_fb *sz1 = frame(200, 120, 2, 9, P), *sz2 = frame(120, 200, 2, 9, P),
         *sz3 = frame(200, 120, 2, 9, P);
     CHECK(same(sz1, sz3));
@@ -869,23 +817,6 @@ int main(void)
     scene_draw_frame(dirty, 2, 9, P);
     CHECK(same(sz1, dirty));
     sigl_fb_free(sz1); sigl_fb_free(sz2); sigl_fb_free(sz3); sigl_fb_free(dirty);
-
-    // out of memory while painting the ground (its column table is 8 bytes a column): that frame
-    // gets a flat ground, and the flat one is not kept: the cache is empty or the true ground
-    // afterwards
-    {
-        enum { GW = 44, GH = 26 };
-        sigl_fb *truth = sigl_fb_alloc(GW, GH);
-        CHECK(truth != NULL);
-        paint_ground(truth);
-        fail_size = GW * 8;
-        sigl_fb *flat = frame(GW, GH, 2, 9, P);
-        CHECK(fail_size == 0);                                 // the allocation did fail
-        CHECK(ground_cache == NULL || same(ground_cache, truth));
-        sigl_fb *next_frame = frame(GW, GH, 2, 9, P);
-        CHECK(ground_cache != NULL && same(ground_cache, truth));
-        sigl_fb_free(truth); sigl_fb_free(flat); sigl_fb_free(next_frame);
-    }
 
     sigl_fb_free(f0); sigl_fb_free(a); sigl_fb_free(b); sigl_fb_free(other); sigl_fb_free(later);
     sigl_fb_free(seed0); sigl_fb_free(s7); sigl_fb_free(zero_again); sigl_fb_free(loop1);
