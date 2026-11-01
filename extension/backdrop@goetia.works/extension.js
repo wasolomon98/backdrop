@@ -138,14 +138,14 @@ export default class BackdropExtension extends Extension {
             this._client.make_desktop(win);                  /* the desktop layer: below everything */
         else
             win.set_type(Meta.WindowType.DESKTOP);           /* the same, by type; also never in the window list */
-        /* Put it back on every workspace whenever anything takes it off, and forget it when it goes. */
+        /* Forget the window the moment it starts to go: while it is unmanaged, mutter takes it off its
+         * workspaces, and a stick() then (our own 'put it back') puts it back on one and mutter dies on
+         * an assertion in meta_window_unmanage. frame dying must not take the shell down. */
+        this._connectWindow('unmanaging', () => this._forgetWindow());
+        /* Put it back on every workspace whenever anything takes it off. */
         for (const name of ['notify::on-all-workspaces', 'workspace-changed'])
             this._connectWindow(name, () => this._stick('window changed'));
-        this._connectWindow('unmanaged', () => {
-            console.log('backdrop: the frame window is gone');
-            this._windowIds = [];
-            this._window = null;
-        });
+        this._connectWindow('unmanaged', () => this._forgetWindow());
         for (const name of ['size-changed', 'position-changed'])
             this._connectWindow(name, () => this._settle(name));
         this._stick('mapped');
@@ -350,6 +350,16 @@ export default class BackdropExtension extends Extension {
         try {
             this._windowIds.push(this._window.connect(name, handler));
         } catch (e) {
+    _forgetWindow() {
+        if (!this._window) return;
+        console.log('backdrop: the frame window is going away');
+        for (const id of this._windowIds) {
+            try { this._window.disconnect(id); } catch (e) { /* already gone */ }
+        }
+        this._windowIds = [];
+        this._window = null;
+    }
+
             console.error(`backdrop: cannot watch '${name}' on the window: ${e.message}`);
         }
     }
