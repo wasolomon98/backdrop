@@ -14,8 +14,8 @@
 #include <stdint.h>
 
 /* Constants */
-#define SCENE_LEVELS 6          // the nesting depth: each level is half the size of the one outside it
-#define SCENE_PERIOD 1200L      // frames per loop: 20 minutes at 1 a second, 40 s at 30 (-p overrides)
+#define SCENE_LEVELS 6          // nesting depth: each level is half the size of the one outside
+#define SCENE_PERIOD 1200L      // frames per loop: 20 min at 1 a second, 40 s at 30 (-p sets it)
 
 /* Draws frame number frame_no of the scene for seed over the whole canvas, replacing
  * what was there. period_frames is the loop length and must be positive; frame_no may

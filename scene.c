@@ -27,8 +27,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The house paper: Graphite's bg, a near-white (garden docs/VISUAL.md, section 3, ruled by Solomon;
- * sigl has no palette header yet, so the value is named here, as sigl's frames2ppm example does). */
+/* The house paper: Graphite's bg, a near-white (garden docs/VISUAL.md, section 3, ruled by
+ * Solomon; sigl has no palette header yet, so the value is named here, as sigl's frames2ppm
+ * example does). */
 #define GRAPHITE_BG 0xFAFAFAu
 
 #define SCENE_TAU 6.28318530717958647692
