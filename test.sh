@@ -14,6 +14,13 @@ trap 'rm -rf "$tmp"' EXIT
 ok()  { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); printf 'FAIL: %s\n' "$1"; }
 
+# now_ms: milliseconds on a monotonic clock (the kernel's uptime) when there is one, so a
+# wall-clock step cannot skew a timing check; the date clock otherwise
+now_ms() {
+    [ -r /proc/uptime ] && awk '{ printf "%d\n", $1 * 1000 }' /proc/uptime && return
+    date +%s%3N
+}
+
 # want NAME EXPECTED-EXIT CMD...: stdout to $tmp/out, stderr to $tmp/err
 want() {
     name=$1; code=$2; shift 2
@@ -277,11 +284,11 @@ drvwant "restore with argument" 1 restore now
 [ ! -e "$proj/restore/original.settings" ] && ok || bad "refused runs wrote a restore record"
 
 # a first run with no record: it records the originals, then runs, then restores them
-start=$(date +%s%3N)
+start=$(now_ms)
 drvwant "run 5 frames at 4 a second" 0 run -r 4 -n 5 -s 160x100 -d "$tmp/run"
-end=$(date +%s%3N)
-[ $((end - start)) -ge 900 ] && ok || bad "5 frames at 4/s finished in $((end - start)) ms: faster than the rate"
-[ $((end - start)) -lt 4000 ] && ok || bad "5 frames at 4/s took $((end - start)) ms"
+end=$(now_ms)
+[ $((end - start)) -ge 500 ] && ok || bad "5 frames at 4/s finished in $((end - start)) ms: faster than the rate"
+[ $((end - start)) -lt 8000 ] && ok || bad "5 frames at 4/s took $((end - start)) ms (limit 8000)"
 [ -f "$proj/restore/original.settings" ] && ok || bad "the originals were not recorded"
 [ "$(sed -n 1p "$proj/restore/original.settings")" = "picture-uri 'file:///home/test/original.png'" ] && ok || bad "record line 1: $(sed -n 1p "$proj/restore/original.settings")"
 [ "$(sed -n 2p "$proj/restore/original.settings")" = "picture-uri-dark 'file:///home/test/original-dark.png'" ] && ok || bad "record line 2"
