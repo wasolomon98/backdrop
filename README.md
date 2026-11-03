@@ -5,8 +5,11 @@ triangle, a square and a pentagon inscribed in it, six levels deep) redrawn in
 code with sigl, with the shapes slowly turning against each other.
 Each frame is a pure function of the seed and the frame number.
 
-Local only. It is not installed, starts nothing at login, and never writes the
-original wallpaper file.
+Local only, and it never writes the original wallpaper file. It does start at login,
+by two statements you can read and undo: the GNOME extension (enabled with
+`gnome-extensions enable`, it starts `frame`, the presenter) and a systemd user service
+(`systemd/backdrop.service`, enabled with `systemctl --user enable`, it runs the writer).
+Nothing else is installed: no autostart file, no hook, no command read from a config file.
 
 ## Start it
 
@@ -68,61 +71,61 @@ into sigl's shared canvas (`$XDG_RUNTIME_DIR/sigl/canvas`, the one `frame`, `wip
 `extension/backdrop@goetia.works` starts `frame -w -S 1` as a Wayland client of the
 shell and marks its window the desktop window, so it sits below every window and above
 the wallpaper. The cost of a frame is then the drawing: about 15 ms at 1920x1200 on this
-laptop, so 30 a second is comfortable and 60 is within reach once the ground is cached
-(it is half the frame; see sigl's review notes).
+laptop; the ground is now one flat fill, so the frame is the strokes. 30 a second costs
+about 18 percent of a core for the writer and 12 for gnome-shell's upload of the canvas;
+15 is the unit's default for a wallpaper whose slowest shape turns 1.5 degrees a second,
+and the live setting is 8 (see "Guardrails" below).
 
-Install the extension once (Wayland loads extensions at login, so log out and in after
-the link):
+Install the two statements once (Wayland loads extensions at login, so log out and in
+after the link):
 
     mkdir -p ~/.local/share/gnome-shell/extensions
     ln -s ~/code/backdrop/extension/backdrop@goetia.works ~/.local/share/gnome-shell/extensions/
     # log out, log in
-    gnome-extensions enable backdrop@goetia.works
+    gnome-extensions enable backdrop@goetia.works                           # frame, the presenter
+    # the writer, backdrop -r 15 (the drop-in below lowers it to 8)
+    systemctl --user enable --now ~/code/backdrop/systemd/backdrop.service
 
-The extension also starts the writer, once frame's window is up and the canvas exists: by
-default `~/code/backdrop/backdrop -r 30 -o shm:` in `~/code/backdrop`, or the first line of
-`~/.config/backdrop/app` that is not blank or a `#` comment (split like a shell, the program an
-absolute path), so another writer is one file away. Exit 0 leaves the last frame up; a nonzero
-exit is respawned after 1, 2 and 4 seconds, three times, then logged and left. A command that is already running (same program and arguments, say one started by hand) is not started a
-second time. If `frame` dies it is started again the same way. Disabling the
-extension sends SIGTERM to the writer, then to `frame`. To run the writer by hand instead, put
-a command that exits at once in the app file (`/bin/true`) and run
-`./backdrop -r 30 -o shm:` in a terminal (or under `nohup`), Ctrl-C to stop. The
-picture stays on the canvas when the writer stops; `wipe` clears it; disabling the
-extension ends `frame`. Nothing touches the wallpaper settings on this route, so there is
-nothing to restore. `-p 36000` makes the loop 20 minutes at 30 a second, as the
-wallpaper route's 1200 frames are at 1.
+`systemctl --user stop backdrop` stops the animation (the last frame stays on screen),
+`wipe` clears the canvas, `gnome-extensions disable backdrop@goetia.works` takes the
+window down, and the two `disable`s undo the login. Nothing touches the wallpaper settings
+on this route, so there is nothing to restore. `-p 36000` in the unit's `ExecStart` makes
+the loop 20 minutes at 30 a second, as the wallpaper route's 1200 frames are at 1. The
+order does not matter: the writer draws into whatever canvas is there and follows the one
+`frame` makes (by inode), and systemd restarts it if it fails.
+
+How the extension does it, and why it has no timers and no restack watcher: `frame` is
+started as a client of the shell, its window is typed DESKTOP before mutter places it
+(mutter's own meaning of the desktop: bottom layer, every workspace, no focus, no
+auto-maximize), and what you see is a `Clutter.Clone` of its window actor in the shell's
+background group above the wallpaper actors -- the way the overview shows a window
+somewhere else. Mutter owns window actors and their stacking and the extension never
+touches either; the clone is the extension's own and nothing restacks it. The real window
+actor is fully transparent, so its place among the desktop icons' windows does not matter,
+and `frame -w` gives its surface an empty input region so clicks fall through to the icons.
+The version-bound calls (how a client is spawned, how a window is typed, the background
+group's name) are probed once at enable, and a missing one is a single error line, not a
+fallback. The headless harness (`extension/headless-test/run.sh`) is the regression test to
+run after every GNOME update.
 
 What to expect, and what is not settled by a sheet:
 
 - `frame` needs the spellbook built (`make` in `~/code/spellbook`) and the extension looks
   for it at `~/code/spellbook/bin/frame` (or `$BACKDROP_FRAME`).
-- The extension makes frame's window the desktop window with `Meta.Window.set_type(DESKTOP)`
-  (GNOME Shell 50, mutter 18: that mutter has no `make_desktop`; one that does gets that
-  call instead). A desktop window is on every workspace, below every other window, out of
-  alt-tab and focus; the extension also sticks it to all workspaces and puts it back if
-  anything unsticks it, un-maximizes it (mutter maximizes a window the size of the screen,
-  which would keep it under the top bar) and sizes it to the primary monitor. Each step is
-  logged: `journalctl --user -b | grep backdrop` shows "window type 1 (desktop is 1), on all
-  workspaces: true" when it worked. Tried in a headless gnome-shell 50.1 with two workspaces
-  and a switch: type 1, all workspaces, layer 0 (desktop), 0,0 at the full monitor size, on
-  both. Not tried: a second monitor plugged in, or the real session.
-- Ubuntu's desktop icons (Desktop Icons NG, `ding@rastersoft.com`) are a desktop-type window too, and
-  DING lowers itself under whatever is there each time it refreshes. Lowering `frame` after it did not
-  hold on the real session, and the restack watcher never acted: the real DING window ("Desktop Icons
-  1", type 1, gjs) is in `window_group` but NOT in `global.get_window_actors()`, so a watcher built on
-  that list never saw it. The extension now moves `frame`'s window actor out of the window stack into
-  `Main.layoutManager._backgroundGroup`, above the wallpaper actor and under every window, DING's
-  included, so DING's stacking no longer matters. Mutter lowers the actor to the bottom of its parent
-  on a restack (under the wallpaper), so it is raised again after each `restacked` and when a wallpaper
-  actor is added. The actor is made non-reactive, so clicks fall through. Checked in the headless shell
-  with the real DING (`WITH_DING=1`), which does map a window there ("Received notification for
-  window"; the first runs mistook it for not mapping because the probe lists only
-  `get_window_actors()`), and with the stand-in (`FAKE_ICONS=before|after`). The journal line
-  `backdrop: stack (...)` lists `window_group` bottom to top with each window's type and size.
-- The first fit after the map did nothing on the real session: mutter places the window after the map
-  signal. The fit is repeated (idle, 50, 200, 500, 1500 ms, and on size or position changes) until the
-  window is the monitor's rectangle; headless it is full size one second after the map.
+- `journalctl --user -b | grep backdrop` is the extension's whole voice. A clean start
+  logs three lines: `frame` started, `shown` (its window and the monitor's rectangle, an
+  info line: it is said before the resize), and `size changed` (the rectangle it ended
+  with, an error only if it is not the monitor's). After that it is quiet unless `frame`
+  dies (one line per restart) or a piece of mutter is missing (an error naming it).
+  `systemctl --user status backdrop` is the writer's.
+- Locking the screen disables the extension (its metadata has no `session-modes`), which
+  stops `frame`; the writer is its own unit and keeps drawing into the canvas while the
+  screen is locked. Unlocking enables the extension again and `frame` starts afresh.
+- The picture does not animate in the overview (the overview shows the wallpaper, not the
+  background group); it keeps animating under every window and on every workspace. If it
+  froze while covered, `frame` stopped getting frame callbacks: that is the one assumption
+  made of mutter here (a mapped clone keeps its source un-obscured), and the harness is
+  where to look.
 - One page: the compositor can read the canvas at any moment. A run draws each frame off
   to the side and copies it in (about a millisecond), so a read that lands in the copy sees
   two whole pictures a frame apart, never the bare ground (it used to draw in place, ground
@@ -131,6 +134,26 @@ What to expect, and what is not settled by a sheet:
   is for.
 - `-S 1` draws logical pixels on a 2x output and the GPU upscales; drop it in the
   extension's `FRAME_ARGS` for native pixels (four times the drawing).
+
+## Guardrails
+
+The writer runs under limits that are not in this repo: a systemd drop-in,
+`~/.config/systemd/user/backdrop.service.d/limits.conf`, added 2026-11-02:
+
+    [Service]
+    ExecStart=
+    ExecStart=%h/code/backdrop/backdrop -r 8 -o shm:
+    CPUQuota=15%
+    Nice=10
+    MemoryMax=128M
+    CPUSchedulingPolicy=batch
+
+So the live writer draws 8 frames a second (the unit file says 15) and cannot take more
+than 15 percent of a core or 128 MB; measured, it holds about 5 percent and 10 MB. The
+limits keep the writer from starving the desktop; they do not reduce what gnome-shell does
+to upload and composite each frame. To remove them, delete the file and run
+`systemctl --user daemon-reload && systemctl --user restart backdrop`; the unit's own
+`-r 15` applies again.
 
 ## How the animation works
 
