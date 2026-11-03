@@ -96,7 +96,7 @@ static ino_t canvas_inode(const char *path)
 /* Copies the finished picture into the surface's canvas, row by row: the one step a reader of the
  * surface can catch half done, and then it sees two whole pictures, a frame apart, never a bare
  * ground. */
-static void publish(sigl_fb *canvas, const sigl_fb *picture)
+static void publish(sigl_canvas *canvas, const sigl_canvas *picture)
 {
     for (int y = 0; y < canvas->h; y++)
         memcpy(sigl_px(canvas, 0, y), sigl_px(picture, 0, y), (size_t)canvas->w * 4);
@@ -170,7 +170,7 @@ int main(int argc, char **argv)
 
     int rc = 0;
     sigl_surface *s = NULL;
-    sigl_fb *work = NULL;  /* the frame in progress; the surface's size */
+    sigl_canvas *work = NULL;  /* the frame in progress; the surface's size */
     /* the canvas file to watch, resolved once (sigl's default lives in a static buffer) */
     char *path = NULL;
     struct timespec next, now, step = {
@@ -205,11 +205,11 @@ int main(int argc, char **argv)
             if (!(s = sigl_open(w, h, hint))) { rc = cannot("reopen the surface"); goto out; }
             ino = now_ino;
         }
-        sigl_fb *canvas = sigl_surface_canvas(s);
+        sigl_canvas *canvas = sigl_surface_canvas(s);
         if (!work || work->w != canvas->w || work->h != canvas->h) {
             /* first frame, or a canvas of a new size */
-            sigl_fb_free(work);
-            if (!(work = sigl_fb_alloc(canvas->w, canvas->h))) {
+            sigl_canvas_free(work);
+            if (!(work = sigl_canvas_alloc(canvas->w, canvas->h))) {
                 rc = cannot("allocate a frame");
                 goto out;
             }
@@ -229,7 +229,7 @@ int main(int argc, char **argv)
     }
 out:
     if (s) sigl_close(s);
-    sigl_fb_free(work);
+    sigl_canvas_free(work);
     free(path);
     return rc;
 }

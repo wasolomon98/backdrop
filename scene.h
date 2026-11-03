@@ -20,6 +20,6 @@
 /* Draws frame number frame_no of the scene for seed over the whole canvas, replacing
  * what was there. period_frames is the loop length and must be positive; frame_no may
  * be any non-negative number. */
-void scene_draw_frame(sigl_fb *canvas, uint64_t seed, long frame_no, long period_frames);
+void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long period_frames);
 
 #endif

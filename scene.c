@@ -80,7 +80,7 @@ static void phases_from_seed(uint64_t seed, struct phases *p)
 }
 
 struct view {
-    sigl_fb *canvas;
+    sigl_canvas *canvas;
     double cx, cy, radius, unit;    // centre, outer circle radius, and 1 for a 1920-wide canvas
 };
 
@@ -119,14 +119,14 @@ static void figure_vertices(const struct view *v, int level, int k, double loop_
 }
 
 // The ground: one flat house paper colour, painted over the whole canvas first.
-static void draw_ground(sigl_fb *canvas)
+static void draw_ground(sigl_canvas *canvas)
 {
     sigl_fill(canvas, GRAPHITE_BG);
 }
 
 static void draw_axes_and_dial(const struct view *v, double loop_pos)
 {
-    sigl_fb *c = v->canvas;
+    sigl_canvas *c = v->canvas;
     double u = v->unit, r = v->radius;
     sigl_line_aa(c, 0, v->cy, c->w, v->cy, u, 0x9a9aa8, 0.20);
     sigl_line_aa(c, v->cx, 0, v->cx, c->h, u, 0x9a9aa8, 0.20);
@@ -153,7 +153,7 @@ static void draw_axes_and_dial(const struct view *v, double loop_pos)
 }
 
 /* The closed outline of n vertices as one stroke with its corners joined (sigl_stroke_poly_aa). */
-static void outline(sigl_fb *canvas, const double *x, const double *y, int n, double width,
+static void outline(sigl_canvas *canvas, const double *x, const double *y, int n, double width,
                     uint32_t rgb, double alpha)
 {
     sigl_pt pts[5];  // the most sides any shape here has
@@ -165,7 +165,7 @@ static void outline(sigl_fb *canvas, const double *x, const double *y, int n, do
 static void draw_construction(const struct view *v, int level,
                               double loop_pos, const struct phases *p)
 {
-    sigl_fb *c = v->canvas;
+    sigl_canvas *c = v->canvas;
     double u = v->unit;
     double x[5], y[5], x2[5], y2[5];
 
@@ -194,7 +194,7 @@ static void draw_construction(const struct view *v, int level,
  * triangle, in that order (the triangle on top). */
 static void draw_level(const struct view *v, int level, double loop_pos, const struct phases *p)
 {
-    sigl_fb *c = v->canvas;
+    sigl_canvas *c = v->canvas;
     double u = v->unit;
     double alpha = level_alpha[level];
     double width = u * (1.5 - 0.1 * level);
@@ -236,7 +236,7 @@ static double loop_position(long frame_no, long period_frames)
     return (double)(frame_no % period_frames) / (double)period_frames;
 }
 
-static struct view view_of(sigl_fb *canvas)
+static struct view view_of(sigl_canvas *canvas)
 {
     struct view v;
     v.canvas = canvas;
@@ -248,7 +248,7 @@ static struct view view_of(sigl_fb *canvas)
     return v;
 }
 
-void scene_draw_frame(sigl_fb *canvas, uint64_t seed, long frame_no, long period_frames)
+void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long period_frames)
 {
     struct phases p;
     phases_from_seed(seed, &p);
@@ -273,22 +273,22 @@ static int failures = 0;
         if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } \
     } while (0)
 
-static sigl_fb *frame(int w, int h, uint64_t seed, long n, long period)
+static sigl_canvas *frame(int w, int h, uint64_t seed, long n, long period)
 {
-    sigl_fb *f = sigl_fb_alloc(w, h);
+    sigl_canvas *f = sigl_canvas_alloc(w, h);
     if (!f) { puts("FAIL alloc"); exit(1); }
     scene_draw_frame(f, seed, n, period);
     return f;
 }
 
-static int same(const sigl_fb *a, const sigl_fb *b)
+static int same(const sigl_canvas *a, const sigl_canvas *b)
 {
     for (int y = 0; y < a->h; y++)
         if (memcmp(sigl_px(a, 0, y), sigl_px(b, 0, y), (size_t)a->w * 4) != 0) return 0;
     return 1;
 }
 
-static long distance(const sigl_fb *a, const sigl_fb *b)     // how many pixels differ
+static long distance(const sigl_canvas *a, const sigl_canvas *b) // how many pixels differ
 {
     long n = 0;
     for (int y = 0; y < a->h; y++)
@@ -298,7 +298,7 @@ static long distance(const sigl_fb *a, const sigl_fb *b)     // how many pixels 
 
 /* How many pixels changed a lot (a channel by more than 64):
  * a line that slid a hair does not count. */
-static long distance_far(const sigl_fb *a, const sigl_fb *b)
+static long distance_far(const sigl_canvas *a, const sigl_canvas *b)
 {
     long n = 0;
     for (int y = 0; y < a->h; y++)
@@ -314,7 +314,7 @@ static long distance_far(const sigl_fb *a, const sigl_fb *b)
 /* How much of each shape's colour a picture holds, counting only pixels the ground does not account
  * for: out[0] green (circles), out[1] dark (triangles), out[2] blue (squares), out[3] red
  * (pentagons), out[4] any. */
-static void ink_classes(const sigl_fb *f, const sigl_fb *ground, long out[5])
+static void ink_classes(const sigl_canvas *f, const sigl_canvas *ground, long out[5])
 {
     for (int i = 0; i < 5; i++) out[i] = 0;
     for (int y = 0; y < f->h; y++)
@@ -342,7 +342,7 @@ static int by_double(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-static int px_channel(const sigl_fb *f, int x, int y, int shift)
+static int px_channel(const sigl_canvas *f, int x, int y, int shift)
 {
     return (int)((*sigl_px(f, x, y) >> shift) & 0xff);
 }
@@ -351,7 +351,7 @@ static int px_channel(const sigl_fb *f, int x, int y, int shift)
  * the upper right quadrant and report the median of the first green pixel on each, in pixels from
  * the centre. (A line or a vertex mark may lie across the circle on one ray, hiding it there; not
  * on most.) 0 if fewer than three rays find it. */
-static double green_radius(const sigl_fb *f, double hi, double lo)
+static double green_radius(const sigl_canvas *f, double hi, double lo)
 {
     static const double degrees[7] = { 45, 37, 53, 29, 61, 21, 69 };
     double cx = f->w / 2.0, cy = f->h / 2.0, found[7];
@@ -378,7 +378,7 @@ int main(void)
 
     // the original composition at frame 0 on a 1920x1200 canvas: radius = min(0.225 * 1920, 0.36 *
     // 1200) = 432, centre (960, 600). The ground first: flat house paper, 250 everywhere.
-    sigl_fb *big = frame(CW, CH, 0, 0, SCENE_PERIOD);
+    sigl_canvas *big = frame(CW, CH, 0, 0, SCENE_PERIOD);
     CHECK(*sigl_px(big, 3, 3) == GRAPHITE_BG);
     CHECK(*sigl_px(big, 2, CH - 3) == GRAPHITE_BG);
     CHECK(*sigl_px(big, CW - 3, 3) == GRAPHITE_BG);
@@ -535,11 +535,11 @@ int main(void)
     // at its middle, (773, 491), and there the dark line lies over the green ring, not under it
     CHECK(px_channel(big, 773, 491, 16) < 80
           && px_channel(big, 773, 491, 8) - px_channel(big, 773, 491, 16) < 40);
-    sigl_fb_free(big);
+    sigl_canvas_free(big);
 
     // the outer circle's radius, found by walking in from outside along the 45 degree ray
     {
-        sigl_fb *q = frame(CW, CH, 0, SCENE_PERIOD / 4, SCENE_PERIOD);
+        sigl_canvas *q = frame(CW, CH, 0, SCENE_PERIOD / 4, SCENE_PERIOD);
         // at a quarter loop the circle is still 432 (nothing breathes) and so is every polygon's
         // circumradius; the polygons turned 30, -22.5 and 18 degrees
         CHECK(fabs(green_radius(q, 520, 300) - 432.0) < 1.6);
@@ -552,7 +552,7 @@ int main(void)
                              600 - (int)floor(sq * sin(sa) + 0.5), 16) - 0x73) < 14);
         CHECK(abs(px_channel(q, 960 + (int)floor(pent * cos(pa) + 0.5),
                              600 - (int)floor(pent * sin(pa) + 0.5), 16) - 0x73) < 14);
-        sigl_fb_free(q);
+        sigl_canvas_free(q);
     }
 
     // the seed moves the turn, not the size: the circle is 432 at an eighth of a loop for any seed,
@@ -560,15 +560,15 @@ int main(void)
     {
         uint64_t seeds[] = { 0, 7, 9 };
         for (int k = 0; k < 3; k++) {
-            sigl_fb *z = frame(CW, CH, seeds[k], SCENE_PERIOD / 8, SCENE_PERIOD);
+            sigl_canvas *z = frame(CW, CH, seeds[k], SCENE_PERIOD / 8, SCENE_PERIOD);
             CHECK(fabs(green_radius(z, 520, 300) - 432.0) < 1.6);
             CHECK(fabs(green_radius(z, 240, 195) - 216.0) < 1.6);
-            sigl_fb_free(z);
+            sigl_canvas_free(z);
         }
-        sigl_fb *z0 = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
-        sigl_fb *z7 = frame(CW, CH, 7, SCENE_PERIOD / 8, SCENE_PERIOD);
+        sigl_canvas *z0 = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
+        sigl_canvas *z7 = frame(CW, CH, 7, SCENE_PERIOD / 8, SCENE_PERIOD);
         CHECK(distance_far(z0, z7) > 1000);  // but the polygons stand elsewhere
-        sigl_fb_free(z0); sigl_fb_free(z7);
+        sigl_canvas_free(z0); sigl_canvas_free(z7);
     }
 
     // the seam: the last frame of the loop and the first of the next are one frame apart, like any
@@ -578,41 +578,43 @@ int main(void)
     {
         long seeds[] = { 0, 7, 12345 };
         for (int k = 0; k < 3; k++) {
-            sigl_fb *last = frame(CW, CH, (uint64_t)seeds[k], SCENE_PERIOD - 1, SCENE_PERIOD);
-            sigl_fb *first = frame(CW, CH, (uint64_t)seeds[k], SCENE_PERIOD, SCENE_PERIOD);
-            sigl_fb *second = frame(CW, CH, (uint64_t)seeds[k], SCENE_PERIOD + 1, SCENE_PERIOD);
+            sigl_canvas *last = frame(CW, CH, (uint64_t)seeds[k], SCENE_PERIOD - 1, SCENE_PERIOD);
+            sigl_canvas *first = frame(CW, CH, (uint64_t)seeds[k], SCENE_PERIOD, SCENE_PERIOD);
+            sigl_canvas *second = frame(CW, CH, (uint64_t)seeds[k], SCENE_PERIOD + 1, SCENE_PERIOD);
             long across = distance_far(last, first), along = distance_far(first, second);
             CHECK(across < along + along / 2 + 500);
-            sigl_fb_free(last); sigl_fb_free(first); sigl_fb_free(second);
+            sigl_canvas_free(last); sigl_canvas_free(first); sigl_canvas_free(second);
         }
     }
 
     // other shapes of canvas: the radius is the smaller of 0.225 wide and 0.36 high, and lines grow
     // with the width
     {
-        sigl_fb *wide = frame(1000, 400, 0, 0, SCENE_PERIOD);  // 225 vs 144: the height rules
+        sigl_canvas *wide = frame(1000, 400, 0, 0, SCENE_PERIOD);  // 225 vs 144: the height rules
         CHECK(abs(px_channel(wide, 500, 200 - 144, 16) - 0x73) < 14);
         CHECK(abs(px_channel(wide, 500 + 144, 200, 16) - 0x73) < 14);
-        sigl_fb *tall = frame(400, 1000, 0, 0, SCENE_PERIOD);  // 90 vs 360: the width rules
+        sigl_canvas *tall = frame(400, 1000, 0, 0, SCENE_PERIOD);  // 90 vs 360: the width rules
         CHECK(abs(px_channel(tall, 200, 500 - 90, 16) - 0x73) < 14);
         // twice the width: dots twice the size
-        sigl_fb *huge = frame(3840, 2400, 0, 0, SCENE_PERIOD);
+        sigl_canvas *huge = frame(3840, 2400, 0, 0, SCENE_PERIOD);
         CHECK(abs(px_channel(huge, 1920 + 7, 2400 / 2 - 864, 16) - 0x73) < 14);
         CHECK(abs(px_channel(huge, 1920 + 7, 2400 / 2 - 864, 0) - 0x7e) < 14);
-        sigl_fb *thin = frame(480, 300, 0, 0, SCENE_PERIOD);  // lines never thinner than a pixel
+        // lines never thinner than a pixel
+        sigl_canvas *thin = frame(480, 300, 0, 0, SCENE_PERIOD);
         int base_ink = 255;
         for (int d = 0; d <= 1; d++) {
             int v = px_channel(thin, 225, 150 + 54 + d - 1, 16);
             if (v < base_ink) base_ink = v;
         }
         CHECK(base_ink < 190);
-        sigl_fb_free(wide); sigl_fb_free(tall); sigl_fb_free(huge); sigl_fb_free(thin);
+        sigl_canvas_free(wide); sigl_canvas_free(tall); sigl_canvas_free(huge);
+        sigl_canvas_free(thin);
     }
 
     // an eighth of the way round the loop, the grey dots stand where the rotation puts them, all on
     // the 432 circle. Turns are counter-clockwise for the triangle and the pentagon, clockwise for
     // the square, by one symmetry step a loop: 15, 9 and -11.25 degrees.
-    sigl_fb *eighth = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
+    sigl_canvas *eighth = frame(CW, CH, 0, SCENE_PERIOD / 8, SCENE_PERIOD);
     {
         double rt = 432.0, rs = 432.0, rp = 432.0;
         double ta = (90.0 + 15.0) * SCENE_PI / 180, sa = (90.0 - 11.25) * SCENE_PI / 180,
@@ -654,7 +656,7 @@ int main(void)
         }
         CHECK(moved && !stayed);
     }
-    sigl_fb_free(eighth);
+    sigl_canvas_free(eighth);
 
     // Every vertex of every strong polygon stays on its level's circle for the whole loop and past
     // the seam: the distance from the centre is the circle's radius (432 / 2^level), not a function
@@ -662,7 +664,7 @@ int main(void)
     // seeds. The construction polygons keep theirs too: the opposite triangle's corners at the
     // radius, the tangent square's at the radius times sqrt(2).
     {
-        sigl_fb *geometry = sigl_fb_alloc(CW, CH);
+        sigl_canvas *geometry = sigl_canvas_alloc(CW, CH);
         CHECK(geometry != NULL);
         struct view v = view_of(geometry);
         CHECK(fabs(v.radius - 432.0) < 1e-9);
@@ -696,18 +698,18 @@ int main(void)
         }
         CHECK(checked > 100000);
         CHECK(off_circle == 0);
-        sigl_fb_free(geometry);
+        sigl_canvas_free(geometry);
 
         // and the drawn circles agree: the green outer ring and the second level's measure 432 and
         // 216 from the pixels, every fiftieth frame of the loop (they used to swell and shrink by 3
         // percent)
         long drawn_off = 0, seen = 0;
         for (long n = 0; n < SCENE_PERIOD; n += 50) {
-            sigl_fb *g = frame(CW, CH, 0, n, SCENE_PERIOD);
+            sigl_canvas *g = frame(CW, CH, 0, n, SCENE_PERIOD);
             if (fabs(green_radius(g, 520, 300) - 432.0) > 1.6) drawn_off++;
             if (fabs(green_radius(g, 240, 195) - 216.0) > 1.6) drawn_off++;
             seen++;
-            sigl_fb_free(g);
+            sigl_canvas_free(g);
         }
         CHECK(seen == 24 && drawn_off == 0);
     }
@@ -717,8 +719,8 @@ int main(void)
     // shape's colour, within half of the median frame. The seed 0 sweep is every frame; seed 7
     // every seventh.
     {
-        sigl_fb *ground = sigl_fb_alloc(W, H);
-        sigl_fb *g = sigl_fb_alloc(W, H);
+        sigl_canvas *ground = sigl_canvas_alloc(W, H);
+        sigl_canvas *g = sigl_canvas_alloc(W, H);
         long *all[5];
         long count = 0, cap = 4 * SCENE_PERIOD + 16;
         for (int i = 0; i < 5; i++) all[i] = malloc((size_t)cap * sizeof **all);
@@ -753,78 +755,80 @@ int main(void)
             CHECK(floor_hit[i] * 2 >= median);  // and no frame is far below the usual
             free(all[i]);
         }
-        sigl_fb_free(ground); sigl_fb_free(g);
+        sigl_canvas_free(ground); sigl_canvas_free(g);
     }
 
-    sigl_fb *f0 = frame(W, H, 0, 0, P);
+    sigl_canvas *f0 = frame(W, H, 0, 0, P);
 
     // determinism: the same seed and frame draw the same bytes, however many other frames came
     // between
-    sigl_fb *a = frame(W, H, 7, 13, P);
-    sigl_fb *skip = frame(W, H, 7, 29, P);
-    sigl_fb *b = frame(W, H, 7, 13, P);
+    sigl_canvas *a = frame(W, H, 7, 13, P);
+    sigl_canvas *skip = frame(W, H, 7, 29, P);
+    sigl_canvas *b = frame(W, H, 7, 13, P);
     CHECK(same(a, b));
     CHECK(!same(a, skip));
-    sigl_fb_free(skip);
+    sigl_canvas_free(skip);
 
     // a different seed or a different frame is a different picture, by a wide margin
-    sigl_fb *other = frame(W, H, 8, 13, P);
+    sigl_canvas *other = frame(W, H, 8, 13, P);
     CHECK(distance(a, other) > 500);
-    sigl_fb *later = frame(W, H, 7, 14, P);
+    sigl_canvas *later = frame(W, H, 7, 14, P);
     CHECK(distance(a, later) > 50);
-    sigl_fb *seed0 = frame(W, H, 0, 13, P);
+    sigl_canvas *seed0 = frame(W, H, 0, 13, P);
     CHECK(distance(a, seed0) > 500);
     // frame 0 for seed 7 is not the original (offsets), but frame 0 of seed 0 is the same however
     // it is asked
-    sigl_fb *s7 = frame(W, H, 7, 0, P);
+    sigl_canvas *s7 = frame(W, H, 7, 0, P);
     CHECK(distance(s7, f0) > 500);
-    sigl_fb *zero_again = frame(W, H, 0, 0, P);
+    sigl_canvas *zero_again = frame(W, H, 0, 0, P);
     CHECK(same(f0, zero_again));
 
     // the loop closes: frame P and frame 2P are frame 0, for the original and for a seed
-    sigl_fb *loop1 = frame(W, H, 0, P, P), *loop2 = frame(W, H, 0, 2 * P, P);
+    sigl_canvas *loop1 = frame(W, H, 0, P, P), *loop2 = frame(W, H, 0, 2 * P, P);
     CHECK(same(f0, loop1) && same(f0, loop2));
-    sigl_fb *s7p = frame(W, H, 7, P, P), *s7pp = frame(W, H, 7, 3 * P + 0, P);
+    sigl_canvas *s7p = frame(W, H, 7, P, P), *s7pp = frame(W, H, 7, 3 * P + 0, P);
     CHECK(same(s7, s7p) && same(s7, s7pp));
-    sigl_fb *s7mid = frame(W, H, 7, 3 * P + 13, P);
+    sigl_canvas *s7mid = frame(W, H, 7, 3 * P + 13, P);
     CHECK(same(a, s7mid));
 
     // it moves, but slowly: a frame later is nearly the same picture, half a loop later is far from
     // it
-    sigl_fb *slow0 = frame(W, H, 0, 0, SCENE_PERIOD);
-    sigl_fb *next = frame(W, H, 0, 1, SCENE_PERIOD),
+    sigl_canvas *slow0 = frame(W, H, 0, 0, SCENE_PERIOD);
+    sigl_canvas *next = frame(W, H, 0, 1, SCENE_PERIOD),
         *half = frame(W, H, 0, SCENE_PERIOD / 2, SCENE_PERIOD);
     CHECK(distance(slow0, next) > 0);
     CHECK(distance_far(slow0, next) < 50);
     CHECK(distance_far(slow0, half) > 1000);
 
     // a one-frame loop is a still picture
-    sigl_fb *still0 = frame(W, H, 0, 0, 1), *still5 = frame(W, H, 0, 5, 1);
+    sigl_canvas *still0 = frame(W, H, 0, 0, 1), *still5 = frame(W, H, 0, 5, 1);
     CHECK(same(still0, still5));
 
     // small and odd canvases do not fault (the real check is the sanitizer)
-    sigl_fb *tiny = frame(1, 1, 3, 4, P), *thin = frame(3, 1000, 3, 4, P),
+    sigl_canvas *tiny = frame(1, 1, 3, 4, P), *thin = frame(3, 1000, 3, 4, P),
         *wide = frame(1000, 3, 3, 4, P);
-    sigl_fb_free(tiny); sigl_fb_free(thin); sigl_fb_free(wide);
+    sigl_canvas_free(tiny); sigl_canvas_free(thin); sigl_canvas_free(wide);
 
     // the ground is the same at every size, and a canvas full of other pixels must come out the
     // same as a fresh one
-    sigl_fb *sz1 = frame(200, 120, 2, 9, P), *sz2 = frame(120, 200, 2, 9, P),
+    sigl_canvas *sz1 = frame(200, 120, 2, 9, P), *sz2 = frame(120, 200, 2, 9, P),
         *sz3 = frame(200, 120, 2, 9, P);
     CHECK(same(sz1, sz3));
-    sigl_fb *dirty = sigl_fb_alloc(200, 120);
+    sigl_canvas *dirty = sigl_canvas_alloc(200, 120);
     CHECK(dirty != NULL);
     sigl_fill(dirty, 0x00123456);
     scene_draw_frame(dirty, 2, 9, P);
     CHECK(same(sz1, dirty));
-    sigl_fb_free(sz1); sigl_fb_free(sz2); sigl_fb_free(sz3); sigl_fb_free(dirty);
+    sigl_canvas_free(sz1); sigl_canvas_free(sz2); sigl_canvas_free(sz3); sigl_canvas_free(dirty);
 
-    sigl_fb_free(f0); sigl_fb_free(a); sigl_fb_free(b); sigl_fb_free(other); sigl_fb_free(later);
-    sigl_fb_free(seed0); sigl_fb_free(s7); sigl_fb_free(zero_again); sigl_fb_free(loop1);
-    sigl_fb_free(loop2);
-    sigl_fb_free(s7p); sigl_fb_free(s7pp); sigl_fb_free(s7mid); sigl_fb_free(next);
-    sigl_fb_free(half); sigl_fb_free(slow0);
-    sigl_fb_free(still0); sigl_fb_free(still5);
+    sigl_canvas_free(f0); sigl_canvas_free(a); sigl_canvas_free(b); sigl_canvas_free(other);
+    sigl_canvas_free(later);
+    sigl_canvas_free(seed0); sigl_canvas_free(s7); sigl_canvas_free(zero_again);
+    sigl_canvas_free(loop1);
+    sigl_canvas_free(loop2);
+    sigl_canvas_free(s7p); sigl_canvas_free(s7pp); sigl_canvas_free(s7mid); sigl_canvas_free(next);
+    sigl_canvas_free(half); sigl_canvas_free(slow0);
+    sigl_canvas_free(still0); sigl_canvas_free(still5);
     if (failures) { printf("scene: %d failed\n", failures); return 1; }
     puts("scene: all ok");
     return 0;

@@ -22,7 +22,7 @@
 #define SAMPLE_MAX 4000000L     /* samples kept: the run ends well before this */
 #define RUN_SECONDS 20
 
-static long ink(const sigl_fb *f)
+static long ink(const sigl_canvas *f)
 {
     long n = 0;
     for (int y = 0; y < f->h; y++) {
