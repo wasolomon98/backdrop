@@ -1,0 +1,33 @@
+# backdrop.service -- the animated wallpaper's writer, as a systemd user service.
+#
+# This is the statement that the wallpaper starts at login: not an autostart file, not a hook
+# in an extension, but a unit you can read, enable, stop and watch:
+#
+#     systemctl --user enable --now ~/code/backdrop/systemd/backdrop.service
+#     systemctl --user status backdrop        # running? last lines of its log
+#     systemctl --user stop backdrop          # the last frame stays on screen
+#     systemctl --user disable backdrop       # nothing starts at login again
+#
+# It draws into sigl's shared canvas ($XDG_RUNTIME_DIR/sigl/canvas) at 15 frames a second (30 is
+# smoother and costs twice the CPU; the slowest shape turns 1.5 degrees a second, so 15 reads as
+# motion) and follows whatever canvas `frame` makes, so it does not care whether frame (started
+# by the GNOME extension) is up yet. systemd restarts it if it fails; a clean exit (-c COUNT
+# ran out) stays stopped. Edit ExecStart to run another writer or another rate; then
+# `daemon-reload`.
+#
+# On this laptop a drop-in outside the repo, ~/.config/systemd/user/backdrop.service.d/
+# limits.conf, lowers the rate to -r 8 and adds CPUQuota=15%, Nice=10, MemoryMax=128M and
+# CPUSchedulingPolicy=batch (README, "Guardrails"); delete it to get the 15 above.
+[Unit]
+Description=backdrop: draw the animated wallpaper into sigl's shared canvas
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/code/backdrop/backdrop -r 15 -o shm:
+WorkingDirectory=%h/code/backdrop
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=graphical-session.target
