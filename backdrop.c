@@ -187,7 +187,7 @@ int main(int argc, char **argv)
     if (!(s = sigl_open(w, h, hint))) { rc = cannot("open the surface"); goto out; }
 
     if (!rate) {                                       /* one frame, as before */
-        scene_draw_frame(sigl_canvas(s), (uint64_t)seed, (long)frame_no, (long)period);
+        scene_draw_frame(sigl_surface_canvas(s), (uint64_t)seed, (long)frame_no, (long)period);
         if (sigl_present(s) != 0) rc = cannot("write the picture");
         goto out;
     }
@@ -205,7 +205,7 @@ int main(int argc, char **argv)
             if (!(s = sigl_open(w, h, hint))) { rc = cannot("reopen the surface"); goto out; }
             ino = now_ino;
         }
-        sigl_fb *canvas = sigl_canvas(s);
+        sigl_fb *canvas = sigl_surface_canvas(s);
         if (!work || work->w != canvas->w || work->h != canvas->h) {
             /* first frame, or a canvas of a new size */
             sigl_fb_free(work);
