@@ -24,7 +24,9 @@ void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long pe
 
 /* Offline square avatar variant: fixed radii, original seed 0, complete symmetry loop.
  * Square canvas >= 16 pixels; frame_no >= 0 and period_frames > 0.
- * The caller owns the canvas. Never opens a surface or reads the live canvas. */
-void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames);
+ * The caller owns the canvas. Never opens a surface or reads the live canvas.
+ * Returns 0, or -1 on coverage/scratch allocation or stroke failure; the caller
+ * must discard the frame on failure. errno is propagated from allocation/sigl. */
+int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames);
 
 #endif

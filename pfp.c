@@ -172,7 +172,7 @@ int main(int argc, char **argv)
     unsigned char rgb[PALETTE_SIZE][3];
     FILE *out;
     sigl_canvas *canvas;
-    int failed;
+    int failed, render_failed = 0;
     const char *bad = "missing -o OUTPUT.gif";
     for (int i = 1; i < argc; i++) {
         const char *flag = argv[i];
@@ -209,13 +209,14 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        scene_draw_avatar(canvas, frame, frames);
+        if (scene_draw_avatar(canvas, frame, frames) < 0) { render_failed = 1; break; }
         image(out, canvas, (unsigned)delay, rgb);
     }
-    if (!ferror(out)) fputc(0x3b, out);
+    if (!ferror(out) && !render_failed) fputc(0x3b, out);
     failed = ferror(out);
     if (fclose(out)) failed = 1;
     sigl_canvas_free(canvas);
+    if (render_failed) { fputs("pfp: avatar rendering failed (file may be partial)\n", stderr); return 1; }
     if (failed) { fputs("pfp: output write failed (file may be partial)\n", stderr); return 1; }
     return 0;
 misuse:

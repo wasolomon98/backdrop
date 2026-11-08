@@ -79,23 +79,66 @@ close-time errors are also reported. Synthetic LZW vectors remain follow-up work
 
 ## Second rotating ring
 
-The avatar-only second green circle is a rigid 3D circle, rotating continuously
-through 360 degrees about the horizontal axis once per loop, as Solomon asked.
-It is face-on at 0/180 degrees and exactly edge-on at 90/270. Camera z points
-toward the viewer: `(R cos(a), R sin(a) cos(t), -R sin(a) sin(t))`, with
-`t = 2*pi*frame/period`. Its fixed material quarters swap front and back across
-180 degrees; quarter midpoint z<0 draws before the middle-space shapes, z>=0
-after them. The outer frame draws last. Every projected quarter is monotonic
-in x at edge-on, avoiding a self-retracing stroke.
+The avatar-only second green circle rotates continuously through 360 degrees
+about the horizontal axis once per loop. It is face-on at 0/180 degrees and
+exactly edge-on at 90/270. Camera z points toward the viewer:
+`(R cos(a), R sin(a) cos(t), -R sin(a) sin(t))`, with `t = 2*pi*frame/period`.
+Geometric quarter midpoint z<0 draws before the middle-space shapes, z>=0
+after them. The outer frame draws last. Quarters remain monotonic in x at
+edge-on, avoiding a self-retracing stroke; they have no separate identities.
 
-Design note (unreviewed by Solomon): ring radius is 0.88 times the outer-frame
-radius, with four equal material quarters in distinct green shades (#18ff18,
-#18cc18, #189918, #186618). Their identity stays fixed as the ring rotates,
-making the half-turn state visibly different from the initial state. Front
-alpha is 0.95; back alpha is `0.95 - 0.55*abs(sin(t))`, so dimming disappears
-continuously at face-on depth swaps rather than flashing between screen halves.
-Each quarter is an open joined stroke, including at exact edge-on angles.
+Per Solomon's revision, R equals the outer green frame radius, and both rings
+use exactly its colour, stroke width and alpha. There are no quarter shades,
+markers or back-half dimming. The face-on circle exactly coincides with the
+frame; the physical revolution still takes a full loop, but the uniform circle
+has half-turn visual symmetry where foreground occlusion does not distinguish it.
 
-No physics engine, live display, or general 3D dependency is introduced. Tests
-check rigid radius, projection, quarter-turn angles, z-sign swaps, half-turn
-visual distinction, exact edge-on ink, full-loop closure and depth occlusion.
+Design note (unreviewed by Solomon): each circle/overlay pair is rasterized to
+cropped byte-coverage masks. Static-circle and back-arc coverage combine by max;
+front quarters combine by max separately. Their final union is max, not summed
+alpha. There is no face-on cutoff, dimming, or angle-dependent fade.
+
+To preserve foreground occlusion while avoiding double coverage, let
+`f = alpha*front_coverage` and `u = alpha*max(back_union,front_coverage)`.
+The back pass uses `(u-f)/(1-f)` before middle-space art, and the front pass uses
+`f` after it. The total ring opacity is exactly `f+(1-f)*(u-f)/(1-f) = u`.
+Thus these two ordered passes spend one union-coverage budget, rather than
+independently blending two overlapping full strokes. With no intervening art,
+the result equals one union blend to within one 8-bit code from intermediate
+rounding. An opaque middle shape erases the back portion; only actual front
+coverage can then overlay that shape. Static base circles are no longer drawn
+independently in the avatar (the union includes them). Desktop calls are unchanged.
+
+Coverage arrays and scratch canvases are per-frame allocations. The avatar API
+now reports allocation/stroke failure to the exporter, which refuses and reports
+a possibly partial output rather than silently dropping ring layers.
+
+Tests include angles 0/pi plus or minus tiny angles and one animation frame at
+each ring's own rate. They compare both ordered passes to a single max-union
+reference (at most one byte of rounding error), enforce the single-opacity
+maximum-darkening bound, and check depth occlusion, exact edge-on states, rigid
+3D radius, signed rate identity and exact per-ring modulo closure.
+
+## Inner rotating overlays
+
+Solomon requested matching rotating overlays on all the inner circles as well.
+The outer frame remains level 0; levels 1 through 5 use exactly their base
+circle's radius, green, alpha and stroke width (including its one-pixel minimum
+before the circle's 1.4 width factor). The same overlap-aware union coverage applies at every level, including
+face-on and arbitrarily near-face-on geometry.
+
+Design note (unreviewed by Solomon): signed revolutions per common GIF loop are
+`+1, -2, +3, -4, +5, -6` from outermost to innermost. Integer rates preserve exact
+loop closure while alternating directions distinguish the nested motion without
+new colours. All back arcs draw before middle-space art and all front arcs after.
+Within each pass, rings retain the original inner-to-outer painter order; this
+is explicit two-layer occlusion around the artwork, not a general 3D z-buffer.
+Tests check rate identity, exact per-ring loop closure, continuous max-union coverage near face-on,
+and depth occlusion for each signed rate/alpha.
+
+## Audit follow-ups (deferred)
+
+Audit passed the current rings and single-coverage compositor. Only its LOW
+spacing cleanup is included before this commit. LOW item (1), reusable coverage
+workspace to avoid per-frame allocations, and LOW item (2), additional tests,
+remain follow-ups; neither changes the current rendering in this slice.

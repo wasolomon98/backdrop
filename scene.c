@@ -24,6 +24,7 @@
 #include "scene.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -299,37 +300,112 @@ static double avatar_ring_tilt(double loop_pos)
     return SCENE_TAU * loop_pos;
 }
 
-/* Design note (unreviewed by Solomon): four equal material quarters have
- * distinct green shades so the 180-degree state is not the initial state.
- * Each quarter stays wholly in one depth half (except its z==0 endpoints),
- * classified by its actual camera-space midpoint, not a fixed screen half.
- * At 90/270 each quarter is a monotonic open line, not a self-retracing path.
- * Back dimming tends continuously to zero at face-on depth swaps: no flash. */
-static void draw_avatar_ring_arc(const struct view *v, double radius, double tilt,
-                                 double width, int front)
+/* Owns two cropped byte-coverage planes: B=max(static circle, back arc),
+ * F=front arc. The union is U=max(B,F), never the sum of coincident strokes. */
+struct avatar_ring_mask {
+    int x, y, w, h;
+    unsigned char *coverage;
+};
+
+static void avatar_ring_mask_free(struct avatar_ring_mask *mask)
 {
-    static const uint32_t quarter_green[4] = { 0x18ff18, 0x18cc18, 0x189918, 0x186618 };
-    sigl_pt points[129];
-    for (int quarter = 0; quarter < 4; quarter++) {
-        double start = quarter * SCENE_PI / 2.0;
-        struct avatar_ring_point mid = avatar_ring_vertex(radius, tilt, start + SCENE_PI / 4);
-        int behind = mid.z < 0;
-        if (behind == front) continue;
-        double alpha = behind ? 0.95 - 0.55 * fabs(sin(tilt)) : 0.95;
-        for (int i = 0; i <= 128; i++) {
-            double angle = start + SCENE_PI / 2.0 * i / 128.0;
-            struct avatar_ring_point p = avatar_ring_vertex(radius, tilt, angle);
-            points[i] = (sigl_pt){ v->cx + p.x, v->cy - p.y };
-        }
-        sigl_stroke_poly_aa(v->canvas, points, 129, 0, width,
-                            quarter_green[quarter], alpha);
+    free(mask->coverage);
+    mask->coverage = NULL;
+}
+
+static int avatar_ring_mask_create(struct avatar_ring_mask *mask, const struct view *v,
+                                   double radius, double tilt, double width)
+{
+    double extent = radius + width + 2;
+    int x0 = (int)floor(v->cx - extent), y0 = (int)floor(v->cy - extent);
+    int x1 = (int)ceil(v->cx + extent), y1 = (int)ceil(v->cy + extent);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > v->canvas->w) x1 = v->canvas->w;
+    if (y1 > v->canvas->h) y1 = v->canvas->h;
+    mask->x = x0; mask->y = y0; mask->w = x1 - x0; mask->h = y1 - y0;
+    size_t count = (size_t)mask->w * mask->h;
+    mask->coverage = calloc(count, 2);
+    if (!mask->coverage) return -1;
+    sigl_canvas *scratch = sigl_canvas_alloc(mask->w, mask->h);
+    if (!scratch) {
+        int saved = errno;
+        avatar_ring_mask_free(mask);
+        errno = saved;
+        return -1;
     }
+    double cx = v->cx - x0, cy = v->cy - y0;
+    sigl_fill(scratch, 0);
+    sigl_ring_aa(scratch, cx, cy, radius, width, 0xffffff, 1, 0, 0);
+    for (int y = 0; y < mask->h; y++)
+        for (int x = 0; x < mask->w; x++)
+            mask->coverage[(size_t)y * mask->w + x] =
+                (unsigned char)(*sigl_px(scratch, x, y) & 255);
+    for (int quarter = 0; quarter < 4; quarter++) {
+        sigl_pt points[129];
+        double start = quarter * SCENE_PI / 2;
+        struct avatar_ring_point mid = avatar_ring_vertex(radius, tilt, start + SCENE_PI / 4);
+        size_t plane = mid.z < 0 ? 0 : count;
+        for (int i = 0; i <= 128; i++) {
+            struct avatar_ring_point p =
+                avatar_ring_vertex(radius, tilt, start + SCENE_PI / 2 * i / 128);
+            points[i] = (sigl_pt){ cx + p.x, cy - p.y };
+        }
+        sigl_fill(scratch, 0);
+        if (sigl_stroke_poly_aa(scratch, points, 129, 0, width, 0xffffff, 1) < 0) {
+            int saved = errno;
+            sigl_canvas_free(scratch);
+            avatar_ring_mask_free(mask);
+            errno = saved;
+            return -1;
+        }
+        for (int y = 0; y < mask->h; y++)
+            for (int x = 0; x < mask->w; x++) {
+                size_t j = plane + (size_t)y * mask->w + x;
+                unsigned char cover = (unsigned char)(*sigl_px(scratch, x, y) & 255);
+                if (cover > mask->coverage[j]) mask->coverage[j] = cover;
+            }
+    }
+    sigl_canvas_free(scratch);
+    return 0;
+}
+
+/* Split one union-opacity budget around middle-space art, not two complete
+ * strokes. With f=alpha*F and u=alpha*max(B,F), back opacity is (u-f)/(1-f).
+ * The front pass uses f, so f+(1-f)*back == u exactly: no double coverage,
+ * cutoff or fade. If art overwrites the back, only the physical front covers
+ * that art. Two byte-rounded passes differ from one union blend by <=1 code.
+ * Design note (unreviewed by Solomon): this is a coverage-budget compositing
+ * identity, not a general 3D z-buffer or an angle-dependent opacity effect. */
+static void avatar_ring_composite(sigl_canvas *canvas,const struct avatar_ring_mask *mask,
+                                  double alpha,int front)
+{
+    size_t count=(size_t)mask->w*mask->h;
+    for(int y=0;y<mask->h;y++)
+        for(int x=0;x<mask->w;x++) {
+            size_t j=(size_t)y*mask->w+x;
+            unsigned b=mask->coverage[j], f=mask->coverage[count+j];
+            double af=alpha*f/255.0;
+            double opacity=af;
+            if(!front) {
+                double au=alpha*(b>f?b:f)/255.0;
+                opacity=(au-af)/(1-af);
+            }
+            if(opacity>0) sigl_blend(canvas,mask->x+x,mask->y+y,colour[SHAPE_CIRCLE],opacity);
+        }
+}
+
+/* Design note (unreviewed by Solomon): integer physical turns per common loop;
+ * alternate directions without introducing colours or breaking modulo closure. */
+static int avatar_ring_turns(int level)
+{
+    return (level&1) ? -(level+1) : level+1;
 }
 
 /* Design note (unreviewed by Solomon): the existing outer green circle becomes
  * the avatar frame. No tangent construction squares, axes or exterior dial.
  * Inset polygon vertices/dots so all artwork stays inside the circular frame. */
-void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
+int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     assert(canvas && canvas->w == canvas->h && canvas->w >= 16);
     assert(frame_no >= 0 && period_frames > 0);
@@ -343,21 +419,35 @@ void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
     double inset = fmax(4.5 * v.unit, width * 1.5) + 1.0;
     v.radius = fmax(0.5, frame_radius - inset);
     double loop_pos = loop_position(frame_no, period_frames);
+    struct avatar_ring_mask masks[SCENE_LEVELS]={{0}};
+    for(int level=0;level<SCENE_LEVELS;level++) {
+        double radius=level ? level_radius(&v,level) : frame_radius;
+        double ring_width=fmax(1.0,v.unit*(1.5-0.1*level))*1.4;
+        double tilt=avatar_ring_tilt(loop_pos)*avatar_ring_turns(level);
+        if(avatar_ring_mask_create(&masks[level],&v,radius,tilt,ring_width)<0) {
+            int saved = errno;
+            for (int i = 0; i < SCENE_LEVELS; i++) avatar_ring_mask_free(&masks[i]);
+            errno = saved;
+            return -1;
+        }
+    }
     draw_ground(canvas);
-    double tilt = avatar_ring_tilt(loop_pos);
-    draw_avatar_ring_arc(&v, frame_radius * 0.88, tilt, width * 1.4, 0);
+    for(int level=SCENE_LEVELS-1;level>=0;level--)
+        avatar_ring_composite(canvas,&masks[level],level_alpha[level],0);
     for (int level = 0; level < CONSTRUCTION_LEVELS; level++)
         draw_construction_parts(&v, level, loop_pos, &p, 0);
     for (int level = SCENE_LEVELS - 1; level >= 0; level--)
-        draw_level_parts(&v, level, loop_pos, &p, level != 0);
+        draw_level_parts(&v, level, loop_pos, &p, 0);
     draw_vertices(&v, loop_pos, &p);
-    draw_avatar_ring_arc(&v, frame_radius * 0.88, tilt, width * 1.4, 1);
-    sigl_ring_aa(canvas, v.cx, v.cy, frame_radius, width * 1.4,
-                 colour[SHAPE_CIRCLE], level_alpha[0], 0, 0);
+    for(int level=SCENE_LEVELS-1;level>=0;level--) {
+        avatar_ring_composite(canvas,&masks[level],level_alpha[level],1);
+        avatar_ring_mask_free(&masks[level]);
+    }
     for (int y = 0; y < canvas->h; y++)
         for (int x = 0; x < canvas->w; x++)
             if (hypot(x + 0.5 - v.cx, y + 0.5 - v.cy) > safe)
                 *sigl_px(canvas, x, y) = GRAPHITE_BG;
+    return 0;
 }
 
 #ifdef SCENE_TEST
@@ -856,58 +946,89 @@ int main(void)
 
     sigl_canvas *f0 = frame(W, H, 0, 0, P);
 
-    // Ring 2 is a rigid 3D circle, not a size pulse; depth ordering is explicit.
+    // Per-ring union coverage: continuous through both face-on states, with
+    // a single opacity budget even when static/rotating strokes coincide.
     {
-        double radius = 40.0, tilt = SCENE_PI / 3.0;
-        for (int j = 0; j < 100; j++) {
-            double a = SCENE_TAU * j / 100.0;
-            struct avatar_ring_point p = avatar_ring_vertex(radius, tilt, a);
-            CHECK(fabs(p.x*p.x + p.y*p.y + p.z*p.z - radius*radius) < 1e-9);
-            CHECK(fabs(p.y - radius*sin(a)*cos(tilt)) < 1e-9);
-            if (j > 0 && j < 50) CHECK(p.z < 0);
-            if (j > 50) CHECK(p.z > 0);
+        sigl_canvas *a = sigl_canvas_alloc(256, 256);
+        sigl_canvas *b = sigl_canvas_alloc(256, 256);
+        CHECK(a && b);
+        struct view v = view_of(a);
+        v.radius = 118;
+        double angles[] = { -1e-13, 0, 1e-13, -SCENE_TAU/120, SCENE_TAU/120,
+            SCENE_PI-1e-13, SCENE_PI, SCENE_PI+1e-13,
+            SCENE_PI-SCENE_TAU/120, SCENE_PI+SCENE_TAU/120,
+            SCENE_PI/2, 3*SCENE_PI/2 };
+        for (int level = 0; level < SCENE_LEVELS; level++) {
+            int turns = avatar_ring_turns(level);
+            CHECK(abs(turns) == level + 1);
+            CHECK((turns < 0) == (level % 2 != 0));
+            double radius = level ? level_radius(&v, level) : 122;
+            double width = fmax(1, v.unit*(1.5-0.1*level))*1.4;
+            for (size_t k = 0; k < sizeof angles/sizeof angles[0]; k++) {
+                struct avatar_ring_mask mask = {0};
+                double angle=angles[k], step=SCENE_TAU/120*abs(turns);
+                if(k==3) angle=-step;
+                if(k==4) angle=step;
+                if(k==8) angle=SCENE_PI-step;
+                if(k==9) angle=SCENE_PI+step;
+                CHECK(avatar_ring_mask_create(&mask, &v, radius, angle, width) == 0);
+                draw_ground(a);
+                draw_ground(b);
+                avatar_ring_composite(a, &mask, level_alpha[level], 0);
+                avatar_ring_composite(a, &mask, level_alpha[level], 1);
+                size_t count = (size_t)mask.w*mask.h;
+                int worst = 0;
+                for (int y = 0; y < mask.h; y++)
+                    for (int x = 0; x < mask.w; x++) {
+                        size_t j = (size_t)y*mask.w+x;
+                        unsigned cover = mask.coverage[j] > mask.coverage[count+j]
+                            ? mask.coverage[j] : mask.coverage[count+j];
+                        sigl_blend(b, mask.x+x, mask.y+y, colour[SHAPE_CIRCLE],
+                            level_alpha[level]*cover/255.0);
+                        uint32_t pa=*sigl_px(a,mask.x+x,mask.y+y);
+                        uint32_t pb=*sigl_px(b,mask.x+x,mask.y+y);
+                        CHECK((int)((pa>>16)&255) >=
+                            (int)floor(250*(1-level_alpha[level])+24*level_alpha[level])-1);
+                        for (int shift=0; shift<24; shift+=8) {
+                            int delta=abs((int)((pa>>shift)&255)-(int)((pb>>shift)&255));
+                            if (delta>worst) worst=delta;
+                        }
+                    }
+                CHECK(worst <= 1);  // only byte-rounding, never double-darkening
+                avatar_ring_mask_free(&mask);
+            }
+            struct avatar_ring_mask first={0}, next={0};
+            CHECK(avatar_ring_mask_create(&first,&v,radius,
+                avatar_ring_tilt(loop_position(7,120))*turns,width)==0);
+            CHECK(avatar_ring_mask_create(&next,&v,radius,
+                avatar_ring_tilt(loop_position(127,120))*turns,width)==0);
+            CHECK(first.w==next.w && first.h==next.h);
+            CHECK(memcmp(first.coverage,next.coverage,(size_t)first.w*first.h*2)==0);
+            avatar_ring_mask_free(&first); avatar_ring_mask_free(&next);
+            // Scaled known-answer depth fixture for each signed rate and alpha.
+            double tilt = avatar_ring_tilt(1.0/(6*abs(turns)))*turns;
+            struct avatar_ring_mask depth={0};
+            CHECK(avatar_ring_mask_create(&depth,&v,40,tilt,2)==0);
+            draw_ground(a);
+            avatar_ring_composite(a,&depth,level_alpha[level],0);
+            sigl_rect(a,124,106,8,4,0xff0000);
+            sigl_rect(a,124,146,8,4,0xff0000);
+            avatar_ring_composite(a,&depth,level_alpha[level],1);
+            int by=turns>0?108:148, fy=turns>0?148:108;
+            CHECK(*sigl_px(a,128,by)==0xff0000);
+            CHECK(px_channel(a,128,fy,8)>40);
+            CHECK(px_channel(a,128,fy,16)<240);
+            avatar_ring_mask_free(&depth);
+            // Physical circle remains rigid and every quarter swaps depth.
+            for(int j=0;j<100;j++) {
+                double angle=SCENE_TAU*j/100;
+                struct avatar_ring_point p=avatar_ring_vertex(radius,tilt,angle);
+                struct avatar_ring_point q=avatar_ring_vertex(radius,tilt+SCENE_PI,angle);
+                CHECK(fabs(p.x*p.x+p.y*p.y+p.z*p.z-radius*radius)<1e-8);
+                if(j%50) CHECK(p.z*q.z<0);
+            }
         }
-        CHECK(fabs(avatar_ring_tilt(0.25) - SCENE_PI / 2) < 1e-12);
-        CHECK(fabs(avatar_ring_tilt(0.5) - SCENE_PI) < 1e-12);
-        CHECK(fabs(avatar_ring_tilt(0.75) - 3 * SCENE_PI / 2) < 1e-12);
-        CHECK(fabs(avatar_ring_tilt(1) - SCENE_TAU) < 1e-12);
-        for (int quarter = 0; quarter < 4; quarter++) {
-            double a = (quarter + 0.5) * SCENE_PI / 2;
-            struct avatar_ring_point before = avatar_ring_vertex(radius, tilt, a);
-            struct avatar_ring_point after = avatar_ring_vertex(radius, tilt + SCENE_PI, a);
-            CHECK(before.z * after.z < 0);  // every material quarter swaps depth
-        }
-        sigl_canvas *layer = sigl_canvas_alloc(128, 128);
-        CHECK(layer != NULL);
-        struct view v = view_of(layer);
-        draw_ground(layer);
-        draw_avatar_ring_arc(&v, radius, tilt, 2.0, 0);
-        sigl_rect(layer, 60, 42, 8, 4, 0xff0000);
-        sigl_rect(layer, 60, 82, 8, 4, 0xff0000);
-        draw_avatar_ring_arc(&v, radius, tilt, 2.0, 1);
-        CHECK(*sigl_px(layer, 64, 44) == 0xff0000);  // foreground hides the upper/back arc
-        CHECK(px_channel(layer, 64, 84, 8) > 70);   // lower/front arc hides foreground
-        CHECK(px_channel(layer, 64, 84, 16) < 150);
-        // Distinct material quarters rule out a false 180-degree visual loop.
-        sigl_canvas *face = sigl_canvas_alloc(128, 128);
-        CHECK(face != NULL);
-        struct view fv = view_of(face);
-        draw_ground(layer);
-        draw_ground(face);
-        draw_avatar_ring_arc(&v, radius, 0, 2.0, 0);
-        draw_avatar_ring_arc(&v, radius, 0, 2.0, 1);
-        draw_avatar_ring_arc(&fv, radius, SCENE_PI, 2.0, 0);
-        draw_avatar_ring_arc(&fv, radius, SCENE_PI, 2.0, 1);
-        CHECK(distance(layer, face) > 100);
-        // Exactly edge-on at both quarters remains a finite, inked stroke.
-        for (int q = 1; q <= 3; q += 2) {
-            draw_ground(face);
-            draw_avatar_ring_arc(&fv, radius, q * SCENE_PI / 2, 2.0, 0);
-            draw_avatar_ring_arc(&fv, radius, q * SCENE_PI / 2, 2.0, 1);
-            CHECK(*sigl_px(face, 80, 64) != GRAPHITE_BG);
-        }
-        sigl_canvas_free(face);
-        sigl_canvas_free(layer);
+        sigl_canvas_free(a); sigl_canvas_free(b);
     }
 
     // Avatar: exact modulo closure, motion, square/odd-stride buffers, circle-safe crop.
@@ -915,10 +1036,10 @@ int main(void)
         sigl_canvas *av = sigl_canvas_alloc(129, 129);
         sigl_canvas *end = sigl_canvas_alloc(129, 129);
         CHECK(av && end);
-        scene_draw_avatar(av, 0, 60);
-        scene_draw_avatar(end, 60, 60);
+        CHECK(scene_draw_avatar(av, 0, 60)==0);
+        CHECK(scene_draw_avatar(end, 60, 60)==0);
         CHECK(same(av, end));
-        scene_draw_avatar(end, 1, 60);
+        CHECK(scene_draw_avatar(end, 1, 60)==0);
         CHECK(!same(av, end));
         for (int y = 0; y < av->h; y++)
             for (int x = 0; x < av->w; x++)
