@@ -19,7 +19,7 @@
 static void usage(FILE *out)
 {
     fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-m rings|layers] -o OUTPUT.gif\n"
-          "  -s 16..16384 (default 128); -n 1..10000 (default 120)\n"
+          "  -s 16..16384 (default 128); -n 1..10000 (default rings:120, layers:240)\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
           "  -m rings (default, original) or layers (four axial depth layers)\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
@@ -170,7 +170,7 @@ int main(int argc, char **argv)
 {
     long size = 128, frames = 120, delay = 5;
     const char *path = NULL;
-    int layers = 0;
+    int layers = 0, frames_explicit = 0;
     unsigned char rgb[PALETTE_SIZE][3];
     FILE *out;
     sigl_canvas *canvas;
@@ -191,6 +191,7 @@ int main(int argc, char **argv)
             long value = number(argv[i], lo, hi);
             if (value < 0) goto misuse;
             *target = value;
+            if (target == &frames) frames_explicit = 1;
         } else if (!strcmp(flag, "-m")) {
             if (!strcmp(argv[i], "rings")) layers = 0;
             else if (!strcmp(argv[i], "layers")) layers = 1;
@@ -201,6 +202,7 @@ int main(int argc, char **argv)
         }
     }
     if (!path) { bad = "missing -o OUTPUT.gif"; goto misuse; }
+    if (layers && !frames_explicit) frames = 240;
     canvas = sigl_canvas_alloc((int)size, (int)size);
     if (!canvas) { fputs("pfp: canvas allocation failed\n", stderr); return 1; }
     out = fopen(path, "wb");

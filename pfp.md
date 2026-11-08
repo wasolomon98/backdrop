@@ -154,78 +154,92 @@ physical revolutions per loop. Every other ring's rate is unchanged, and all
 rates remain integers. Tests assert the complete signed rate table and retain
 per-ring loop closure, near-face-on coverage bounds and signed depth ordering.
 
-## Optional four-depth axial mode
+## Optional four-depth per-shape mode
 
-The committed `0ee2c11` avatar remains the default `-m rings`. New work is
-selected explicitly with `-m layers`; it does not alter the desktop or the
-original rings path. Usage:
+The original `0ee2c11` avatar remains the default `-m rings`, unchanged. The
+optional `-m layers` baseline is retained in local commit `ceefbaa`; the slower,
+shuffled revision described here is new work on top and awaits review.
 
 ```
 ./pfp -m rings -s 256 -n 120 -d 5 -o exports/original.gif
-./pfp -m layers -s 256 -n 120 -d 5 -o exports/layers.gif
+./pfp -m layers -s 256 -n 240 -d 5 -o exports/layers.gif
 ```
 
-Each of four nested depths contains exactly one circle, triangle, square and
-pentagon, with radii halving inward. Axes outside to inside are X (horizontal
-fold), Z (in-plane), Y (vertical fold), Z (non-folding in-plane). No diagonal
-axes are used. Solomon's timing refinement replaces the initially requested
-rigid shared-group timing: each primitive is rigid, but the four shapes at a
-depth rotate at distinct rates around that depth's shared axis.
+Layers defaults to 240 frames at 5 centiseconds, a 12-second common loop: the
+duration doubles relative to the prior 120-frame/6-second sample. The shuffled
+per-shape rates differ from `ceefbaa`. Half-speed phase equivalence compares
+120 versus 240 frames using the SAME new tables, not per-shape equality to the
+old tables. Rings still defaults to 120 frames/6 seconds. Explicit `-n` and `-d`
+remain available in either mode; the mode default applies only if `-n` is absent.
 
-Rows are depths outside to inside; columns are circle/triangle/square/pentagon.
-All entries are physical whole revolutions per common loop:
+Each of four nested depths contains one circle, triangle, square and pentagon,
+with radii halving inward. Each primitive remains rigid; the four shapes do not
+share a common rotation phase. All turns are equally spaced speeds 1,2,3,4,
+shuffled in the requested noncyclic balanced Latin square, not exponential:
 
-| Depth/axis | Circle | Triangle | Square | Pentagon |
+| Depth (outside to inside) | Circle | Triangle | Square | Pentagon |
 | --- | --- | --- | --- | --- |
-| 1 / X | 1 | 2 | 3 | 4 |
-| 2 / Z | 2 | 3 | 4 | 1 |
-| 3 / Y | 3 | 4 | 1 | 2 |
-| 4 / Z | 4 | 1 | 2 | 3 |
+| 1 | 4 | 3 | 2 | 1 |
+| 2 | 2 | 1 | 4 | 3 |
+| 3 | 1 | 4 | 3 | 2 |
+| 4 | 3 | 2 | 1 | 4 |
 
-This cyclic Latin square uses each of the equally spaced speeds 1,2,3,4 once
-per depth and once per shape across depths. Modulo frame sampling makes the
-complete loop exactly reproducible. These are not exponential rates.
+Every speed occurs once per row and per column. Each shape therefore uses all
+four speeds across the depths, without duplicate nominal speeds within a depth.
+Modulo frame sampling preserves exact closure at the full 240-frame period.
 
-Design note (unreviewed by Solomon): the duplicate Z axis on the fourth depth
-is forced by its non-folding constraint plus nonzero shape rates; it is not a
-fourth spatial axis, and axes are not globally unique in this refined mode.
-All rotations are about each depth's centre, with orthographic camera z toward
-the viewer. The X and Y signs follow the existing camera convention. There is
-no extra static outer circle, independent vertex spin, construction, dial or
-vertex dots in layers mode: the four projected primitive groups are the art.
+Design note (unreviewed by Solomon): shuffle axes per shape using the following
+balanced Latin category square. X is horizontal folding, Y vertical folding,
+Z in-plane spin, and N the non-folding Z category. N is physically Z, not a fourth
+spatial axis. There are only three physical axes; no diagonal axes are used.
 
-Back portions of folding X/Y primitives render before the non-folding Z planes,
-then front portions render afterward. Polygon edges are split at their exact
-z=0 crossing. Depths retain inner-to-outer painter priority within each pass,
-and shapes retain circle/square/pentagon/triangle priority. This is the existing
-explicit back/middle/front model, not a per-fragment 3D z-buffer between every
-coloured intersection. Coplanar points have a deterministic front/middle tie.
-Each shape's same-colour strokes merge by max coverage, and the established
+| Depth | Circle | Triangle | Square | Pentagon |
+| --- | --- | --- | --- | --- |
+| 1 | Z | Y | X | N |
+| 2 | X | N | Z | Y |
+| 3 | Y | X | N | Z |
+| 4 | N | Z | Y | X |
+
+This preserves the requested outer-circle Z and outer-triangle Y. Each category
+occurs once per row and column. The earlier desire for an entirely non-folding
+innermost depth is incompatible with a Latin row containing X and Y. The explicit
+tradeoff is to preserve non-folding circle and triangle there, while square and
+pentagon fold about Y and X. Full per-cell balance takes priority in this revision;
+this is not a claim that axes are unique globally or that all inner shapes remain
+non-folding.
+
+Rotations use orthographic camera z toward the viewer about each depth's centre.
+There is no extra static outer circle, construction, dial or vertex dots in layers
+mode. Back portions of folding cells render first, all Z/N cells in the middle,
+then front portions of folding cells. Polygon edges split at exact z=0 crossings.
+Within each pass, depths retain inner-to-outer painter priority, then shapes use
+circle/square/pentagon/triangle priority. This is an explicit back/middle/front
+model, not a general per-fragment z-buffer between every coloured intersection.
+
+Each primitive's same-colour strokes merge by max coverage. The established
 single union-opacity budget prevents coincident back/front edges from darkening
-twice. Different-colour crossings use painter priority, not colour union.
+twice. Different-colour crossings retain painter priority. Design note (unreviewed
+by Solomon): max-union round polygon endpoints/joins keep collapsed edges finite
+and continuous without an angle/length cutoff. Palette, alphas and circular safe
+padding are retained; allocation and stroke errors propagate to the CLI.
 
-Design note (unreviewed by Solomon): projected polygon edges have max-union
-round endpoints/joins, so even exactly edge-on or collapsed edges have finite,
-continuous coverage without an angle/length cutoff. The existing AA palette
-and per-depth alphas are retained. The finished avatar retains circular safety
-padding. Allocations and stroke errors propagate as before.
+Uniform Z/N circles have no observable rotation: nominal outer-circle speed 4
+and innermost-circle speed 3 cannot be seen without adding markers. They retain
+analytic circle rasterization to avoid artificial AA shimmer. The X/Y circles
+have half-turn visual symmetry. Their physical turn counts are still the table
+values; no new colours or markers were added to force visual distinction.
 
-A uniform circle rotating about Z is visually invariant: nominal rates 2 and 4
-on depths 2 and 4 cannot be observed without adding markers. Those two circles
-use the analytic circle rasterizer to avoid artificial AA phase shimmer. Folded
-uniform circles also have half-turn visual symmetry; their physical rate is
-still the table rate. No distinguishing colours or markers were introduced.
-
-Tests assert Latin-square row and column uniqueness, expected axis transforms,
-rigid 3D radius, every shape's exact mask loop, near-face-on single-coverage bounds,
-X/Y depth occlusion, in-plane circle invariance, whole-frame mode closure and
-CLI mode selection. Both modes decode in the GIF sheet; explicit/default rings
-must have identical bytes. Original committed rings and desktop byte identity
-are checked separately against the historical sources during this change.
+Tests verify both speed and category Latin-square row/column uniqueness, the
+actual per-shape axes, expected transforms, rigid 3D radius, exact mask and frame
+closure, near-face-on union-coverage bounds, signed depth occlusion and in-plane
+circle invariance. CLI tests check both-mode decoding, unchanged default/explicit
+rings bytes, and 240-frame versus 120-frame mode defaults. Historical-source
+comparisons separately verify original rings and desktop byte identity.
 
 ## Layers review caveats and future work
 
-Audit passed the optional layers mode without blockers. At S=16384, layers
+Audit passed the optional layers baseline `ceefbaa` without blockers; the
+subsequent slower per-cell shuffle remains pending review. At S=16384, layers
 peak memory is approximately 4 GiB before rasterizer temporaries. Coverage
 workspace reused across frames is a future improvement; no workspace reuse
 or other functional change is included in this review follow-up.

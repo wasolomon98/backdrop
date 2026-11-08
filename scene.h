@@ -29,8 +29,8 @@ void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long pe
  * must discard the frame on failure. errno is propagated from allocation/sigl. */
 int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames);
 
-/* Optional four axial depths, ordered outside to inside: X, Z, Y, Z.
- * Per-shape integer rates form a cyclic 4x4 Latin square (circle/triangle/square/pentagon).
+/* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
+ * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */
 int scene_draw_avatar_layers(sigl_canvas *canvas, long frame_no, long period_frames);
 
