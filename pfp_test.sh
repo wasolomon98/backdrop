@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-o' 'operand'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -20,6 +20,9 @@ fi
 "$pfp" -s 128 -n 60 -d 5 -o "$work/a.gif"
 "$pfp" -s 128 -n 60 -d 5 -o "$work/b.gif"
 cmp "$work/a.gif" "$work/b.gif"
+"$pfp" -m rings -s 128 -n 60 -d 5 -o "$work/explicit-rings.gif"
+cmp "$work/a.gif" "$work/explicit-rings.gif"
+"$pfp" -m layers -s 128 -n 60 -d 5 -o "$work/layers.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -50,6 +53,16 @@ assert len({f.tobytes() for f in frames})>50
 def diff(a,b): return sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)
 deltas=[diff(frames[i-1],frames[i]) for i in range(60)]
 assert 0<deltas[0]<statistics.median(deltas)*2.5
+layers=Image.open(p/'layers.gif')
+assert layers.n_frames==60 and layers.size==(128,128) and layers.info['loop']==0
+lf=[]
+for i in range(60):
+    layers.seek(i); layers.load(); assert layers.info['duration']==50
+    lf.append(layers.convert('RGB'))
+assert lf[0].tobytes()!=frames[0].tobytes()
+assert len({f.tobytes() for f in lf})>30
+ld=[diff(lf[i-1],lf[i]) for i in range(60)]
+assert 0<ld[0]<statistics.median(ld)*3
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, deterministic GIF decode, 60 frames, timing, loop, circle, seam, odd stride PASS')

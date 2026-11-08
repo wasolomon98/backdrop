@@ -18,9 +18,10 @@
 
 static void usage(FILE *out)
 {
-    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] -o OUTPUT.gif\n"
+    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-m rings|layers] -o OUTPUT.gif\n"
           "  -s 16..16384 (default 128); -n 1..10000 (default 120)\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
+          "  -m rings (default, original) or layers (four axial depth layers)\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
 
@@ -169,6 +170,7 @@ int main(int argc, char **argv)
 {
     long size = 128, frames = 120, delay = 5;
     const char *path = NULL;
+    int layers = 0;
     unsigned char rgb[PALETTE_SIZE][3];
     FILE *out;
     sigl_canvas *canvas;
@@ -182,13 +184,17 @@ int main(int argc, char **argv)
         if (!strcmp(flag, "-s")) { target = &size; lo = 16; hi = SIGL_SIDE_MAX; }
         else if (!strcmp(flag, "-n")) { target = &frames; hi = 10000; }
         else if (!strcmp(flag, "-d")) { target = &delay; hi = 65535; }
-        else if (strcmp(flag, "-o")) goto misuse;
+        else if (strcmp(flag, "-o") && strcmp(flag, "-m")) goto misuse;
         if (++i == argc) goto misuse;
         bad = argv[i];
         if (target) {
             long value = number(argv[i], lo, hi);
             if (value < 0) goto misuse;
             *target = value;
+        } else if (!strcmp(flag, "-m")) {
+            if (!strcmp(argv[i], "rings")) layers = 0;
+            else if (!strcmp(argv[i], "layers")) layers = 1;
+            else goto misuse;
         } else {
             if (!*argv[i]) goto misuse;
             path = argv[i];
@@ -209,7 +215,9 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        if (scene_draw_avatar(canvas, frame, frames) < 0) { render_failed = 1; break; }
+        int rc = layers ? scene_draw_avatar_layers(canvas, frame, frames)
+                        : scene_draw_avatar(canvas, frame, frames);
+        if (rc < 0) { render_failed = 1; break; }
         image(out, canvas, (unsigned)delay, rgb);
     }
     if (!ferror(out) && !render_failed) fputc(0x3b, out);

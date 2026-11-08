@@ -377,8 +377,8 @@ static int avatar_ring_mask_create(struct avatar_ring_mask *mask, const struct v
  * that art. Two byte-rounded passes differ from one union blend by <=1 code.
  * Design note (unreviewed by Solomon): this is a coverage-budget compositing
  * identity, not a general 3D z-buffer or an angle-dependent opacity effect. */
-static void avatar_ring_composite(sigl_canvas *canvas,const struct avatar_ring_mask *mask,
-                                  double alpha,int front)
+static void avatar_mask_composite(sigl_canvas *canvas, const struct avatar_ring_mask *mask,
+                                  uint32_t rgb, double alpha, int front)
 {
     size_t count=(size_t)mask->w*mask->h;
     for(int y=0;y<mask->h;y++)
@@ -391,8 +391,14 @@ static void avatar_ring_composite(sigl_canvas *canvas,const struct avatar_ring_m
                 double au=alpha*(b>f?b:f)/255.0;
                 opacity=(au-af)/(1-af);
             }
-            if(opacity>0) sigl_blend(canvas,mask->x+x,mask->y+y,colour[SHAPE_CIRCLE],opacity);
+            if(opacity>0) sigl_blend(canvas,mask->x+x,mask->y+y,rgb,opacity);
         }
+}
+
+static void avatar_ring_composite(sigl_canvas *canvas, const struct avatar_ring_mask *mask,
+                                  double alpha, int front)
+{
+    avatar_mask_composite(canvas, mask, colour[SHAPE_CIRCLE], alpha, front);
 }
 
 /* Design note (unreviewed by Solomon): integer physical turns per common loop;
@@ -451,6 +457,189 @@ int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
             if (hypot(x + 0.5 - v.cx, y + 0.5 - v.cy) > safe)
                 *sigl_px(canvas, x, y) = GRAPHITE_BG;
     return 0;
+}
+
+
+/* Four axial depths are optional; the committed rings mode stays unchanged.
+ * Design note (unreviewed by Solomon): the fourth non-folding depth uses Z,
+ * forced by its nonzero per-shape speeds, not a fourth distinct spatial axis.
+ * The timing refinement replaces common rigid-group timing: each primitive
+ * stays rigid, but shapes in a depth now have different rotation phases. */
+enum layers_rotation { LAYERS_X, LAYERS_Z, LAYERS_Y };
+static const enum layers_rotation layers_axis[4] = { LAYERS_X, LAYERS_Z, LAYERS_Y, LAYERS_Z };
+
+static int layers_rate(int level, int shape)
+{
+    return (level + shape) % 4 + 1;
+}
+
+static struct avatar_ring_point layers_project(double x, double y,
+                                                enum layers_rotation axis, double angle)
+{
+    double c = cos(angle), t = sin(angle);
+    if (axis == LAYERS_X) return (struct avatar_ring_point){ x, y * c, -y * t };
+    if (axis == LAYERS_Y) return (struct avatar_ring_point){ x * c, y, x * t };
+    return (struct avatar_ring_point){ x * c - y * t, x * t + y * c, 0 };
+}
+
+static void layers_merge(struct avatar_ring_mask *mask, const sigl_canvas *scratch, int front)
+{
+    size_t plane = front ? (size_t)mask->w * mask->h : 0;
+    for (int y = 0; y < mask->h; y++)
+        for (int x = 0; x < mask->w; x++) {
+            size_t j = plane + (size_t)y * mask->w + x;
+            unsigned char cover = (unsigned char)(*sigl_px(scratch, x, y) & 255);
+            if (cover > mask->coverage[j]) mask->coverage[j] = cover;
+        }
+}
+
+/* Rasterize one depth-clipped edge into coverage, merging by max. Individual
+ * segments stay well-defined at edge-on projection, unlike a retracing closed
+ * polygon stroke. Zero-length projected edges retain one round endpoint. */
+static int layers_edge(struct avatar_ring_mask *mask, sigl_canvas *scratch,
+                        struct avatar_ring_point a, struct avatar_ring_point b,
+                        double cx, double cy, double width, int front)
+{
+    sigl_fill(scratch, 0);
+    if (sigl_line_aa(scratch, cx + a.x, cy - a.y,
+                     cx + b.x, cy - b.y, width, 0xffffff, 1) < 0) return -1;
+    layers_merge(mask, scratch, front);
+    // Max-union round endpoints converge continuously as an edge collapses.
+    sigl_fill(scratch, 0);
+    sigl_disc_aa(scratch, cx + a.x, cy - a.y, width / 2, 0xffffff, 1);
+    layers_merge(mask, scratch, front);
+    sigl_fill(scratch, 0);
+    sigl_disc_aa(scratch, cx + b.x, cy - b.y, width / 2, 0xffffff, 1);
+    layers_merge(mask, scratch, front);
+    return 0;
+}
+
+static int layers_mask_create(struct avatar_ring_mask *mask, const struct view *v,
+                              double radius, double angle, enum layers_rotation axis,
+                              int shape, double width)
+{
+    double extent = radius + width + 2;
+    int x0 = (int)floor(v->cx - extent), y0 = (int)floor(v->cy - extent);
+    int x1 = (int)ceil(v->cx + extent), y1 = (int)ceil(v->cy + extent);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > v->canvas->w) x1 = v->canvas->w;
+    if (y1 > v->canvas->h) y1 = v->canvas->h;
+    mask->x = x0; mask->y = y0; mask->w = x1 - x0; mask->h = y1 - y0;
+    mask->coverage = calloc((size_t)mask->w * mask->h, 2);
+    if (!mask->coverage) return -1;
+    sigl_canvas *scratch = sigl_canvas_alloc(mask->w, mask->h);
+    if (!scratch) {
+        int saved = errno;
+        avatar_ring_mask_free(mask);
+        errno = saved;
+        return -1;
+    }
+    double cx = v->cx - x0, cy = v->cy - y0;
+    if (shape == SHAPE_CIRCLE && axis == LAYERS_Z) {
+        // Uniform in-plane circles have no observable rotation: avoid AA phase shimmer.
+        sigl_fill(scratch, 0);
+        sigl_ring_aa(scratch, cx, cy, radius, width, 0xffffff, 1, 0, 0);
+        layers_merge(mask, scratch, 1);
+    } else if (shape == SHAPE_CIRCLE) {
+        for (int quarter = 0; quarter < 4; quarter++) {
+            sigl_pt points[129];
+            double start = quarter * SCENE_PI / 2;
+            double mid = start + SCENE_PI / 4;
+            struct avatar_ring_point p = layers_project(radius * cos(mid), radius * sin(mid),
+                                                         axis, angle);
+            for (int i = 0; i <= 128; i++) {
+                double theta = start + SCENE_PI / 2 * i / 128;
+                struct avatar_ring_point q = layers_project(radius * cos(theta),
+                                                             radius * sin(theta), axis, angle);
+                points[i] = (sigl_pt){ cx + q.x, cy - q.y };
+            }
+            sigl_fill(scratch, 0);
+            if (sigl_stroke_poly_aa(scratch, points, 129, 0, width, 0xffffff, 1) < 0)
+                goto failure;
+            layers_merge(mask, scratch, p.z >= 0);
+        }
+    } else {
+        struct avatar_ring_point points[5];
+        for (int i = 0; i < sides[shape]; i++) {
+            double theta = SCENE_PI / 2 + SCENE_TAU * i / sides[shape];
+            points[i] = layers_project(radius * cos(theta), radius * sin(theta), axis, angle);
+        }
+        for (int i = 0; i < sides[shape]; i++) {
+            struct avatar_ring_point a = points[i], b = points[(i + 1) % sides[shape]];
+            if ((a.z < 0) != (b.z < 0)) {
+                double t = a.z / (a.z - b.z);
+                struct avatar_ring_point cut = { a.x + t * (b.x - a.x),
+                    a.y + t * (b.y - a.y), 0 };
+                if (layers_edge(mask, scratch, a, cut, cx, cy, width, a.z >= 0) < 0
+                    || layers_edge(mask, scratch, cut, b, cx, cy, width, b.z >= 0) < 0)
+                    goto failure;
+            } else if (layers_edge(mask, scratch, a, b, cx, cy, width, a.z >= 0) < 0)
+                goto failure;
+        }
+    }
+    sigl_canvas_free(scratch);
+    return 0;
+failure:
+    {
+        int saved = errno;
+        sigl_canvas_free(scratch);
+        avatar_ring_mask_free(mask);
+        errno = saved;
+        return -1;
+    }
+}
+
+int scene_draw_avatar_layers(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    assert(canvas && canvas->w == canvas->h && canvas->w >= 16);
+    assert(frame_no >= 0 && period_frames > 0);
+    struct avatar_ring_mask masks[4][SHAPE_COUNT] = {{{0}}};
+    struct view v = view_of(canvas);
+    v.unit = canvas->w / 960.0;
+    double safe = canvas->w / 2.0 - 4;
+    double outer_width = fmax(1.0, v.unit * 1.5);
+    v.radius = fmax(0.5, safe - outer_width * 1.4 - 1);
+    double pos = loop_position(frame_no, period_frames);
+    for (int level = 0; level < 4; level++)
+        for (int shape = 0; shape < SHAPE_COUNT; shape++) {
+            double width = fmax(1.0, v.unit * (1.5 - 0.1 * level));
+            if (shape == SHAPE_CIRCLE) width *= 1.4;
+            double angle = SCENE_TAU * pos * layers_rate(level, shape);
+            if (layers_mask_create(&masks[level][shape], &v, level_radius(&v, level),
+                                    angle, layers_axis[level], shape, width) < 0) goto failure;
+        }
+    draw_ground(canvas);
+    static const int order[SHAPE_COUNT] = { SHAPE_CIRCLE, SHAPE_SQUARE,
+                                           SHAPE_PENTAGON, SHAPE_TRIANGLE };
+    // Back folds, then non-folding middle planes, then front folds.
+    for (int pass = 0; pass < 3; pass++)
+        for (int level = 3; level >= 0; level--) {
+            int folding = layers_axis[level] != LAYERS_Z;
+            if ((pass == 1) == folding) continue;
+            for (int o = 0; o < SHAPE_COUNT; o++) {
+                int shape = order[o];
+                avatar_mask_composite(canvas, &masks[level][shape], colour[shape],
+                                       level_alpha[level], pass != 0);
+            }
+        }
+    for (int y = 0; y < canvas->h; y++)
+        for (int x = 0; x < canvas->w; x++)
+            if (hypot(x + 0.5 - v.cx, y + 0.5 - v.cy) > safe)
+                *sigl_px(canvas, x, y) = GRAPHITE_BG;
+    for (int level = 0; level < 4; level++)
+        for (int shape = 0; shape < SHAPE_COUNT; shape++)
+            avatar_ring_mask_free(&masks[level][shape]);
+    return 0;
+failure:
+    {
+        int saved = errno;
+        for (int level = 0; level < 4; level++)
+            for (int shape = 0; shape < SHAPE_COUNT; shape++)
+                avatar_ring_mask_free(&masks[level][shape]);
+        errno = saved;
+        return -1;
+    }
 }
 
 #ifdef SCENE_TEST
@@ -1032,6 +1221,97 @@ int main(void)
                 if(j%50) CHECK(p.z*q.z<0);
             }
         }
+        sigl_canvas_free(a); sigl_canvas_free(b);
+    }
+
+    // Optional axial layers: X/Z/Y/Z, Latin-square per-shape timing, exact loop.
+    {
+        static const int want_axis[4] = { LAYERS_X, LAYERS_Z, LAYERS_Y, LAYERS_Z };
+        static const int want_rates[4][4] = {
+            {1,2,3,4}, {2,3,4,1}, {3,4,1,2}, {4,1,2,3}
+        };
+        for (int row = 0; row < 4; row++) {
+            int seen_row[5] = {0}, seen_col[5] = {0};
+            for (int col = 0; col < 4; col++) {
+                int r = layers_rate(row,col), c = layers_rate(col,row);
+                CHECK(r >= 1 && r <= 4 && c >= 1 && c <= 4);
+                CHECK(!seen_row[r]++ && !seen_col[c]++);
+                CHECK(r == want_rates[row][col]);
+            }
+        }
+        sigl_canvas *a = sigl_canvas_alloc(256, 256), *b = sigl_canvas_alloc(256, 256);
+        CHECK(a && b);
+        struct view v = view_of(a);
+        for (int level = 0; level < 4; level++) {
+            CHECK((int)layers_axis[level] == want_axis[level]);
+            struct avatar_ring_point p = layers_project(2, 3, layers_axis[level], SCENE_PI / 2);
+            double expected[4][3] = { {2,0,-3}, {-3,2,0}, {0,3,2}, {-3,2,0} };
+            CHECK(fabs(p.x-expected[level][0]) < 1e-12);
+            CHECK(fabs(p.y-expected[level][1]) < 1e-12);
+            CHECK(fabs(p.z-expected[level][2]) < 1e-12);
+            CHECK(fabs(p.x*p.x+p.y*p.y+p.z*p.z-13) < 1e-12);
+            double radius = 120.0 / (1 << level);
+            for (int shape = 0; shape < SHAPE_COUNT; shape++) {
+                struct avatar_ring_mask m = {0}, n = {0};
+                double t = SCENE_TAU * loop_position(7,120) * layers_rate(level,shape);
+                double u = SCENE_TAU * loop_position(127,120) * layers_rate(level,shape);
+                CHECK(layers_mask_create(&m,&v,radius,t,layers_axis[level],shape,1.4)==0);
+                CHECK(layers_mask_create(&n,&v,radius,u,layers_axis[level],shape,1.4)==0);
+                CHECK(m.w==n.w && m.h==n.h);
+                CHECK(memcmp(m.coverage,n.coverage,(size_t)m.w*m.h*2)==0);
+                avatar_ring_mask_free(&m); avatar_ring_mask_free(&n);
+                if (shape == SHAPE_CIRCLE && layers_axis[level] == LAYERS_Z) {
+                    CHECK(layers_mask_create(&m,&v,radius,0,layers_axis[level],shape,1.4)==0);
+                    CHECK(layers_mask_create(&n,&v,radius,0.371,layers_axis[level],shape,1.4)==0);
+                    CHECK(memcmp(m.coverage,n.coverage,(size_t)m.w*m.h*2)==0);
+                    avatar_ring_mask_free(&m); avatar_ring_mask_free(&n);
+                }
+                double angles[] = { -1e-13, 0, 1e-13, SCENE_PI-1e-13,
+                    SCENE_PI, SCENE_PI+1e-13, SCENE_TAU/120, -SCENE_TAU/120 };
+                for (size_t k=0;k<sizeof angles/sizeof angles[0];k++) {
+                    double angle=angles[k];
+                    if(k==6 || k==7) angle*=layers_rate(level,shape);
+                    CHECK(layers_mask_create(&m,&v,radius,angle,layers_axis[level],shape,1.4)==0);
+                    draw_ground(a); draw_ground(b);
+                    avatar_mask_composite(a,&m,colour[shape],level_alpha[level],0);
+                    avatar_mask_composite(a,&m,colour[shape],level_alpha[level],1);
+                    size_t count=(size_t)m.w*m.h;
+                    int worst=0;
+                    for(int y=0;y<m.h;y++) for(int x=0;x<m.w;x++) {
+                        size_t j=(size_t)y*m.w+x;
+                        unsigned cover=m.coverage[j]>m.coverage[count+j]
+                            ?m.coverage[j]:m.coverage[count+j];
+                        sigl_blend(b,m.x+x,m.y+y,colour[shape],level_alpha[level]*cover/255.0);
+                        uint32_t pa=*sigl_px(a,m.x+x,m.y+y), pb=*sigl_px(b,m.x+x,m.y+y);
+                        for(int shift=0;shift<24;shift+=8) {
+                            int d=abs((int)((pa>>shift)&255)-(int)((pb>>shift)&255));
+                            if(d>worst)worst=d;
+                        }
+                    }
+                    CHECK(worst<=1);
+                    avatar_ring_mask_free(&m);
+                }
+            }
+            if (layers_axis[level]==LAYERS_X || layers_axis[level]==LAYERS_Y) {
+                struct avatar_ring_mask m={0};
+                CHECK(layers_mask_create(&m,&v,40,SCENE_PI/3,layers_axis[level],0,2)==0);
+                int bx=128,by=108,fx=128,fy=148;
+                if(layers_axis[level]==LAYERS_Y) { bx=108;by=128;fx=148;fy=128; }
+                draw_ground(a);
+                avatar_mask_composite(a,&m,colour[0],level_alpha[level],0);
+                sigl_rect(a,bx-2,by-2,4,4,0xff0000);
+                sigl_rect(a,fx-2,fy-2,4,4,0xff0000);
+                avatar_mask_composite(a,&m,colour[0],level_alpha[level],1);
+                CHECK(*sigl_px(a,bx,by)==0xff0000);
+                CHECK(px_channel(a,fx,fy,8)>40);
+                avatar_ring_mask_free(&m);
+            } else CHECK(p.z==0);
+        }
+        CHECK(scene_draw_avatar_layers(a,0,120)==0);
+        CHECK(scene_draw_avatar_layers(b,120,120)==0);
+        CHECK(same(a,b));
+        CHECK(scene_draw_avatar_layers(b,1,120)==0);
+        CHECK(!same(a,b));
         sigl_canvas_free(a); sigl_canvas_free(b);
     }
 
