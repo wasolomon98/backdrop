@@ -18,13 +18,14 @@
 
 static void usage(FILE *out)
 {
-    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-m rings|layers|phases|motifs]\n"
-          "          -o OUTPUT.gif\n"
+    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-g white]\n"
+          "          [-m rings|layers|phases|motifs|depth] -o OUTPUT.gif\n"
           "  -s 16..16384 (default 128); -n 1..10000\n"
-          "  default frames: rings 120, layers/phases/motifs 240\n"
+          "  default frames: rings/depth 120, layers/phases/motifs 240\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
-          "  -m rings (default), layers (approved), phases (overlap search),\n"
-          "     motifs (optional motif timing; does not replace the others)\n"
+          "  -m rings (default, offwhite), layers, phases, motifs,\n"
+          "     depth (optional quieter inner rings on white)\n"
+          "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
 
@@ -173,7 +174,7 @@ int main(int argc, char **argv)
 {
     long size = 128, frames = 120, delay = 5;
     const char *path = NULL;
-    int mode = 0, frames_explicit = 0;
+    int mode = 0, frames_explicit = 0, white = 0;
     unsigned char rgb[PALETTE_SIZE][3];
     FILE *out;
     sigl_canvas *canvas;
@@ -187,7 +188,7 @@ int main(int argc, char **argv)
         if (!strcmp(flag, "-s")) { target = &size; lo = 16; hi = SIGL_SIDE_MAX; }
         else if (!strcmp(flag, "-n")) { target = &frames; hi = 10000; }
         else if (!strcmp(flag, "-d")) { target = &delay; hi = 65535; }
-        else if (strcmp(flag, "-o") && strcmp(flag, "-m")) goto misuse;
+        else if (strcmp(flag, "-o") && strcmp(flag, "-m") && strcmp(flag, "-g")) goto misuse;
         if (++i == argc) goto misuse;
         bad = argv[i];
         if (target) {
@@ -200,6 +201,10 @@ int main(int argc, char **argv)
             else if (!strcmp(argv[i], "layers")) mode = 1;
             else if (!strcmp(argv[i], "phases")) mode = 2;
             else if (!strcmp(argv[i], "motifs")) mode = 3;
+            else if (!strcmp(argv[i], "depth")) mode = 4;
+            else goto misuse;
+        } else if (!strcmp(flag, "-g")) {
+            if (!strcmp(argv[i], "white")) white = 1;
             else goto misuse;
         } else {
             if (!*argv[i]) goto misuse;
@@ -207,7 +212,8 @@ int main(int argc, char **argv)
         }
     }
     if (!path) { bad = "missing -o OUTPUT.gif"; goto misuse; }
-    if (mode != 0 && !frames_explicit) frames = 240;
+    if (white && mode != 0) { bad = "white"; goto misuse; }
+    if (mode >= 1 && mode <= 3 && !frames_explicit) frames = 240;
     canvas = sigl_canvas_alloc((int)size, (int)size);
     if (!canvas) { fputs("pfp: canvas allocation failed\n", stderr); return 1; }
     out = fopen(path, "wb");
@@ -222,10 +228,12 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int rc = mode == 3 ? scene_draw_avatar_motifs(canvas, frame, frames)
+        int rc = mode == 4 ? scene_draw_avatar_depth(canvas, frame, frames)
+               : mode == 3 ? scene_draw_avatar_motifs(canvas, frame, frames)
                : mode == 2 ? scene_draw_avatar_phases(canvas, frame, frames)
                : mode == 1 ? scene_draw_avatar_layers(canvas, frame, frames)
-                           : scene_draw_avatar(canvas, frame, frames);
+               : white ? scene_draw_avatar_ground(canvas, frame, frames, 0xFFFFFFu)
+                       : scene_draw_avatar(canvas, frame, frames);
         if (rc < 0) { render_failed = 1; break; }
         image(out, canvas, (unsigned)delay, rgb);
     }

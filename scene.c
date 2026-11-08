@@ -411,10 +411,54 @@ static int avatar_ring_turns(int level)
     return (level & 1) ? -(level + 1) : level + 1;
 }
 
-/* Design note (unreviewed by Solomon): the existing outer green circle becomes
- * the avatar frame. No tangent construction squares, axes or exterior dial.
- * Inset polygon vertices/dots so all artwork stays inside the circular frame. */
-int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
+/* Inner levels only. Level 0 keeps the faithful stroke. Unreviewed. */
+static const double depth_scale[SCENE_LEVELS] = {
+    1.0, 0.90, 0.76, 0.62, 0.50, 0.40
+};
+static const double depth_alpha[SCENE_LEVELS] = {
+    0.95, 0.72, 0.52, 0.36, 0.24, 0.16
+};
+
+/* Polygons at a depth, without the rotating ring. The ring is the mask. */
+static void draw_depth_level(const struct view *v, int level, double loop_pos,
+                             const struct phases *p)
+{
+    double width = v->unit * (1.5 - 0.1 * level);
+    double x[5], y[5];
+    if (width < 1.0) width = 1.0;
+    width *= depth_scale[level];
+    if (width < 0.55) width = 0.55;
+    static const enum shape order[3] = { SHAPE_SQUARE, SHAPE_PENTAGON, SHAPE_TRIANGLE };
+    for (int o = 0; o < 3; o++) {
+        enum shape k = order[o];
+        figure_vertices(v, level, k, loop_pos, p, 1, 0, x, y);
+        outline(v->canvas, x, y, sides[k], width, colour[k], depth_alpha[level]);
+    }
+}
+
+/* Six static generators, off the cardinal axes, from an open centre to just
+ * inside the outer ring. One grey, one weight: not a camera and not a rear-half
+ * dim. Unreviewed. */
+static void draw_depth_guides(const struct view *v, double outer, double inner)
+{
+    double width = v->unit * 0.7;
+    double r0 = inner * 1.8;
+    double r1 = outer * 0.96;
+    if (width < 0.55) width = 0.55;
+    if (width > 0.85) width = 0.85;
+    if (!(r1 > r0)) return;
+    for (int k = 0; k < 6; k++) {
+        double a = SCENE_PI / 6.0 + k * SCENE_PI / 3.0;
+        sigl_line_aa(v->canvas, v->cx + r0 * cos(a), v->cy - r0 * sin(a),
+                     v->cx + r1 * cos(a), v->cy - r1 * sin(a),
+                     width, 0xB0B0B8, 0.22);
+    }
+}
+
+/* depth 0 is the faithful rings picture. depth 1 only changes stroke weight,
+ * per-ring alpha, guide lines and whatever ground the caller passed. */
+static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
+                       uint32_t ground, int depth)
 {
     assert(canvas && canvas->w == canvas->h && canvas->w >= 16);
     assert(frame_no >= 0 && period_frames > 0);
@@ -433,6 +477,10 @@ int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
         double radius=level ? level_radius(&v,level) : frame_radius;
         double ring_width=fmax(1.0,v.unit*(1.5-0.1*level))*1.4;
         double tilt=avatar_ring_tilt(loop_pos)*avatar_ring_turns(level);
+        if (depth) {
+            ring_width *= depth_scale[level];
+            if (ring_width < 0.55) ring_width = 0.55;
+        }
         if(avatar_ring_mask_create(&masks[level],&v,radius,tilt,ring_width)<0) {
             int saved = errno;
             for (int i = 0; i < SCENE_LEVELS; i++) avatar_ring_mask_free(&masks[i]);
@@ -440,23 +488,48 @@ int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
             return -1;
         }
     }
-    draw_ground(canvas);
-    for(int level=SCENE_LEVELS-1;level>=0;level--)
-        avatar_ring_composite(canvas,&masks[level],level_alpha[level],0);
+    sigl_fill(canvas, ground);
+    for(int level=SCENE_LEVELS-1;level>=0;level--) {
+        double ring_alpha = depth ? depth_alpha[level] : level_alpha[level];
+        avatar_ring_composite(canvas,&masks[level],ring_alpha,0);
+    }
+    if (depth) draw_depth_guides(&v, frame_radius, level_radius(&v, SCENE_LEVELS - 1));
     for (int level = 0; level < CONSTRUCTION_LEVELS; level++)
         draw_construction_parts(&v, level, loop_pos, &p, 0);
-    for (int level = SCENE_LEVELS - 1; level >= 0; level--)
-        draw_level_parts(&v, level, loop_pos, &p, 0);
+    for (int level = SCENE_LEVELS - 1; level >= 0; level--) {
+        if (depth) draw_depth_level(&v, level, loop_pos, &p);
+        else draw_level_parts(&v, level, loop_pos, &p, 0);
+    }
     draw_vertices(&v, loop_pos, &p);
     for(int level=SCENE_LEVELS-1;level>=0;level--) {
-        avatar_ring_composite(canvas,&masks[level],level_alpha[level],1);
+        double ring_alpha = depth ? depth_alpha[level] : level_alpha[level];
+        avatar_ring_composite(canvas,&masks[level],ring_alpha,1);
         avatar_ring_mask_free(&masks[level]);
     }
     for (int y = 0; y < canvas->h; y++)
         for (int x = 0; x < canvas->w; x++)
             if (hypot(x + 0.5 - v.cx, y + 0.5 - v.cy) > safe)
-                *sigl_px(canvas, x, y) = GRAPHITE_BG;
+                *sigl_px(canvas, x, y) = ground;
     return 0;
+}
+
+/* Design note (unreviewed by Solomon): the existing outer green circle becomes
+ * the avatar frame. No tangent construction squares, axes or exterior dial.
+ * Inset polygon vertices/dots so all artwork stays inside the circular frame. */
+int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, GRAPHITE_BG, 0);
+}
+
+int scene_draw_avatar_ground(sigl_canvas *canvas, long frame_no, long period_frames,
+                             uint32_t ground)
+{
+    return avatar_draw(canvas, frame_no, period_frames, ground, 0);
+}
+
+int scene_draw_avatar_depth(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, 0xFFFFFFu, 1);
 }
 
 
@@ -1876,6 +1949,39 @@ int main(void)
                     CHECK(*sigl_px(av, x, y) == GRAPHITE_BG);
         sigl_canvas_free(av);
         sigl_canvas_free(end);
+        sigl_canvas *paper = sigl_canvas_alloc(64, 64);
+        sigl_canvas *white = sigl_canvas_alloc(64, 64);
+        sigl_canvas *depth = sigl_canvas_alloc(64, 64);
+        CHECK(paper && white && depth);
+        CHECK(scene_draw_avatar(paper, 3, 120) == 0);
+        CHECK(scene_draw_avatar_ground(white, 3, 120, GRAPHITE_BG) == 0);
+        CHECK(same(paper, white));
+        CHECK(scene_draw_avatar_ground(white, 3, 120, 0xFFFFFFu) == 0);
+        CHECK(!same(paper, white));
+        CHECK(*sigl_px(white, 0, 0) == 0xFFFFFFu);
+        CHECK(scene_draw_avatar_depth(depth, 0, 120) == 0);
+        CHECK(scene_draw_avatar_depth(paper, 120, 120) == 0);
+        CHECK(same(depth, paper));
+        CHECK(scene_draw_avatar_depth(paper, 7, 120) == 0);
+        CHECK(scene_draw_avatar_depth(white, 14, 240) == 0);
+        CHECK(same(paper, white));
+        CHECK(scene_draw_avatar_ground(white, 0, 120, 0xFFFFFFu) == 0);
+        CHECK(!same(depth, white));
+        CHECK(*sigl_px(depth, 0, 0) == 0xFFFFFFu);
+        {
+            int blended = 0;
+            for (int y = 0; y < white->h && !blended; y++)
+                for (int x = 0; x < white->w; x++) {
+                    uint32_t px = *sigl_px(white, x, y);
+                    int r = (int)((px >> 16) & 255), g = (int)((px >> 8) & 255);
+                    int b = (int)(px & 255);
+                    if (r > 250 && g > r && r == b) { blended = 1; break; }
+                }
+            CHECK(blended); /* green coverage blended onto 255, not the 250 matte */
+        }
+        sigl_canvas_free(paper);
+        sigl_canvas_free(white);
+        sigl_canvas_free(depth);
     }
 
     // determinism: the same seed and frame draw the same bytes, however many other frames came

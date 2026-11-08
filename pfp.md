@@ -387,3 +387,20 @@ are much stronger here, and the phase pose still wins raw overlap.
 `./pfp -m motifs -s 256 -n 240 -d 5 -o /tmp/scry-pfp-256-motifs.gif` draws it.
 Frame 160 (8.00 s) is a gap where all four qualities are about 0. The phase
 candidate is still `./pfp -m phases`.
+
+## Rings on white, and an optional depth pass
+
+The kept avatar is `-m rings`: six circles folding about X, rates
+`+1 +2 +3 -4 +5 -6`, level 1 reversed. That path still paints the house
+offwhite `0xFAFAFA`. `-g white` is only for that mode and fills `#FFFFFF`
+before the same strokes, so coverage blends onto white. It does not change
+layers, phases, motifs, or the desktop.
+
+`-m depth` is a separate picture on white. Radii, polygon turns and the six
+ring rates stay the rings values. Level 0 keeps its stroke. Inner levels use
+scales 0.90, 0.76, 0.62, 0.50, 0.40 and alphas 0.72, 0.52, 0.36, 0.24, 0.16,
+the same alpha on the front and back of each ring. Six static grey lines,
+0.55 to 0.85 px at alpha 0.22, run from an open centre to just inside the
+outer ring, 30 degrees off the axes. They are a reading aid, not a camera
+and not a claim about which way the cone points. Design note, unreviewed.
+Default timing matches rings: 120 frames at 5 centiseconds.

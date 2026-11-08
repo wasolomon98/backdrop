@@ -29,6 +29,16 @@ void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long pe
  * must discard the frame on failure. errno is propagated from allocation/sigl. */
 int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* Same rings picture on an explicit ground colour. 0xFAFAFA matches
+ * scene_draw_avatar. The caller owns the canvas. Same failure contract. */
+int scene_draw_avatar_ground(sigl_canvas *canvas, long frame_no, long period_frames,
+                             uint32_t ground);
+
+/* Optional rings picture: same radii, rates and spins, with quieter inner
+ * strokes and a few static guide lines, on white. Does not replace
+ * scene_draw_avatar. Design note (unreviewed by Solomon). */
+int scene_draw_avatar_depth(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */
