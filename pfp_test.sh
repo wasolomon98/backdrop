@@ -25,6 +25,8 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m layers -s 128 -n 60 -d 5 -o "$work/layers.gif"
 "$pfp" -m layers -s 16 -o "$work/layers-default.gif"
 "$pfp" -m rings -s 16 -o "$work/rings-default.gif"
+"$pfp" -m phases -s 128 -n 60 -d 5 -o "$work/phases.gif"
+"$pfp" -m phases -s 16 -o "$work/phases-default.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -69,7 +71,19 @@ default=Image.open(p/'layers-default.gif')
 assert default.n_frames==240 and default.info['duration']==50 and default.info['loop']==0
 original=Image.open(p/'rings-default.gif')
 assert original.n_frames==120 and original.info['duration']==50
+phases=Image.open(p/'phases.gif')
+assert phases.n_frames==60 and phases.size==(128,128) and phases.info['loop']==0
+pf=[]
+for i in range(60):
+    phases.seek(i); phases.load(); assert phases.info['duration']==50
+    pf.append(phases.convert('RGB'))
+assert pf[0].tobytes()!=lf[0].tobytes()
+assert len({f.tobytes() for f in pf})>30
+pd=[diff(pf[i-1],pf[i]) for i in range(60)]
+assert 0<pd[0]<statistics.median(pd)*3
+phased=Image.open(p/'phases-default.gif')
+assert phased.n_frames==240 and phased.info['duration']==50 and phased.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
-print('pfp: CLI, deterministic GIF decode, 60 frames, timing, loop, circle, seam, odd stride PASS')
+print('pfp: CLI, deterministic GIF decode, both modes, phases, seam, odd stride PASS')
 PYTEST

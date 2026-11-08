@@ -249,3 +249,61 @@ adjacent-angle continuity checks, and allocation-failure injection. Current
 self-mask union references verify compositing arithmetic but are not an
 independent proof of the depth-clipping implementation. The passing suites
 do not close these gaps; retain them as explicit follow-ups.
+
+## Optional phase choreography
+
+Design note (unreviewed by Solomon). `-m layers` stays the approved baseline.
+`-m phases` is an optional pose from an offline search in `choreograph`. It
+keeps the same radii, stroke weights, colours, rates, axes, 240-frame loop and
+back/middle/front single-coverage compositing. It does not replace layers, and
+it does not change rings or the desktop.
+
+The search does not simulate bodies or test 3D collision. It scores painted
+stroke overlap. For each sample, each cell's union coverage is rasterized with
+the same masks the avatar uses. E is the sum over cell pairs of
+`weight * sum(min(coverage)) / 255`. The weight is 4 for two cells at the same
+depth, 2 for neighboring depths, and 1 otherwise. The score of a grid is
+`sum E(i)^2 + sum E(i)*E(next)`, with the last sample neighboring the first.
+A lower score means less piled, less persistent overlap. It is not a promise
+that strokes never cross.
+
+Some crossings cannot be removed by a phase. An in-plane polygon stays
+inscribed in its circle, so its vertices meet that circle on every frame.
+A folding cell still passes through edge-on and its stroke crosses the
+interior. Uniform Z and N circles have no visible spin, so their phase is
+fixed at zero. There is no universal constant that avoids coincidence, and
+none is claimed.
+
+`./choreograph` is deterministic. Seed `20261108`, lattice 12, two passes,
+two starts (all-zero, then a seeded stagger), 20 visible knobs. Folding
+polygons also get an in-plane orient before the fold; that second phase is
+part of this search, not a new axis. The search grid is 60 frames of the
+240-frame loop at 128 px. Finalists are then scored on a disjoint 120-frame
+grid at 192 px and, separately, on all 240 frames at 256 px. A candidate is
+kept only when both of those grids beat the zero-phase baseline by more than
+0.5 percent. The denser grids are not the ones that chose the steps.
+
+Measured on this machine, one run, `cpu_s 57.222` (about 57.2 seconds of CPU).
+Search evaluations: 960 pose scores. Dense evaluations: 3. Confirm evaluations: 3.
+The zero-start descent won the 192 px grid and also won the 256 px grid. The
+stagger start scored slightly better on the coarse search grid and worse on
+both holdouts, so it was not adopted.
+
+| Grid | Baseline score | Candidate score | Baseline mass | Candidate mass |
+| --- | --- | --- | --- | --- |
+| search 128 px, 60 frames | 188371360.65285656 | 171601268.92336792 | 74900.4156862745 | 71572.690196078416 |
+| dense 192 px, 120 frames | 396629488.56685877 | 352427555.45883882 | 153430.27450980389 | 145121.35294117648 |
+| confirm 256 px, 240 frames | 792002866.16716635 | 714664297.21862376 | 306518.57254901924 | 292184.64705882355 |
+
+That is 8.9027 percent lower on the search score, 11.1444 percent lower on the
+dense score, and 9.7649 percent lower on the full 256 px loop. Overlap mass on
+that full loop is 4.6764 percent lower. Scores from different grids are not
+comparable with each other. Rates and axes are untouched, so the Latin
+row/column uniqueness stands and no speed is repeated.
+
+Depth-major twelfths of a turn, then circle, triangle, square, pentagon.
+Fold phase (the existing angle): `0 3 9 6 / 0 0 0 11 / 0 9 1 10 / 0 11 0 0`.
+In-plane orient, used only by folding polygons: `0 2 2 0 / 0 0 0 7 / 0 1 0 0 / 0 0 1 11`.
+`./choreograph` reprints this report. `./pfp -m phases -s 256 -n 240 -d 5 -o
+/tmp/scry-pfp-256-tuned.gif` draws the candidate. `-m layers` remains the
+baseline those numbers were measured against.

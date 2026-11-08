@@ -529,7 +529,7 @@ static int layers_edge(struct avatar_ring_mask *mask, sigl_canvas *scratch,
 
 static int layers_mask_create(struct avatar_ring_mask *mask, const struct view *v,
                               double radius, double angle, enum layers_rotation axis,
-                              int shape, double width)
+                              int shape, double width, double orient)
 {
     double extent = radius + width + 2;
     int x0 = (int)floor(v->cx - extent), y0 = (int)floor(v->cy - extent);
@@ -576,6 +576,8 @@ static int layers_mask_create(struct avatar_ring_mask *mask, const struct view *
         struct avatar_ring_point points[5];
         for (int i = 0; i < sides[shape]; i++) {
             double theta = SCENE_PI / 2 + SCENE_TAU * i / sides[shape];
+            /* A zero orient keeps the approved vertex angle bit-for-bit. */
+            if (orient != 0.0) theta += orient;
             points[i] = layers_project(radius * cos(theta), radius * sin(theta), axis, angle);
         }
         for (int i = 0; i < sides[shape]; i++) {
@@ -603,24 +605,56 @@ failure:
     }
 }
 
-int scene_draw_avatar_layers(sigl_canvas *canvas, long frame_no, long period_frames)
+/* Zero offsets return the same angle the approved layers loop has always used. */
+static double layers_cell_angle(int level, int shape, double pos, const double *fold_phase)
+{
+    double angle = SCENE_TAU * pos * layers_rate(level, shape);
+    if (!fold_phase) return angle;
+    double turn = fold_phase[level * SHAPE_COUNT + shape];
+    if (turn == 0.0) return angle;
+    return angle + SCENE_TAU * turn;
+}
+
+/* In-plane orientation before a fold. Ignored for circles and for Z/N cells,
+ * whose only phase is the spin already stored in fold_phase. */
+static double layers_cell_orient(int level, int shape, const double *orient_phase)
+{
+    if (!orient_phase || shape == SHAPE_CIRCLE) return 0.0;
+    if (!layers_folding(layers_axis[level][shape])) return 0.0;
+    double turn = orient_phase[level * SHAPE_COUNT + shape];
+    if (turn == 0.0) return 0.0;
+    return SCENE_TAU * turn;
+}
+
+/* The approved layers fit: unit, safe inset, and outer radius, in that order. */
+static double layers_fit(sigl_canvas *canvas, struct view *v)
+{
+    *v = view_of(canvas);
+    v->unit = canvas->w / 960.0;
+    double safe = canvas->w / 2.0 - 4;
+    double outer_width = fmax(1.0, v->unit * 1.5);
+    v->radius = fmax(0.5, safe - outer_width * 1.4 - 1);
+    return safe;
+}
+
+static int layers_draw(sigl_canvas *canvas, long frame_no, long period_frames,
+                       const double *fold_phase, const double *orient_phase)
 {
     assert(canvas && canvas->w == canvas->h && canvas->w >= 16);
     assert(frame_no >= 0 && period_frames > 0);
     struct avatar_ring_mask masks[4][SHAPE_COUNT] = {{{0}}};
-    struct view v = view_of(canvas);
-    v.unit = canvas->w / 960.0;
-    double safe = canvas->w / 2.0 - 4;
-    double outer_width = fmax(1.0, v.unit * 1.5);
-    v.radius = fmax(0.5, safe - outer_width * 1.4 - 1);
+    struct view v;
+    double safe = layers_fit(canvas, &v);
     double pos = loop_position(frame_no, period_frames);
     for (int level = 0; level < 4; level++)
         for (int shape = 0; shape < SHAPE_COUNT; shape++) {
             double width = fmax(1.0, v.unit * (1.5 - 0.1 * level));
             if (shape == SHAPE_CIRCLE) width *= 1.4;
-            double angle = SCENE_TAU * pos * layers_rate(level, shape);
+            double angle = layers_cell_angle(level, shape, pos, fold_phase);
+            double orient = layers_cell_orient(level, shape, orient_phase);
             if (layers_mask_create(&masks[level][shape], &v, level_radius(&v, level),
-                                    angle, layers_axis[level][shape], shape, width) < 0) goto failure;
+                                    angle, layers_axis[level][shape], shape, width,
+                                    orient) < 0) goto failure;
         }
     draw_ground(canvas);
     static const int order[SHAPE_COUNT] = { SHAPE_CIRCLE, SHAPE_SQUARE,
@@ -653,6 +687,143 @@ failure:
         errno = saved;
         return -1;
     }
+}
+
+int scene_draw_avatar_layers(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return layers_draw(canvas, frame_no, period_frames, NULL, NULL);
+}
+
+int scene_draw_avatar_layers_phased(sigl_canvas *canvas, long frame_no, long period_frames,
+                                    const double fold_phase[16], const double orient[16])
+{
+    return layers_draw(canvas, frame_no, period_frames, fold_phase, orient);
+}
+
+/* Twelfths of a turn from choreograph seed 20261108. Zero entries keep the
+ * approved angle. Orient applies only to folding polygons. */
+static const int phases_fold_twelfths[16] = {
+    0, 3, 9, 6, 0, 0, 0, 11, 0, 9, 1, 10, 0, 11, 0, 0
+};
+static const int phases_orient_twelfths[16] = {
+    0, 2, 2, 0, 0, 0, 0, 7, 0, 1, 0, 0, 0, 0, 1, 11
+};
+
+int scene_draw_avatar_phases(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    double fold[16], orient[16];
+    for (int i = 0; i < 16; i++) {
+        fold[i] = (double)phases_fold_twelfths[i] / 12.0;
+        orient[i] = (double)phases_orient_twelfths[i] / 12.0;
+    }
+    return layers_draw(canvas, frame_no, period_frames, fold, orient);
+}
+
+int scene_layers_cell_folds(int cell)
+{
+    assert(cell >= 0 && cell < 4 * SHAPE_COUNT);
+    return layers_folding(layers_axis[cell / SHAPE_COUNT][cell % SHAPE_COUNT]);
+}
+
+double scene_layers_pair_weight(int cell_a, int cell_b)
+{
+    assert(cell_a >= 0 && cell_a < 4 * SHAPE_COUNT);
+    assert(cell_b >= 0 && cell_b < 4 * SHAPE_COUNT);
+    int level_a = cell_a / SHAPE_COUNT, level_b = cell_b / SHAPE_COUNT;
+    int gap = level_a > level_b ? level_a - level_b : level_b - level_a;
+    if (gap == 0) return 4.0;
+    if (gap == 1) return 2.0;
+    return 1.0;
+}
+
+/* Union coverage of one cell, written over the whole square. A miss paints nothing. */
+static int layers_paint_cell(const struct view *v, int size, int cell, double loop_pos,
+                             const double *fold_phase, const double *orient_phase,
+                             unsigned char *dst)
+{
+    int level = cell / SHAPE_COUNT, shape = cell % SHAPE_COUNT;
+    struct avatar_ring_mask mask = {0};
+    double width = fmax(1.0, v->unit * (1.5 - 0.1 * level));
+    if (shape == SHAPE_CIRCLE) width *= 1.4;
+    double angle = layers_cell_angle(level, shape, loop_pos, fold_phase);
+    double orient = layers_cell_orient(level, shape, orient_phase);
+    if (layers_mask_create(&mask, v, level_radius(v, level), angle,
+                            layers_axis[level][shape], shape, width, orient) < 0)
+        return -1;
+    memset(dst, 0, (size_t)size * (size_t)size);
+    size_t count = (size_t)mask.w * (size_t)mask.h;
+    for (int y = 0; y < mask.h; y++)
+        for (int x = 0; x < mask.w; x++) {
+            size_t j = (size_t)y * (size_t)mask.w + (size_t)x;
+            unsigned back = mask.coverage[j];
+            unsigned front = mask.coverage[count + j];
+            unsigned cover = back > front ? back : front;
+            if (!cover) continue;
+            size_t p = (size_t)(mask.y + y) * (size_t)size + (size_t)(mask.x + x);
+            if (cover > dst[p]) dst[p] = (unsigned char)cover;
+        }
+    avatar_ring_mask_free(&mask);
+    return 0;
+}
+
+int scene_layers_paint_cell(sigl_canvas *canvas, int cell, double loop_pos,
+                            const double fold_phase[16], const double orient[16],
+                            unsigned char *dst)
+{
+    assert(canvas && canvas->w == canvas->h && canvas->w >= 16 && canvas->w <= 512);
+    assert(cell >= 0 && cell < 4 * SHAPE_COUNT);
+    assert(loop_pos >= 0.0 && loop_pos < 1.0);
+    assert(dst);
+    struct view v;
+    (void)layers_fit(canvas, &v);
+    return layers_paint_cell(&v, canvas->w, cell, loop_pos, fold_phase, orient, dst);
+}
+
+int scene_layers_overlap_mass(int size, double loop_pos, const double fold_phase[16],
+                              const double orient_phase[16], double *mass)
+{
+    assert(size >= 16 && size <= 512);
+    assert(loop_pos >= 0.0 && loop_pos < 1.0);
+    assert(mass);
+    sigl_canvas *canvas = sigl_canvas_alloc(size, size);
+    if (!canvas) return -1;
+    struct view v;
+    (void)layers_fit(canvas, &v);
+    size_t n = (size_t)size * (size_t)size;
+    unsigned char *plane = calloc(16, n);
+    if (!plane) {
+        int saved = errno;
+        sigl_canvas_free(canvas);
+        errno = saved;
+        return -1;
+    }
+    for (int cell = 0; cell < 16; cell++) {
+        if (layers_paint_cell(&v, size, cell, loop_pos, fold_phase, orient_phase,
+                              plane + (size_t)cell * n) < 0) {
+            int saved = errno;
+            free(plane);
+            sigl_canvas_free(canvas);
+            errno = saved;
+            return -1;
+        }
+    }
+    double sum = 0.0;
+    for (int a = 0; a < 16; a++) {
+        const unsigned char *pa = plane + (size_t)a * n;
+        for (int b = a + 1; b < 16; b++) {
+            const unsigned char *pb = plane + (size_t)b * n;
+            double overlap = 0.0;
+            for (size_t i = 0; i < n; i++) {
+                unsigned char m = pa[i] < pb[i] ? pa[i] : pb[i];
+                overlap += (double)m;
+            }
+            sum += scene_layers_pair_weight(a, b) * (overlap / 255.0);
+        }
+    }
+    free(plane);
+    sigl_canvas_free(canvas);
+    *mass = sum;
+    return 0;
 }
 
 #ifdef SCENE_TEST
@@ -1278,14 +1449,14 @@ int main(void)
                 struct avatar_ring_mask m = {0}, n = {0};
                 double t = SCENE_TAU * loop_position(7,240) * layers_rate(level,shape);
                 double u = SCENE_TAU * loop_position(247,240) * layers_rate(level,shape);
-                CHECK(layers_mask_create(&m,&v,radius,t,axis,shape,1.4)==0);
-                CHECK(layers_mask_create(&n,&v,radius,u,axis,shape,1.4)==0);
+                CHECK(layers_mask_create(&m,&v,radius,t,axis,shape,1.4,0.0)==0);
+                CHECK(layers_mask_create(&n,&v,radius,u,axis,shape,1.4,0.0)==0);
                 CHECK(m.w==n.w && m.h==n.h);
                 CHECK(memcmp(m.coverage,n.coverage,(size_t)m.w*m.h*2)==0);
                 avatar_ring_mask_free(&m); avatar_ring_mask_free(&n);
                 if (shape == SHAPE_CIRCLE && !layers_folding(axis)) {
-                    CHECK(layers_mask_create(&m,&v,radius,0,axis,shape,1.4)==0);
-                    CHECK(layers_mask_create(&n,&v,radius,0.371,axis,shape,1.4)==0);
+                    CHECK(layers_mask_create(&m,&v,radius,0,axis,shape,1.4,0.0)==0);
+                    CHECK(layers_mask_create(&n,&v,radius,0.371,axis,shape,1.4,0.0)==0);
                     CHECK(memcmp(m.coverage,n.coverage,(size_t)m.w*m.h*2)==0);
                     avatar_ring_mask_free(&m); avatar_ring_mask_free(&n);
                 }
@@ -1294,7 +1465,7 @@ int main(void)
                 for (size_t k=0;k<sizeof angles/sizeof angles[0];k++) {
                     double angle=angles[k];
                     if(k==6 || k==7) angle*=layers_rate(level,shape);
-                    CHECK(layers_mask_create(&m,&v,radius,angle,axis,shape,1.4)==0);
+                    CHECK(layers_mask_create(&m,&v,radius,angle,axis,shape,1.4,0.0)==0);
                     draw_ground(a); draw_ground(b);
                     avatar_mask_composite(a,&m,colour[shape],level_alpha[level],0);
                     avatar_mask_composite(a,&m,colour[shape],level_alpha[level],1);
@@ -1316,7 +1487,7 @@ int main(void)
                 }
             if (layers_folding(axis)) {
                 struct avatar_ring_mask m={0};
-                CHECK(layers_mask_create(&m,&v,40,SCENE_PI/3,axis,0,2)==0);
+                CHECK(layers_mask_create(&m,&v,40,SCENE_PI/3,axis,0,2,0.0)==0);
                 int bx=128,by=108,fx=128,fy=148;
                 if(axis==LAYERS_Y) { bx=108;by=128;fx=148;fy=128; }
                 draw_ground(a);
@@ -1338,7 +1509,60 @@ int main(void)
         CHECK(scene_draw_avatar_layers(a,7,120)==0);
         CHECK(scene_draw_avatar_layers(b,14,240)==0);
         CHECK(same(a,b));  // twice as many frames, same turns, half playback speed
+        // Zero phase offsets are the approved layers picture, including invisible circle phases.
+        {
+            double fold[16] = {0}, orient[16] = {0};
+            CHECK(scene_draw_avatar_layers(a, 3, 240) == 0);
+            CHECK(scene_draw_avatar_layers_phased(b, 3, 240, NULL, NULL) == 0);
+            CHECK(same(a, b));
+            CHECK(scene_draw_avatar_layers_phased(b, 3, 240, fold, orient) == 0);
+            CHECK(same(a, b));
+            fold[0] = 0.3;
+            fold[12] = 0.4;
+            CHECK(scene_draw_avatar_layers_phased(b, 5, 240, fold, NULL) == 0);
+            CHECK(scene_draw_avatar_layers(a, 5, 240) == 0);
+            CHECK(same(a, b));
+            fold[0] = 0.0;
+            fold[12] = 0.0;
+            fold[1] = 1.0 / 12.0;
+            CHECK(scene_draw_avatar_layers_phased(b, 3, 240, fold, NULL) == 0);
+            CHECK(scene_draw_avatar_layers(a, 3, 240) == 0);
+            CHECK(!same(a, b));
+            CHECK(scene_draw_avatar_layers_phased(a, 0, 240, fold, NULL) == 0);
+            CHECK(scene_draw_avatar_layers_phased(b, 240, 240, fold, NULL) == 0);
+            CHECK(same(a, b));
+            CHECK(scene_draw_avatar_layers_phased(a, 7, 120, fold, NULL) == 0);
+            CHECK(scene_draw_avatar_layers_phased(b, 14, 240, fold, NULL) == 0);
+            CHECK(same(a, b));
+            double mass = 0.0, again = 0.0;
+            CHECK(scene_layers_overlap_mass(48, 0.0, NULL, NULL, &mass) == 0);
+            CHECK(scene_layers_overlap_mass(48, 0.0, NULL, NULL, &again) == 0);
+            CHECK(mass > 0.0 && mass == again);
+            CHECK(scene_layers_cell_folds(0) == 0);
+            CHECK(scene_layers_cell_folds(1) == 1);
+            CHECK(scene_layers_cell_folds(4) == 1);
+            CHECK(scene_layers_cell_folds(12) == 0);
+        }
         sigl_canvas_free(a); sigl_canvas_free(b);
+    }
+
+    /* Optional phases candidate: not the approved layers picture, and it still closes. */
+    {
+        sigl_canvas *a = sigl_canvas_alloc(64, 64);
+        sigl_canvas *b = sigl_canvas_alloc(64, 64);
+        CHECK(a && b);
+        CHECK(scene_draw_avatar_layers(a, 0, 240) == 0);
+        CHECK(scene_draw_avatar_phases(b, 0, 240) == 0);
+        CHECK(!same(a, b));
+        CHECK(scene_draw_avatar_phases(a, 240, 240) == 0);
+        CHECK(same(b, a));
+        CHECK(scene_draw_avatar_phases(a, 7, 120) == 0);
+        CHECK(scene_draw_avatar_phases(b, 14, 240) == 0);
+        CHECK(same(a, b));
+        CHECK(scene_draw_avatar_phases(b, 1, 240) == 0);
+        CHECK(!same(a, b));
+        sigl_canvas_free(a);
+        sigl_canvas_free(b);
     }
 
     // Avatar: exact modulo closure, motion, square/odd-stride buffers, circle-safe crop.
