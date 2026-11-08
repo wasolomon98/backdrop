@@ -282,6 +282,50 @@ void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long pe
 }
 
 
+/* A rigid circle in camera space; z is positive toward the viewer. */
+struct avatar_ring_point {
+    double x, y, z;
+};
+
+static struct avatar_ring_point avatar_ring_vertex(double radius, double tilt, double angle)
+{
+    double y = radius * sin(angle);
+    return (struct avatar_ring_point){ radius * cos(angle), y * cos(tilt), -y * sin(tilt) };
+}
+
+/* One continuous physical revolution about the horizontal axis per loop. */
+static double avatar_ring_tilt(double loop_pos)
+{
+    return SCENE_TAU * loop_pos;
+}
+
+/* Design note (unreviewed by Solomon): four equal material quarters have
+ * distinct green shades so the 180-degree state is not the initial state.
+ * Each quarter stays wholly in one depth half (except its z==0 endpoints),
+ * classified by its actual camera-space midpoint, not a fixed screen half.
+ * At 90/270 each quarter is a monotonic open line, not a self-retracing path.
+ * Back dimming tends continuously to zero at face-on depth swaps: no flash. */
+static void draw_avatar_ring_arc(const struct view *v, double radius, double tilt,
+                                 double width, int front)
+{
+    static const uint32_t quarter_green[4] = { 0x18ff18, 0x18cc18, 0x189918, 0x186618 };
+    sigl_pt points[129];
+    for (int quarter = 0; quarter < 4; quarter++) {
+        double start = quarter * SCENE_PI / 2.0;
+        struct avatar_ring_point mid = avatar_ring_vertex(radius, tilt, start + SCENE_PI / 4);
+        int behind = mid.z < 0;
+        if (behind == front) continue;
+        double alpha = behind ? 0.95 - 0.55 * fabs(sin(tilt)) : 0.95;
+        for (int i = 0; i <= 128; i++) {
+            double angle = start + SCENE_PI / 2.0 * i / 128.0;
+            struct avatar_ring_point p = avatar_ring_vertex(radius, tilt, angle);
+            points[i] = (sigl_pt){ v->cx + p.x, v->cy - p.y };
+        }
+        sigl_stroke_poly_aa(v->canvas, points, 129, 0, width,
+                            quarter_green[quarter], alpha);
+    }
+}
+
 /* Design note (unreviewed by Solomon): the existing outer green circle becomes
  * the avatar frame. No tangent construction squares, axes or exterior dial.
  * Inset polygon vertices/dots so all artwork stays inside the circular frame. */
@@ -300,11 +344,14 @@ void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
     v.radius = fmax(0.5, frame_radius - inset);
     double loop_pos = loop_position(frame_no, period_frames);
     draw_ground(canvas);
+    double tilt = avatar_ring_tilt(loop_pos);
+    draw_avatar_ring_arc(&v, frame_radius * 0.88, tilt, width * 1.4, 0);
     for (int level = 0; level < CONSTRUCTION_LEVELS; level++)
         draw_construction_parts(&v, level, loop_pos, &p, 0);
     for (int level = SCENE_LEVELS - 1; level >= 0; level--)
         draw_level_parts(&v, level, loop_pos, &p, level != 0);
     draw_vertices(&v, loop_pos, &p);
+    draw_avatar_ring_arc(&v, frame_radius * 0.88, tilt, width * 1.4, 1);
     sigl_ring_aa(canvas, v.cx, v.cy, frame_radius, width * 1.4,
                  colour[SHAPE_CIRCLE], level_alpha[0], 0, 0);
     for (int y = 0; y < canvas->h; y++)
@@ -808,6 +855,60 @@ int main(void)
     }
 
     sigl_canvas *f0 = frame(W, H, 0, 0, P);
+
+    // Ring 2 is a rigid 3D circle, not a size pulse; depth ordering is explicit.
+    {
+        double radius = 40.0, tilt = SCENE_PI / 3.0;
+        for (int j = 0; j < 100; j++) {
+            double a = SCENE_TAU * j / 100.0;
+            struct avatar_ring_point p = avatar_ring_vertex(radius, tilt, a);
+            CHECK(fabs(p.x*p.x + p.y*p.y + p.z*p.z - radius*radius) < 1e-9);
+            CHECK(fabs(p.y - radius*sin(a)*cos(tilt)) < 1e-9);
+            if (j > 0 && j < 50) CHECK(p.z < 0);
+            if (j > 50) CHECK(p.z > 0);
+        }
+        CHECK(fabs(avatar_ring_tilt(0.25) - SCENE_PI / 2) < 1e-12);
+        CHECK(fabs(avatar_ring_tilt(0.5) - SCENE_PI) < 1e-12);
+        CHECK(fabs(avatar_ring_tilt(0.75) - 3 * SCENE_PI / 2) < 1e-12);
+        CHECK(fabs(avatar_ring_tilt(1) - SCENE_TAU) < 1e-12);
+        for (int quarter = 0; quarter < 4; quarter++) {
+            double a = (quarter + 0.5) * SCENE_PI / 2;
+            struct avatar_ring_point before = avatar_ring_vertex(radius, tilt, a);
+            struct avatar_ring_point after = avatar_ring_vertex(radius, tilt + SCENE_PI, a);
+            CHECK(before.z * after.z < 0);  // every material quarter swaps depth
+        }
+        sigl_canvas *layer = sigl_canvas_alloc(128, 128);
+        CHECK(layer != NULL);
+        struct view v = view_of(layer);
+        draw_ground(layer);
+        draw_avatar_ring_arc(&v, radius, tilt, 2.0, 0);
+        sigl_rect(layer, 60, 42, 8, 4, 0xff0000);
+        sigl_rect(layer, 60, 82, 8, 4, 0xff0000);
+        draw_avatar_ring_arc(&v, radius, tilt, 2.0, 1);
+        CHECK(*sigl_px(layer, 64, 44) == 0xff0000);  // foreground hides the upper/back arc
+        CHECK(px_channel(layer, 64, 84, 8) > 70);   // lower/front arc hides foreground
+        CHECK(px_channel(layer, 64, 84, 16) < 150);
+        // Distinct material quarters rule out a false 180-degree visual loop.
+        sigl_canvas *face = sigl_canvas_alloc(128, 128);
+        CHECK(face != NULL);
+        struct view fv = view_of(face);
+        draw_ground(layer);
+        draw_ground(face);
+        draw_avatar_ring_arc(&v, radius, 0, 2.0, 0);
+        draw_avatar_ring_arc(&v, radius, 0, 2.0, 1);
+        draw_avatar_ring_arc(&fv, radius, SCENE_PI, 2.0, 0);
+        draw_avatar_ring_arc(&fv, radius, SCENE_PI, 2.0, 1);
+        CHECK(distance(layer, face) > 100);
+        // Exactly edge-on at both quarters remains a finite, inked stroke.
+        for (int q = 1; q <= 3; q += 2) {
+            draw_ground(face);
+            draw_avatar_ring_arc(&fv, radius, q * SCENE_PI / 2, 2.0, 0);
+            draw_avatar_ring_arc(&fv, radius, q * SCENE_PI / 2, 2.0, 1);
+            CHECK(*sigl_px(face, 80, 64) != GRAPHITE_BG);
+        }
+        sigl_canvas_free(face);
+        sigl_canvas_free(layer);
+    }
 
     // Avatar: exact modulo closure, motion, square/odd-stride buffers, circle-safe crop.
     {

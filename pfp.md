@@ -76,3 +76,26 @@ location.
 under ASan/UBSan and reruns the GIF sheet without replacing ordinary binaries.
 The bitstream latches write errors and aborts the current frame immediately;
 close-time errors are also reported. Synthetic LZW vectors remain follow-up work.
+
+## Second rotating ring
+
+The avatar-only second green circle is a rigid 3D circle, rotating continuously
+through 360 degrees about the horizontal axis once per loop, as Solomon asked.
+It is face-on at 0/180 degrees and exactly edge-on at 90/270. Camera z points
+toward the viewer: `(R cos(a), R sin(a) cos(t), -R sin(a) sin(t))`, with
+`t = 2*pi*frame/period`. Its fixed material quarters swap front and back across
+180 degrees; quarter midpoint z<0 draws before the middle-space shapes, z>=0
+after them. The outer frame draws last. Every projected quarter is monotonic
+in x at edge-on, avoiding a self-retracing stroke.
+
+Design note (unreviewed by Solomon): ring radius is 0.88 times the outer-frame
+radius, with four equal material quarters in distinct green shades (#18ff18,
+#18cc18, #189918, #186618). Their identity stays fixed as the ring rotates,
+making the half-turn state visibly different from the initial state. Front
+alpha is 0.95; back alpha is `0.95 - 0.55*abs(sin(t))`, so dimming disappears
+continuously at face-on depth swaps rather than flashing between screen halves.
+Each quarter is an open joined stroke, including at exact edge-on angles.
+
+No physics engine, live display, or general 3D dependency is introduced. Tests
+check rigid radius, projection, quarter-turn angles, z-sign swaps, half-turn
+visual distinction, exact edge-on ink, full-loop closure and depth occlusion.
