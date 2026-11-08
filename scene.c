@@ -396,10 +396,13 @@ static void avatar_ring_composite(sigl_canvas *canvas,const struct avatar_ring_m
 }
 
 /* Design note (unreviewed by Solomon): integer physical turns per common loop;
- * alternate directions without introducing colours or breaking modulo closure. */
+ * the visually middle ring's direction is inverted without breaking closure. */
 static int avatar_ring_turns(int level)
 {
-    return (level&1) ? -(level+1) : level+1;
+    // Six circles: level 1 lies nearest the middle of the visible radial span.
+    // Solomon requested that visually middle ring's direction be inverted.
+    if (level == 1) return 2;
+    return (level & 1) ? -(level + 1) : level + 1;
 }
 
 /* Design note (unreviewed by Solomon): the existing outer green circle becomes
@@ -961,7 +964,8 @@ int main(void)
         for (int level = 0; level < SCENE_LEVELS; level++) {
             int turns = avatar_ring_turns(level);
             CHECK(abs(turns) == level + 1);
-            CHECK((turns < 0) == (level % 2 != 0));
+            static const int expected_turns[SCENE_LEVELS] = { 1, 2, 3, -4, 5, -6 };
+            CHECK(turns == expected_turns[level]);
             double radius = level ? level_radius(&v, level) : 122;
             double width = fmax(1, v.unit*(1.5-0.1*level))*1.4;
             for (size_t k = 0; k < sizeof angles/sizeof angles[0]; k++) {

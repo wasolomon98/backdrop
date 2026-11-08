@@ -128,9 +128,8 @@ before the circle's 1.4 width factor). The same overlap-aware union coverage app
 face-on and arbitrarily near-face-on geometry.
 
 Design note (unreviewed by Solomon): signed revolutions per common GIF loop are
-`+1, -2, +3, -4, +5, -6` from outermost to innermost. Integer rates preserve exact
-loop closure while alternating directions distinguish the nested motion without
-new colours. All back arcs draw before middle-space art and all front arcs after.
+`+1, +2, +3, -4, +5, -6` from outermost to innermost after the middle-ring
+inversion below. Integer rates preserve exact loop closure without new colours. All back arcs draw before middle-space art and all front arcs after.
 Within each pass, rings retain the original inner-to-outer painter order; this
 is explicit two-layer occlusion around the artwork, not a general 3D z-buffer.
 Tests check rate identity, exact per-ring loop closure, continuous max-union coverage near face-on,
@@ -142,3 +141,15 @@ Audit passed the current rings and single-coverage compositor. Only its LOW
 spacing cleanup is included before this commit. LOW item (1), reusable coverage
 workspace to avoid per-frame allocations, and LOW item (2), additional tests,
 remain follow-ups; neither changes the current rendering in this slice.
+
+## Middle-ring inversion
+
+Solomon requested reversing the visually middle ring. Design note (unreviewed
+by Solomon): there are six circles, so no unique ordinal median. Select level 1,
+the second circle from outside: at 256px its radius is 59.9px, nearest the middle
+of the visible radial span (outer frame 122.3px, innermost 3.74375px; midpoint
+63.021875px). This is the conspicuous half-size circle, not one of the tiny
+ordinal-middle circles crowded near the centre. Its rate changes from -2 to +2
+physical revolutions per loop. Every other ring's rate is unchanged, and all
+rates remain integers. Tests assert the complete signed rate table and retain
+per-ring loop closure, near-face-on coverage bounds and signed depth ordering.
