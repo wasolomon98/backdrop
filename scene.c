@@ -163,8 +163,8 @@ static void outline(sigl_canvas *canvas, const double *x, const double *y, int n
 }
 
 /* The faint construction lines of one level, drawn under the strong ones. */
-static void draw_construction(const struct view *v, int level,
-                              double loop_pos, const struct phases *p)
+static void draw_construction_parts(const struct view *v, int level,
+                                    double loop_pos, const struct phases *p, int tangent_square)
 {
     sigl_canvas *c = v->canvas;
     double u = v->unit;
@@ -180,8 +180,10 @@ static void draw_construction(const struct view *v, int level,
     outline(c, x2, y2, 3, u, colour[SHAPE_TRIANGLE], 0.16);
 
     // the square standing on its side, tangent to the circle: its corners are sqrt(2) out
-    figure_vertices(v, level, SHAPE_SQUARE, loop_pos, p, sqrt(2.0), SCENE_PI / 4, x2, y2);
-    outline(c, x2, y2, 4, u, colour[SHAPE_SQUARE], 0.24);
+    if (tangent_square) {
+        figure_vertices(v, level, SHAPE_SQUARE, loop_pos, p, sqrt(2.0), SCENE_PI / 4, x2, y2);
+        outline(c, x2, y2, 4, u, colour[SHAPE_SQUARE], 0.24);
+    }
 
     if (level == 0) {  // rays and dashed circles: the outer figure only
         double rc = level_radius(v, level);
@@ -191,9 +193,17 @@ static void draw_construction(const struct view *v, int level,
     }
 }
 
+/* Desktop path retains its complete construction unchanged. */
+static void draw_construction(const struct view *v, int level,
+                              double loop_pos, const struct phases *p)
+{
+    draw_construction_parts(v, level, loop_pos, p, 1);
+}
+
 /* The strong figure of one level: circle, square, pentagon,
  * triangle, in that order (the triangle on top). */
-static void draw_level(const struct view *v, int level, double loop_pos, const struct phases *p)
+static void draw_level_parts(const struct view *v, int level, double loop_pos,
+                             const struct phases *p, int circle)
 {
     sigl_canvas *c = v->canvas;
     double u = v->unit;
@@ -202,8 +212,9 @@ static void draw_level(const struct view *v, int level, double loop_pos, const s
     if (width < 1.0) width = 1.0;  // a hairline is a pixel at least, on any canvas size
     double x[5], y[5];
 
-    sigl_ring_aa(c, v->cx, v->cy, level_radius(v, level), width * 1.4,
-                 colour[SHAPE_CIRCLE], alpha, 0, 0);
+    if (circle)
+        sigl_ring_aa(c, v->cx, v->cy, level_radius(v, level), width * 1.4,
+                     colour[SHAPE_CIRCLE], alpha, 0, 0);
 
     static const enum shape order[3] = { SHAPE_SQUARE, SHAPE_PENTAGON, SHAPE_TRIANGLE };
     for (int o = 0; o < 3; o++) {
@@ -211,6 +222,11 @@ static void draw_level(const struct view *v, int level, double loop_pos, const s
         figure_vertices(v, level, k, loop_pos, p, 1, 0, x, y);
         outline(c, x, y, sides[k], width, colour[k], alpha);
     }
+}
+
+static void draw_level(const struct view *v, int level, double loop_pos, const struct phases *p)
+{
+    draw_level_parts(v, level, loop_pos, p, 1);
 }
 
 /* Grey dots on the outer vertices, hollow marks on the next level's. */
@@ -266,9 +282,9 @@ void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long pe
 }
 
 
-/* Design note (unreviewed by Solomon): keep all six original levels and colours.
- * Fit the tangent square's circumcircle inside a four-pixel circular safe area;
- * crop only the axes that extend beyond that area. No change to the desktop view. */
+/* Design note (unreviewed by Solomon): the existing outer green circle becomes
+ * the avatar frame. No tangent construction squares, axes or exterior dial.
+ * Inset polygon vertices/dots so all artwork stays inside the circular frame. */
 void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     assert(canvas && canvas->w == canvas->h && canvas->w >= 16);
@@ -278,15 +294,19 @@ void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
     struct view v = view_of(canvas);
     double safe = canvas->w / 2.0 - 4.0;
     v.unit = canvas->w / 960.0;
-    v.radius = (safe - 2.0 - v.unit) / sqrt(2.0);
+    double width = fmax(1.0, v.unit * 1.5);
+    double frame_radius = safe - 1.0 - width * 0.7;
+    double inset = fmax(4.5 * v.unit, width * 1.5) + 1.0;
+    v.radius = fmax(0.5, frame_radius - inset);
     double loop_pos = loop_position(frame_no, period_frames);
     draw_ground(canvas);
-    draw_axes_and_dial(&v, loop_pos);
     for (int level = 0; level < CONSTRUCTION_LEVELS; level++)
-        draw_construction(&v, level, loop_pos, &p);
+        draw_construction_parts(&v, level, loop_pos, &p, 0);
     for (int level = SCENE_LEVELS - 1; level >= 0; level--)
-        draw_level(&v, level, loop_pos, &p);
+        draw_level_parts(&v, level, loop_pos, &p, level != 0);
     draw_vertices(&v, loop_pos, &p);
+    sigl_ring_aa(canvas, v.cx, v.cy, frame_radius, width * 1.4,
+                 colour[SHAPE_CIRCLE], level_alpha[0], 0, 0);
     for (int y = 0; y < canvas->h; y++)
         for (int x = 0; x < canvas->w; x++)
             if (hypot(x + 0.5 - v.cx, y + 0.5 - v.cy) > safe)

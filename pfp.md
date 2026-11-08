@@ -8,27 +8,34 @@ scene. Its GIF encoder is private to this first caller. Nothing is installed,
 no subprocesses are spawned, and no Wayland, GNOME, shared canvas or display is
 opened. The normal desktop `scene_draw_frame` path is unchanged.
 
-The avatar variant keeps the original six nested green circles, dark triangles,
-blue squares, red pentagons, construction lines, dial and vertex dots, using
-seed zero. Every radius is fixed. Triangle/pentagon and square counter-rotate,
-with alternate nested levels reversed, exactly like the backdrop. One loop is
-a complete symmetry period (not necessarily a physical 360-degree turn of
-every polygon). Frames are sampled at `i/N`, `0 <= i < N`; no repeated end
-frame creates a pause. The existing backdrop already has no breathing pulse.
+The avatar variant keeps the original six nested green circles, dark triangles, blue
+squares, red pentagons, interior construction lines and vertex dots, using seed zero.
+Per Solomon's circular-frame request, the tangent construction squares, long axes and
+exterior dial are omitted from the avatar only. The rotating blue square remains one of
+the interior shapes. The outermost green circle is now the avatar frame rather than a
+circle squeezed inside an enclosing square. Every radius is fixed. Triangle/pentagon and
+square counter-rotate, with alternate nested levels reversed, exactly like the backdrop.
+One loop is a complete symmetry period (not necessarily a physical 360-degree turn of
+every polygon). Frames are sampled at `i/N`, `0 <= i < N`; no repeated end frame creates
+a pause. The existing backdrop already has no breathing pulse.
 
-A square, heap-owned sigl canvas is the buffer. Its stride is honored by the
-encoder. The tangent construction square is fitted inside the inscribed circle,
-with four pixels of circular safe padding, plus two pixels and a scaled stroke unit for stroke coverage.
-Only long axes outside the safe circle are cropped. Corners are opaque Graphite
-paper, not transparent; Discord's circular crop is safe. Small sizes sacrifice
-fine detail. The fitting and stroke-weight choices are provisional.
+A square, heap-owned sigl canvas is the buffer. Its stride is honored by the encoder.
+The outer green frame is inset four pixels plus one pixel of coverage margin from the
+inscribed circle, allowing for half its stroke width. Polygon vertices and dots are
+inset from that frame by their maximum stroke/dot extent plus one pixel. The final
+safety mask leaves pixels outside the padded circle as paper. Corners are opaque
+Graphite paper, not transparent; Discord's circular crop is safe. Small sizes sacrifice
+fine detail. The fitting and stroke-weight choices are provisional. Enlarging the
+interior artwork after removing the tangent square makes the 256px version more legible.
+The existing AA rendering and palette are retained: no supersampling or new palette is
+needed for this slice; that remains a possible follow-up.
 
 ## Build and use
 
 ```
 make pfp
 mkdir -p exports
-./pfp -s 128 -n 120 -d 5 -o exports/scry-pfp-128.gif
+./pfp -s 256 -n 120 -d 5 -o exports/scry-pfp-256.gif
 ./pfp -s 512 -n 120 -d 5 -o exports/scry-pfp-512.gif
 ```
 
@@ -55,14 +62,15 @@ codec dependencies: libc, libm, sigl only. Pillow is test-only.
 
 ## Tests
 
-`make test` includes `make pfp-test`, which runs CLI refusals, deterministic repeated export, full Pillow
-decode, frame count, per-frame delay, infinite-loop metadata, motion, safe-circle
-pixels, seam-step comparison and a 17px odd-stride single-frame export.
-`make test` also checks exact frame-zero/period equality for the avatar API,
-and the scene's existing fixed-radius/no-breathing geometric properties.
-Tests clear DISPLAY and WAYLAND_DISPLAY. They are buffer/decoder tests, not
-Discord upload or real-compositor tests. Sample files in /tmp are disposable
-review artifacts requested for this task, not the default export location.
+`make test` includes `make pfp-test`, which runs CLI refusals, deterministic repeated
+export, full Pillow decode, frame count, per-frame delay, infinite-loop metadata,
+motion, safe-circle pixels, continuous green frame samples around the circle, seam-step
+comparison and a 17px odd-stride single-frame export. `make test` also checks exact
+frame-zero/period equality for the avatar API, and the scene's existing fixed-radius/no-
+breathing geometric properties. Tests clear DISPLAY and WAYLAND_DISPLAY. They are
+buffer/decoder tests, not Discord upload or real-compositor tests. Sample files in /tmp
+are disposable review artifacts requested for this task, not the default export
+location.
 
 `make pfp-sanitize-test` compiles the exporter, scene and sigl sources together
 under ASan/UBSan and reruns the GIF sheet without replacing ordinary binaries.

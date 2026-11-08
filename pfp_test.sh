@@ -38,6 +38,13 @@ for i in range(im.n_frames):
         for x in range(128):
             if (x+.5-64)**2+(y+.5-64)**2 > (64-4)**2:
                 assert frame.getpixel((x,y))==(250,250,250)
+# A continuous green frame now lines the circular crop, not a tangent square.
+    import math
+    for angle in range(0,360,15):
+        a=math.radians(angle)
+        x=int(64+58*math.cos(a)); y=int(64+58*math.sin(a))
+        pixels=[frame.getpixel((xx,yy)) for xx in range(x-1,x+2) for yy in range(y-1,y+2)]
+        assert any(g>r+50 and g>b+50 for r,g,b in pixels)
 assert len({f.tobytes() for f in frames})>50
 # The seam is one regular step, not a duplicated terminal frame or a jump.
 def diff(a,b): return sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)
