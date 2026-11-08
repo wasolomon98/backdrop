@@ -31,3 +31,17 @@ else
     echo "FAIL improved line"; exit 1
 fi
 echo 'choreograph: deterministic phase search PASS'
+set -- --objective motif -s 32 -n 4 --confirm-size 40 --confirm-samples 8 \
+    --passes 1 --steps 4 --seed 20261109
+"$bin" "$@" > "$work/m1" 2> "$work/merr1"
+"$bin" "$@" > "$work/m2" 2> "$work/merr2"
+grep -v '^cpu_s ' "$work/m1" > "$work/m1b"
+grep -v '^cpu_s ' "$work/m2" > "$work/m2b"
+cmp "$work/m1b" "$work/m2b"
+grep -q '^objective motif_then_between_pile$' "$work/m1"
+grep -q '^exact_hexagram no$' "$work/m1"
+grep -q '^exact_vesica no$' "$work/m1"
+grep -q '^exact_pentagram no$' "$work/m1"
+grep -q '^exact_octagram no$' "$work/m1"
+grep -q '^exact_golden_ratio no$' "$work/m1"
+echo 'choreograph: deterministic motif search PASS'

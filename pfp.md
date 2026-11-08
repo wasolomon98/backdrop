@@ -307,3 +307,83 @@ In-plane orient, used only by folding polygons: `0 2 2 0 / 0 0 0 7 / 0 1 0 0 / 0
 `./choreograph` reprints this report. `./pfp -m phases -s 256 -n 240 -d 5 -o
 /tmp/scry-pfp-256-tuned.gif` draws the candidate. `-m layers` remains the
 baseline those numbers were measured against.
+
+## Optional motif timing
+
+Design note (unreviewed by Solomon). Solomon asked for recognizable geometric
+motifs with a real dwell, then cleaner passes between them. `-m motifs` is
+that optional pose. `-m layers` and `-m phases` are unchanged comparison poses.
+Nothing here is merged to the desktop.
+
+### What the fixed geometry cannot do
+
+Every shape is concentric. Radii halve: 1, 1/2, 1/4, 1/8. There is one circle,
+one triangle, one square and one pentagon at each depth. Phase and in-plane
+orient are the only free timing. No shape is translated, and no new edge is drawn.
+
+- A vesica needs two equal circles whose centres are one radius apart. These
+  centres coincide and no two circles share a radius, so a vesica is impossible.
+- A hexagram needs two equal triangles. The only folding triangles are depths
+  0 and 2, circumradius ratio 4. The inner one sits inside the outer inradius
+  (`R/4 < R/2`), so the edges never meet. Opposing apexes are a nested pair,
+  not a hexagram.
+- An eight-pointed star needs two equal squares. The folding squares are depths
+  0 and 3, ratio 8, and the inner square is inside the outer inradius. A 45°
+  offset is a nested diamond, not an octagram.
+- A pentagram is the diagonals of a pentagon. Layers draws the outline only.
+  The radius ratio is 2, not the golden ratio (about 1.618), and the pentagram's
+  inner pentagon is about 0.382 of the outer circumradius, not 1/2 or 1/8.
+  A 36° nested pair is not a pentagram and not a golden-ratio figure.
+
+### What was searched
+
+`./choreograph --objective motif` keeps the overlap search available as the
+default. The motif objective, unreviewed, is lexicographic:
+
+1. On the even frames of the 240-frame loop, maximize the sum of four open-pose
+   qualities. A folding polygon counts as open only while every vertex stays
+   near its circumradius. Nested pairs score the half-step (60°, 45°, 36°).
+   The outer triangle and square score minimum vertex separation, saturating
+   at 12°. Quality is multiplied by the fourth power of each fold's `|cos|`,
+   so the credit sits on the face-on dwell and dies when a shape is edge-on.
+2. Then one refinement pass may change a phase only when that even-frame sum
+   stays at least 98% of the motif result and the painted overlap that falls
+   outside those open poses goes down. Overlap is the same weighted
+   min-coverage mass as the phase search.
+
+A mirrored face-on later in the same turn does not have to repeat the pointing,
+so a pair may dwell once per loop. The loop brings it back. A run shorter than
+6 frames above quality 0.5 is not accepted. Odd frames are held out of the
+search. Adoption required the odd-frame motif sum to beat both the zero pose
+and the phase pose by more than 0.08, and each of the three nested terms to
+hold a run of at least 6 frames with mean quality at least 0.025 on all 240
+frames. Overlap is reported beside that, including when it competes.
+
+Measured on this machine, seed `20261109`, lattice 120, two passes, two starts.
+Motif evaluations: 9600. Refinement evaluations: 2380. `cpu_s 42.015`.
+Confirm raster: 160 px, all 240 frames.
+
+| Pose | Odd-frame motif sum | Confirm overlap mass | Overlap outside open poses |
+| --- | --- | --- | --- |
+| layers baseline | 0.10193062119133761 | 302763.2156862744 | 285556.41512718447 |
+| phases | 0.10646441395414277 | 290996.8156862742 | 263925.85720122611 |
+| motifs | 0.37448984659690709 | 292479.11764705903 | 192435.07879710922 |
+
+The motif sum is 3.67 times the baseline and 3.52 times the phase pose.
+Total overlap mass is 3.397% below the baseline and 0.509% above the phase
+pose, so the overlap-only pose remains the cleaner of the two tuned poses.
+Overlap outside the open motifs is 32.610% below the baseline. The coincidence
+score (`sum E^2 + sum E·E(next)`) is 771541256.79867709, 708833938.43249524
+and 720483798.14983451 for baseline, phases and motifs. Goals compete: motifs
+are much stronger here, and the phase pose still wins raw overlap.
+
+| Moment | Frame | Time | What is actually there |
+| --- | --- | --- | --- |
+| outer triangle and square | 12 | 0.60 s | Same circle, both open (face 0.988 and 0.966). Minimum vertex gap 14.82°. Six edge crossings. Not a named star. |
+| nested pentagons | 21 | 1.05 s | Depths 1 and 3, radii 1/2 and 1/8, offset 36°. Quality 0.966. Contained, zero crossings. Two runs, longest 9 frames (0.45 s). |
+| nested triangles | 47 | 2.35 s | Depths 0 and 2, radii 1 and 1/4, opposing apexes at 60°. Quality 0.818. Contained, zero crossings. One run of 7 frames (0.35 s) per loop. |
+| nested squares | 77 | 3.85 s | Depths 0 and 3, radii 1 and 1/8, offset 45°. Quality 0.999. Contained, zero crossings. Two runs, longest 20 frames (1.0 s). |
+
+`./pfp -m motifs -s 256 -n 240 -d 5 -o /tmp/scry-pfp-256-motifs.gif` draws it.
+Frame 160 (8.00 s) is a gap where all four qualities are about 0. The phase
+candidate is still `./pfp -m phases`.

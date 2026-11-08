@@ -48,6 +48,45 @@ int scene_draw_avatar_layers_phased(sigl_canvas *canvas, long frame_no, long per
  * the offsets are the choreograph seed-20261108 candidate, in twelfths of a turn. */
 int scene_draw_avatar_phases(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* The phase-candidate offsets, in turns. The caller owns both arrays. */
+void scene_layers_phases_offsets(double fold[16], double orient[16]);
+
+/* Optional motif pose from choreograph --objective motif, seed 20261109.
+ * Does not replace layers or the phase-only candidate. Design note
+ * (unreviewed by Solomon): sixtieths of a turn, not a new shape or axis. */
+int scene_draw_avatar_motifs(sigl_canvas *canvas, long frame_no, long period_frames);
+
+/* The motif-candidate offsets, in turns. The caller owns both arrays. */
+void scene_layers_motifs_offsets(double fold[16], double orient[16]);
+
+/* Attainable open-pose qualities at one loop position, each in [0, 1].
+ * triangle: depths 0 and 2 at a half-step (opposing apexes).
+ * square: depths 0 and 3 at a half-step (45 degrees).
+ * pentagon: depths 1 and 3 at a half-step (36 degrees).
+ * compound: the outer triangle and square open with vertices apart.
+ * Nested pairs sit inside each other; this is not a hexagram, octagram,
+ * pentagram, or vesica. Design note (unreviewed by Solomon). */
+struct scene_layers_motif {
+    double triangle;
+    double square;
+    double pentagon;
+    double compound;
+};
+
+void scene_layers_motif_at(double loop_pos, const double fold_phase[16],
+                           const double orient[16], struct scene_layers_motif *out);
+
+/* term 0..3 as above. offset_deg is the measured pointing difference, or for
+ * the compound the minimum vertex separation. target_deg is 60, 45, 36, or the
+ * 12-degree separation that saturates the compound term. crossings is the
+ * number of proper edge intersections, or -1 if either polygon is too folded
+ * to judge. contained is 1 when the smaller circumradius is inside the larger
+ * inradius, so those edges cannot meet while both are face-on. */
+void scene_layers_motif_term(int term, double loop_pos, const double fold_phase[16],
+                             const double orient[16], double *quality, double *face_a,
+                             double *face_b, double *offset_deg, double *target_deg,
+                             int *crossings, int *contained);
+
 /* 1 when cell (depth * 4 + shape) folds about X or Y. */
 int scene_layers_cell_folds(int cell);
 

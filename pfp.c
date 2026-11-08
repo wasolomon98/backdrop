@@ -18,10 +18,13 @@
 
 static void usage(FILE *out)
 {
-    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-m rings|layers|phases] -o OUTPUT.gif\n"
-          "  -s 16..16384 (default 128); -n 1..10000 (default rings:120, layers/phases:240)\n"
+    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-m rings|layers|phases|motifs]\n"
+          "          -o OUTPUT.gif\n"
+          "  -s 16..16384 (default 128); -n 1..10000\n"
+          "  default frames: rings 120, layers/phases/motifs 240\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
-          "  -m rings (default), layers (approved baseline), or phases (optional offsets)\n"
+          "  -m rings (default), layers (approved), phases (overlap search),\n"
+          "     motifs (optional motif timing; does not replace the others)\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
 
@@ -196,6 +199,7 @@ int main(int argc, char **argv)
             if (!strcmp(argv[i], "rings")) mode = 0;
             else if (!strcmp(argv[i], "layers")) mode = 1;
             else if (!strcmp(argv[i], "phases")) mode = 2;
+            else if (!strcmp(argv[i], "motifs")) mode = 3;
             else goto misuse;
         } else {
             if (!*argv[i]) goto misuse;
@@ -218,7 +222,8 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int rc = mode == 2 ? scene_draw_avatar_phases(canvas, frame, frames)
+        int rc = mode == 3 ? scene_draw_avatar_motifs(canvas, frame, frames)
+               : mode == 2 ? scene_draw_avatar_phases(canvas, frame, frames)
                : mode == 1 ? scene_draw_avatar_layers(canvas, frame, frames)
                            : scene_draw_avatar(canvas, frame, frames);
         if (rc < 0) { render_failed = 1; break; }

@@ -9,6 +9,10 @@
  * less persistent coincidence. It is not a collision-free constant.
  * Search samples choose the pose. Denser disjoint samples, then a second grid,
  * decide whether that pose beat the zero-phase baseline by more than a margin.
+ * --objective motif is a separate search. It does not change the overlap
+ * candidate. Design note (unreviewed by Solomon): motif quality is open
+ * half-step nested poses plus an outer triangle/square separation, then a
+ * bounded pass that lowers between-motif pile without giving that quality back.
  */
 #include "scene.h"
 
@@ -41,11 +45,13 @@ static void usage(FILE *out)
 {
     fputs("usage: choreograph [-s SIZE] [-n SAMPLES] [--dense-size N] [--dense-samples N]\n"
           "          [--confirm-size N] [--confirm-samples N] [--passes N] [--steps N]\n"
-          "          [--seed N]\n"
+          "          [--seed N] [--objective overlap|motif]\n"
           "  Offline phase search for the 240-frame layers loop. No desktop, no file.\n"
-          "  Defaults: -s 128 -n 60 --dense-size 192 --dense-samples 120\n"
+          "  overlap defaults: -s 128 -n 60 --dense-size 192 --dense-samples 120\n"
           "            --confirm-size 256 --confirm-samples 240 --passes 2 --steps 12\n"
           "            --seed 20261108\n"
+          "  motif defaults: -s 96 -n 24 --confirm-size 160 --confirm-samples 240\n"
+          "            --passes 2 --steps 120 --seed 20261109\n"
           "  stdout is the measured report. A bad argument or a failed score exits 1.\n",
           out);
 }
@@ -344,31 +350,416 @@ static int take_flag(int argc, char **argv, int *i, long *dest, long lo, long hi
     return 0;
 }
 
+#define MOTIF_KEEP 0.98
+#define MOTIF_BEAT 0.08
+
+static const char *motif_name[4] = {
+    "nested_opposing_triangles",
+    "nested_square_diamond",
+    "nested_pentagon_halfstep",
+    "outer_triangle_square"
+};
+
+static double grid_frame_mass(const struct grid *g, int sample)
+{
+    double e = 0.0;
+    for (int a = 0; a < CELLS; a++)
+        for (int b = a + 1; b < CELLS; b++) {
+            size_t ab = ((size_t)sample * CELLS + (size_t)a) * CELLS + (size_t)b;
+            e += scene_layers_pair_weight(a, b) * (g->raw[ab] / 255.0);
+        }
+    return e;
+}
+
+static double motif_gate(double pos, const double *fold, const double *orient)
+{
+    struct scene_layers_motif m;
+    double gate;
+    scene_layers_motif_at(pos, fold, orient, &m);
+    gate = m.triangle;
+    if (m.square > gate) gate = m.square;
+    if (m.pentagon > gate) gate = m.pentagon;
+    if (m.compound > gate) gate = m.compound;
+    if (gate < 0) gate = 0;
+    if (gate > 1) gate = 1;
+    return gate;
+}
+
+static double grid_between(const struct grid *g, const double *fold, const double *orient)
+{
+    double sum = 0.0;
+    for (int s = 0; s < g->samples; s++)
+        sum += grid_frame_mass(g, s) * (1.0 - motif_gate(g->pos[s], fold, orient));
+    return sum;
+}
+
+static void motif_means(const int *frames, int count, const double *fold, const double *orient,
+                        double mean[4], double *sum_mean)
+{
+    double acc[4] = {0, 0, 0, 0};
+    for (int i = 0; i < count; i++) {
+        struct scene_layers_motif m;
+        double pos = (double)frames[i] / (double)LOOP_FRAMES;
+        scene_layers_motif_at(pos, fold, orient, &m);
+        acc[0] += m.triangle;
+        acc[1] += m.square;
+        acc[2] += m.pentagon;
+        acc[3] += m.compound;
+    }
+    for (int k = 0; k < 4; k++) mean[k] = count ? acc[k] / (double)count : 0;
+    *sum_mean = mean[0] + mean[1] + mean[2] + mean[3];
+}
+
+static double even_motif(const double *fold, const double *orient)
+{
+    int frames[LOOP_FRAMES / 2];
+    double mean[4], sum;
+    for (int i = 0; i < LOOP_FRAMES / 2; i++) frames[i] = i * 2;
+    motif_means(frames, LOOP_FRAMES / 2, fold, orient, mean, &sum);
+    return sum;
+}
+
+/* Analytic half-step / separation score on the even frames. Raster is not used. */
+static int motif_descent(int passes, int lattice, const struct knob *knobs, int nknobs,
+                         const int *order, int *values, int *evaluations)
+{
+    double fold[CELLS], orient[CELLS];
+    for (int pass = 0; pass < passes; pass++) {
+        fprintf(stderr, "choreograph: motif pass %d/%d\n", pass + 1, passes);
+        for (int oi = 0; oi < nknobs; oi++) {
+            int k = order[oi];
+            int current = values[k];
+            int best = current;
+            double best_score;
+            pose_from_steps(knobs, nknobs, values, lattice, fold, orient);
+            best_score = even_motif(fold, orient);
+            (*evaluations)++;
+            for (int step = 0; step < lattice; step++) {
+                double score;
+                if (step == current) continue;
+                values[k] = step;
+                pose_from_steps(knobs, nknobs, values, lattice, fold, orient);
+                score = even_motif(fold, orient);
+                (*evaluations)++;
+                if (score > best_score) { best_score = score; best = step; }
+            }
+            values[k] = best;
+        }
+    }
+    return 0;
+}
+
+static void dwell_of(const double *q, int n, double thresh, int *nruns, int *longest, int *mid)
+{
+    int runs = 0, best = 0, at = 0, i = 0;
+    while (i < n) {
+        int start, len;
+        if (q[i] <= thresh) { i++; continue; }
+        start = i;
+        len = 0;
+        while (i < n && q[i] > thresh) { len++; i++; }
+        runs++;
+        if (len > best) { best = len; at = start + len / 2; }
+    }
+    if (n > 1 && q[0] > thresh && q[n - 1] > thresh) {
+        int head = 0, tail = 0, j = n - 1, len;
+        while (head < n && q[head] > thresh) head++;
+        while (j >= 0 && q[j] > thresh) { tail++; j--; }
+        if (head + tail < n) {
+            runs--;
+            len = head + tail;
+            if (len > best) { best = len; at = (n - tail + len / 2) % n; }
+        }
+    }
+    *nruns = runs;
+    *longest = best;
+    *mid = at;
+}
+
+static int motif_search(int size, int samples, int confirm_size, int confirm_samples,
+                        int passes, int steps, long seed)
+{
+    struct knob knobs[MAX_KNOBS];
+    int nknobs = build_knobs(knobs);
+    int order[MAX_KNOBS], zeros[MAX_KNOBS] = {0}, stagger[MAX_KNOBS];
+    int chosen[MAX_KNOBS], raw[MAX_KNOBS];
+    uint64_t state = (uint64_t)seed;
+    clock_t t0 = clock();
+    int evaluations = 0, refine_evaluations = 0;
+    double fold[CELLS], orient[CELLS];
+    double raw_motif, chosen_motif, keep;
+    struct grid pile, confirm;
+    int pile_frames[LOOP_FRAMES], confirm_frames[LOOP_FRAMES];
+    double base_between, phases_fold[CELLS], phases_orient[CELLS];
+    const char *use_name;
+    int use_steps_arr[MAX_KNOBS];
+    int improved = 0, tradeoff = 0, dwell_ok = 1;
+    double cpu;
+
+    for (int i = 0; i < nknobs; i++) order[i] = i;
+    shuffle(order, nknobs, &state);
+    for (int i = 0; i < nknobs; i++) stagger[i] = (int)(mix(&state) % (uint64_t)steps);
+    fprintf(stderr, "choreograph: motif start 1/2\n");
+    motif_descent(passes, steps, knobs, nknobs, order, zeros, &evaluations);
+    fprintf(stderr, "choreograph: motif start 2/2\n");
+    motif_descent(passes, steps, knobs, nknobs, order, stagger, &evaluations);
+    pose_from_steps(knobs, nknobs, zeros, steps, fold, orient);
+    raw_motif = even_motif(fold, orient);
+    pose_from_steps(knobs, nknobs, stagger, steps, fold, orient);
+    chosen_motif = even_motif(fold, orient);
+    {
+        int take_raw = raw_motif > chosen_motif || raw_motif == chosen_motif;
+        if (raw_motif == chosen_motif)
+            for (int i = 0; i < nknobs; i++) {
+                if (zeros[i] == stagger[i]) continue;
+                take_raw = zeros[i] < stagger[i];
+                break;
+            }
+        if (take_raw) {
+            memcpy(raw, zeros, sizeof(int) * (size_t)nknobs);
+            chosen_motif = raw_motif;
+        } else memcpy(raw, stagger, sizeof(int) * (size_t)nknobs);
+    }
+    memcpy(chosen, raw, sizeof(int) * (size_t)nknobs);
+
+    frames_of(pile_frames, samples, 0);
+    if (grid_open(&pile, size, pile_frames, samples) < 0) return -1;
+    pose_from_steps(knobs, nknobs, chosen, steps, fold, orient);
+    if (grid_fill(&pile, fold, orient) < 0) { grid_close(&pile); return -1; }
+    keep = chosen_motif * MOTIF_KEEP;
+    fprintf(stderr, "choreograph: pile refinement\n");
+    for (int oi = 0; oi < nknobs; oi++) {
+        int k = order[oi];
+        int current = chosen[k];
+        int best = current;
+        int painted = current;
+        double best_between;
+        pose_from_steps(knobs, nknobs, chosen, steps, fold, orient);
+        best_between = grid_between(&pile, fold, orient);
+        for (int step = 0; step < steps; step++) {
+            double score, between;
+            if (step == current) continue;
+            chosen[k] = step;
+            pose_from_steps(knobs, nknobs, chosen, steps, fold, orient);
+            if (grid_retouch(&pile, knobs[k].cell, fold, orient) < 0) {
+                grid_close(&pile); return -1;
+            }
+            painted = step;
+            refine_evaluations++;
+            score = even_motif(fold, orient);
+            if (score < keep) continue;
+            between = grid_between(&pile, fold, orient);
+            if (between < best_between) { best_between = between; best = step; }
+        }
+        chosen[k] = best;
+        if (painted != best) {
+            pose_from_steps(knobs, nknobs, chosen, steps, fold, orient);
+            if (grid_retouch(&pile, knobs[k].cell, fold, orient) < 0) {
+                grid_close(&pile); return -1;
+            }
+        }
+    }
+    grid_close(&pile);
+
+    if (confirm_samples == LOOP_FRAMES) {
+        for (int i = 0; i < LOOP_FRAMES; i++) confirm_frames[i] = i;
+    } else frames_of(confirm_frames, confirm_samples, 1);
+    if (grid_open(&confirm, confirm_size, confirm_frames, confirm_samples) < 0) return -1;
+
+    {
+        int even[LOOP_FRAMES / 2], odd[LOOP_FRAMES / 2];
+        double zero_fold[CELLS] = {0}, zero_orient[CELLS] = {0};
+        const char *names[3] = { "baseline", "phases", "candidate" };
+        double folds[3][CELLS], orients[3][CELLS];
+        int cand_ok_dwell = 1;
+        double base_sum = 0, phase_sum = 0, cand_sum = 0;
+        double pose_mass[3] = {0, 0, 0};
+        scene_layers_phases_offsets(phases_fold, phases_orient);
+        pose_from_steps(knobs, nknobs, chosen, steps, fold, orient);
+        memcpy(folds[0], zero_fold, sizeof zero_fold);
+        memcpy(orients[0], zero_orient, sizeof zero_orient);
+        memcpy(folds[1], phases_fold, sizeof phases_fold);
+        memcpy(orients[1], phases_orient, sizeof phases_orient);
+        memcpy(folds[2], fold, sizeof fold);
+        memcpy(orients[2], orient, sizeof orient);
+        for (int i = 0; i < LOOP_FRAMES / 2; i++) { even[i] = i * 2; odd[i] = i * 2 + 1; }
+        printf("seed %ld\n", seed);
+        printf("loop_frames %d\n", LOOP_FRAMES);
+        printf("lattice %d\n", steps);
+        printf("passes %d\n", passes);
+        printf("search_size %d\n", size);
+        printf("search_samples %d\n", samples);
+        printf("confirm_size %d\n", confirm_size);
+        printf("confirm_samples %d\n", confirm_samples);
+        printf("evaluations %d\n", evaluations);
+        printf("refine_evaluations %d\n", refine_evaluations);
+        printf("objective motif_then_between_pile\n");
+        printf("motif_keep %.2f\n", MOTIF_KEEP);
+        printf("exact_hexagram no\n");
+        printf("exact_octagram no\n");
+        printf("exact_pentagram no\n");
+        printf("exact_vesica no\n");
+        printf("exact_golden_ratio no\n");
+        printf("circle_radii 1 0.5 0.25 0.125\n");
+        printf("circle_centers 0\n");
+        printf("radius_ratio 2\n");
+        for (int p = 0; p < 3; p++) {
+            double mean_even[4], mean_odd[4], mean_all[4], sum_even, sum_odd;
+            double mass = 0, coincidence = 0, between;
+            double series[4][LOOP_FRAMES];
+            motif_means(even, LOOP_FRAMES / 2, folds[p], orients[p], mean_even, &sum_even);
+            motif_means(odd, LOOP_FRAMES / 2, folds[p], orients[p], mean_odd, &sum_odd);
+            if (grid_fill(&confirm, folds[p], orients[p]) < 0) {
+                grid_close(&confirm); return -1;
+            }
+            grid_score(&confirm, &coincidence, &mass);
+            between = grid_between(&confirm, folds[p], orients[p]);
+            pose_mass[p] = mass;
+            printf("pose %s even_motif %.17g\n", names[p], sum_even);
+            printf("pose %s odd_motif %.17g\n", names[p], sum_odd);
+            printf("pose %s confirm_mass %.17g\n", names[p], mass);
+            printf("pose %s confirm_score %.17g\n", names[p], coincidence);
+            printf("pose %s between_mass %.17g\n", names[p], between);
+            for (int term = 0; term < 4; term++) {
+                int runs = 0, longest = 0, mid = 0;
+                for (int f = 0; f < confirm_samples; f++) {
+                    struct scene_layers_motif m;
+                    double pos = (double)confirm_frames[f] / (double)LOOP_FRAMES;
+                    scene_layers_motif_at(pos, folds[p], orients[p], &m);
+                    series[term][f] = term == 0 ? m.triangle : term == 1 ? m.square
+                                    : term == 2 ? m.pentagon : m.compound;
+                }
+                dwell_of(series[term], confirm_samples, 0.50, &runs, &longest, &mid);
+                {
+                    double acc = 0;
+                    for (int f = 0; f < confirm_samples; f++) acc += series[term][f];
+                    mean_all[term] = acc / (double)confirm_samples;
+                }
+                printf("pose %s %s_mean %.17g\n", names[p], motif_name[term], mean_all[term]);
+                printf("pose %s %s_runs %d\n", names[p], motif_name[term], runs);
+                printf("pose %s %s_longest %d\n", names[p], motif_name[term], longest);
+            }
+            if (p == 0) base_sum = sum_odd;
+            if (p == 1) phase_sum = sum_odd;
+            if (p == 2) {
+                cand_sum = sum_odd;
+                base_between = 0; /* set below from printed baseline; recompute */
+                for (int term = 0; term < 3; term++) {
+                    int runs = 0, longest = 0, mid = 0;
+                    dwell_of(series[term], confirm_samples, 0.50, &runs, &longest, &mid);
+                    /* One solid dwell can be the whole recurrence: the mirrored
+                     * face-on later in the turn need not repeat the pointing.
+                     * The loop brings that dwell back. A spike under 6 frames
+                     * does not count. */
+                    if (runs < 1 || longest < 6 || mean_all[term] < 0.025) cand_ok_dwell = 0;
+                    if (mean_even[term] > 0.02 && mean_odd[term] < 0.5 * mean_even[term])
+                        cand_ok_dwell = 0;
+                }
+            }
+        }
+        /* Recompute baseline between for the tradeoff flag. */
+        if (grid_fill(&confirm, folds[0], orients[0]) < 0) {
+            grid_close(&confirm); return -1;
+        }
+        base_between = grid_between(&confirm, folds[0], orients[0]);
+        if (grid_fill(&confirm, folds[2], orients[2]) < 0) {
+            grid_close(&confirm); return -1;
+        }
+        {
+            double cand_between = grid_between(&confirm, folds[2], orients[2]);
+            tradeoff = cand_between > base_between * 1.02;
+            printf("compete_with_phases %s\n", pose_mass[2] > pose_mass[1] ? "yes" : "no");
+            improved = cand_ok_dwell
+                && cand_sum > base_sum + MOTIF_BEAT
+                && cand_sum > phase_sum + MOTIF_BEAT;
+            dwell_ok = cand_ok_dwell;
+        }
+        use_name = "candidate";
+        memcpy(use_steps_arr, chosen, sizeof(int) * (size_t)nknobs);
+        for (int term = 0; term < 4; term++) {
+            int runs = 0, longest = 0, mid = 0;
+            double series[LOOP_FRAMES];
+            double q, fa, fb, off, target;
+            int cross, contained;
+            int frame;
+            for (int f = 0; f < confirm_samples; f++) {
+                struct scene_layers_motif m;
+                double pos = (double)confirm_frames[f] / (double)LOOP_FRAMES;
+                scene_layers_motif_at(pos, folds[2], orients[2], &m);
+                series[f] = term == 0 ? m.triangle : term == 1 ? m.square
+                          : term == 2 ? m.pentagon : m.compound;
+            }
+            dwell_of(series, confirm_samples, 0.50, &runs, &longest, &mid);
+            frame = confirm_frames[mid];
+            scene_layers_motif_term(term, (double)frame / (double)LOOP_FRAMES,
+                                    folds[2], orients[2], &q, &fa, &fb, &off, &target,
+                                    &cross, &contained);
+            printf("moment %s frame %d time_s %.4f quality %.17g\n",
+                   motif_name[term], frame, frame / 20.0, q);
+            printf("moment %s face_a %.17g face_b %.17g offset_deg %.17g target_deg %.17g\n",
+                   motif_name[term], fa, fb, off, target);
+            printf("moment %s crossings %d contained %d\n", motif_name[term], cross, contained);
+        }
+        (void)use_name;
+        print_steps("candidate_fold_steps", knobs, nknobs, use_steps_arr, 0);
+        print_steps("candidate_orient_steps", knobs, nknobs, use_steps_arr, 1);
+        printf("dwell_ok %s\n", dwell_ok ? "yes" : "no");
+        printf("tradeoff %s\n", tradeoff ? "yes" : "no");
+        cpu = (double)(clock() - t0) / (double)CLOCKS_PER_SEC;
+        printf("cpu_s %.3f\n", cpu);
+        printf("improved %s\n", improved ? "yes" : "no");
+    }
+    grid_close(&confirm);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     long size = 128, samples = 60, dense_size = 192, dense_samples = 120;
     long confirm_size = 256, confirm_samples = 240, passes = 2, steps = 12;
     long seed = 20261108;
+    int objective = 0, setf = 0;
     const char *bad = "missing value";
     for (int i = 1; i < argc; i++) {
         const char *flag = argv[i];
         bad = flag;
         long *dest = NULL, lo = 0, hi = 0;
         if (!strcmp(flag, "-h") || !strcmp(flag, "--help")) { usage(stdout); return 0; }
-        if (!strcmp(flag, "-s")) { dest = &size; lo = 16; hi = 512; }
-        else if (!strcmp(flag, "-n")) { dest = &samples; lo = 2; hi = LOOP_FRAMES; }
+        if (!strcmp(flag, "--objective")) {
+            if (++i == argc) goto misuse;
+            bad = argv[i];
+            if (!strcmp(argv[i], "overlap")) objective = 0;
+            else if (!strcmp(argv[i], "motif")) objective = 1;
+            else goto misuse;
+            continue;
+        }
+        if (!strcmp(flag, "-s")) { dest = &size; lo = 16; hi = 512; setf |= 1; }
+        else if (!strcmp(flag, "-n")) { dest = &samples; lo = 2; hi = LOOP_FRAMES; setf |= 2; }
         else if (!strcmp(flag, "--dense-size")) { dest = &dense_size; lo = 16; hi = 512; }
         else if (!strcmp(flag, "--dense-samples")) {
             dest = &dense_samples; lo = 2; hi = LOOP_FRAMES;
         } else if (!strcmp(flag, "--confirm-size")) {
-            dest = &confirm_size; lo = 16; hi = 512;
+            dest = &confirm_size; lo = 16; hi = 512; setf |= 4;
         } else if (!strcmp(flag, "--confirm-samples")) {
-            dest = &confirm_samples; lo = 2; hi = LOOP_FRAMES;
-        } else if (!strcmp(flag, "--passes")) { dest = &passes; lo = 1; hi = 4; }
-        else if (!strcmp(flag, "--steps")) { dest = &steps; lo = 2; hi = 24; }
-        else if (!strcmp(flag, "--seed")) { dest = &seed; lo = 0; hi = 2147483647L; }
+            dest = &confirm_samples; lo = 2; hi = LOOP_FRAMES; setf |= 8;
+        } else if (!strcmp(flag, "--passes")) { dest = &passes; lo = 1; hi = 4; setf |= 16; }
+        else if (!strcmp(flag, "--steps")) { dest = &steps; lo = 2; hi = 120; setf |= 32; }
+        else if (!strcmp(flag, "--seed")) { dest = &seed; lo = 0; hi = 2147483647L; setf |= 64; }
         else goto misuse;
         if (take_flag(argc, argv, &i, dest, lo, hi, &bad) < 0) goto misuse;
+    }
+    if (objective == 1) {
+        if (!(setf & 1)) size = 96;
+        if (!(setf & 2)) samples = 24;
+        if (!(setf & 4)) confirm_size = 160;
+        if (!(setf & 8)) confirm_samples = 240;
+        if (!(setf & 16)) passes = 2;
+        if (!(setf & 32)) steps = 120;
+        if (!(setf & 64)) seed = 20261109;
+        if (motif_search((int)size, (int)samples, (int)confirm_size, (int)confirm_samples,
+                         (int)passes, (int)steps, seed) < 0)
+            goto score_failed;
+        return 0;
     }
 
     struct knob knobs[MAX_KNOBS];

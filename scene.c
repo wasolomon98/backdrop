@@ -709,14 +709,221 @@ static const int phases_orient_twelfths[16] = {
     0, 2, 2, 0, 0, 0, 0, 7, 0, 1, 0, 0, 0, 0, 1, 11
 };
 
-int scene_draw_avatar_phases(sigl_canvas *canvas, long frame_no, long period_frames)
+void scene_layers_phases_offsets(double fold[16], double orient[16])
 {
-    double fold[16], orient[16];
     for (int i = 0; i < 16; i++) {
         fold[i] = (double)phases_fold_twelfths[i] / 12.0;
         orient[i] = (double)phases_orient_twelfths[i] / 12.0;
     }
+}
+
+int scene_draw_avatar_phases(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    double fold[16], orient[16];
+    scene_layers_phases_offsets(fold, orient);
     return layers_draw(canvas, frame_no, period_frames, fold, orient);
+}
+
+/* Sixtieths of a turn from choreograph --objective motif, seed 20261109.
+ * The phase-only twelfths above are a different pose and stay as they are. */
+static const int motifs_fold_steps[16] = {
+    0, 105, 43, 24, 30, 10, 10, 30, 25, 30, 0, 7, 0, 19, 82, 16
+};
+static const int motifs_orient_steps[16] = {
+    0, 5, 0, 0, 0, 0, 0, 18, 0, 15, 0, 0, 0, 0, 15, 42
+};
+
+void scene_layers_motifs_offsets(double fold[16], double orient[16])
+{
+    for (int i = 0; i < 16; i++) {
+        fold[i] = (double)motifs_fold_steps[i] / 120.0;
+        orient[i] = (double)motifs_orient_steps[i] / 120.0;
+    }
+}
+
+int scene_draw_avatar_motifs(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    double fold[16], orient[16];
+    scene_layers_motifs_offsets(fold, orient);
+    return layers_draw(canvas, frame_no, period_frames, fold, orient);
+}
+
+/* Nested folding pairs, then the outer same-circle triangle and square.
+ * Cells are depth-major, shape order circle, triangle, square, pentagon. */
+static const int motif_cell[4][2] = {
+    { 1, 9 }, { 2, 14 }, { 7, 15 }, { 1, 2 }
+};
+
+static double wrap_period(double a, double period)
+{
+    double x = fmod(a, period);
+    if (x < 0) x += period;
+    return x;
+}
+
+static double wrap_pi(double a)
+{
+    return wrap_period(a + SCENE_PI, SCENE_TAU) - SCENE_PI;
+}
+
+static void motif_points(int cell, double pos, const double *fold_phase,
+                         const double *orient_phase, struct avatar_ring_point *pts,
+                         double *radius, double *face)
+{
+    int level = cell / SHAPE_COUNT, shape = cell % SHAPE_COUNT;
+    int n = sides[shape];
+    double angle = layers_cell_angle(level, shape, pos, fold_phase);
+    double orient = layers_cell_orient(level, shape, orient_phase);
+    enum layers_rotation axis = layers_axis[level][shape];
+    *radius = 1.0 / (double)(1 << level);
+    *face = layers_folding(axis) ? fabs(cos(angle)) : 1.0;
+    for (int i = 0; i < n; i++) {
+        double theta = SCENE_PI / 2 + SCENE_TAU * i / n + orient;
+        pts[i] = layers_project((*radius) * cos(theta), (*radius) * sin(theta), axis, angle);
+    }
+}
+
+/* Screen pointing modulo one symmetry step. A mirror still lands on a vertex
+ * of the same regular polygon, so the step is read from the vertex angles and
+ * not from their original indices. 0 when any vertex has collapsed. */
+static int motif_base(const struct avatar_ring_point *pts, int n, double radius, double *base)
+{
+    double step = SCENE_TAU / n;
+    double sx = 0, sy = 0;
+    double limit = 0.70 * radius;
+    for (int i = 0; i < n; i++) {
+        double a;
+        if (hypot(pts[i].x, pts[i].y) < limit) return 0;
+        a = atan2(pts[i].y, pts[i].x);
+        sx += cos(n * a);
+        sy += sin(n * a);
+    }
+    *base = wrap_period(atan2(sy, sx) / n, step);
+    return 1;
+}
+
+static double half_step_quality(double base_a, double base_b, int n)
+{
+    double step = SCENE_TAU / n;
+    double delta = wrap_period(base_a - base_b, step);
+    double err = fabs(delta - step * 0.5);
+    double tol = step * 0.25;
+    if (err >= tol) return 0;
+    return 1.0 - err / tol;
+}
+
+static int segments_cross(double ax, double ay, double bx, double by,
+                          double cx, double cy, double dx, double dy)
+{
+    double abx = bx - ax, aby = by - ay, acx = cx - ax, acy = cy - ay;
+    double adx = dx - ax, ady = dy - ay, cax = ax - cx, cay = ay - cy;
+    double cdx = dx - cx, cdy = dy - cy, cbx = bx - cx, cby = by - cy;
+    double d1 = acx * aby - acy * abx;
+    double d2 = adx * aby - ady * abx;
+    double d3 = cax * cdy - cay * cdx;
+    double d4 = cbx * cdy - cby * cdx;
+    return (d1 > 0) != (d2 > 0) && (d3 > 0) != (d4 > 0);
+}
+
+static int edge_crossings(const struct avatar_ring_point *a, int na,
+                          const struct avatar_ring_point *b, int nb)
+{
+    int n = 0;
+    for (int i = 0; i < na; i++)
+        for (int j = 0; j < nb; j++)
+            n += segments_cross(a[i].x, a[i].y, a[(i + 1) % na].x, a[(i + 1) % na].y,
+                                b[j].x, b[j].y, b[(j + 1) % nb].x, b[(j + 1) % nb].y);
+    return n;
+}
+
+static int motif_contained(int cell_a, int cell_b)
+{
+    int level_a = cell_a / SHAPE_COUNT, level_b = cell_b / SHAPE_COUNT;
+    int shape = cell_a % SHAPE_COUNT;
+    if (shape != cell_b % SHAPE_COUNT) return 0;
+    double ra = 1.0 / (double)(1 << level_a);
+    double rb = 1.0 / (double)(1 << level_b);
+    double big = ra > rb ? ra : rb;
+    double small = ra > rb ? rb : ra;
+    return small < big * cos(SCENE_PI / sides[shape]) - 1e-12;
+}
+
+static double compound_sep(const struct avatar_ring_point *a, int na,
+                           const struct avatar_ring_point *b, int nb, double *sep)
+{
+    double min_sep = SCENE_PI;
+    for (int i = 0; i < na; i++) {
+        double ai = atan2(a[i].y, a[i].x);
+        for (int j = 0; j < nb; j++) {
+            double d = fabs(wrap_pi(ai - atan2(b[j].y, b[j].x)));
+            if (d < min_sep) min_sep = d;
+        }
+    }
+    *sep = min_sep;
+    double sat = 12.0 * SCENE_PI / 180.0;
+    if (min_sep >= sat) return 1;
+    return min_sep / sat;
+}
+
+void scene_layers_motif_term(int term, double loop_pos, const double fold_phase[16],
+                             const double orient[16], double *quality, double *face_a,
+                             double *face_b, double *offset_deg, double *target_deg,
+                             int *crossings, int *contained)
+{
+    assert(term >= 0 && term < 4);
+    assert(loop_pos >= 0.0 && loop_pos < 1.0);
+    int ca = motif_cell[term][0], cb = motif_cell[term][1];
+    int shape = ca % SHAPE_COUNT;
+    int na = sides[shape], nb = sides[cb % SHAPE_COUNT];
+    struct avatar_ring_point pa[5], pb[5];
+    double ra, rb, fa, fb;
+    motif_points(ca, loop_pos, fold_phase, orient, pa, &ra, &fa);
+    motif_points(cb, loop_pos, fold_phase, orient, pb, &rb, &fb);
+    double open = fa * fa * fa * fa * fb * fb * fb * fb;
+    int hold = motif_contained(ca, cb);
+    double base_a = 0, base_b = 0, q = 0, off = 0, target = 0;
+    int cross = -1;
+    int open_a = motif_base(pa, na, ra, &base_a);
+    int open_b = motif_base(pb, nb, rb, &base_b);
+    if (term < 3) {
+        target = 180.0 / na;
+        if (open_a && open_b) {
+            double step = SCENE_TAU / na;
+            off = wrap_period(base_a - base_b, step) * 180.0 / SCENE_PI;
+            q = open * half_step_quality(base_a, base_b, na);
+            cross = edge_crossings(pa, na, pb, nb);
+        }
+    } else {
+        target = 12;
+        if (open_a && open_b) {
+            double sep = 0;
+            q = open * compound_sep(pa, na, pb, nb, &sep);
+            off = sep * 180.0 / SCENE_PI;
+            cross = edge_crossings(pa, na, pb, nb);
+        }
+    }
+    if (quality) *quality = q;
+    if (face_a) *face_a = fa;
+    if (face_b) *face_b = fb;
+    if (offset_deg) *offset_deg = off;
+    if (target_deg) *target_deg = target;
+    if (crossings) *crossings = cross;
+    if (contained) *contained = hold;
+}
+
+void scene_layers_motif_at(double loop_pos, const double fold_phase[16],
+                           const double orient[16], struct scene_layers_motif *out)
+{
+    double q = 0;
+    assert(out);
+    scene_layers_motif_term(0, loop_pos, fold_phase, orient, &q, NULL, NULL, NULL, NULL, NULL, NULL);
+    out->triangle = q;
+    scene_layers_motif_term(1, loop_pos, fold_phase, orient, &q, NULL, NULL, NULL, NULL, NULL, NULL);
+    out->square = q;
+    scene_layers_motif_term(2, loop_pos, fold_phase, orient, &q, NULL, NULL, NULL, NULL, NULL, NULL);
+    out->pentagon = q;
+    scene_layers_motif_term(3, loop_pos, fold_phase, orient, &q, NULL, NULL, NULL, NULL, NULL, NULL);
+    out->compound = q;
 }
 
 int scene_layers_cell_folds(int cell)
@@ -1563,6 +1770,94 @@ int main(void)
         CHECK(!same(a, b));
         sigl_canvas_free(a);
         sigl_canvas_free(b);
+    }
+
+    /* Motif detector: aligned open polygons are not the half-step poses.
+     * A hand-set orient is. Nested pairs are contained, so they are not stars. */
+    {
+        struct scene_layers_motif aligned, opposed;
+        double fold[16] = {0}, orient[16] = {0};
+        double q, fa, fb, off, target;
+        int cross, contained, best_cross = 0;
+        double best = 0;
+        scene_layers_motif_at(0, NULL, NULL, &aligned);
+        CHECK(aligned.triangle < 0.05 && aligned.square < 0.05);
+        CHECK(aligned.pentagon < 0.05 && aligned.compound < 0.05);
+        orient[9] = 1.0 / 6.0;
+        orient[14] = 45.0 / 360.0;
+        orient[15] = 36.0 / 360.0;
+        scene_layers_motif_at(0, fold, orient, &opposed);
+        CHECK(opposed.triangle > 0.95);
+        CHECK(opposed.square > 0.95);
+        CHECK(opposed.pentagon > 0.95);
+        scene_layers_motif_at(0.25, fold, orient, &aligned);
+        CHECK(aligned.triangle < 0.05);
+        scene_layers_motif_term(0, 0, fold, orient, &q, &fa, &fb, &off, &target,
+                                &cross, &contained);
+        CHECK(contained == 1 && cross == 0);
+        CHECK(fabs(target - 60) < 1e-9 && fabs(off - 60) < 0.05);
+        CHECK(fa > 0.99 && fb > 0.99);
+        scene_layers_motif_term(1, 0, fold, orient, &q, NULL, NULL, &off, &target,
+                                &cross, &contained);
+        CHECK(contained == 1 && cross == 0 && fabs(target - 45) < 1e-9);
+        scene_layers_motif_term(2, 0, fold, orient, &q, NULL, NULL, &off, &target,
+                                &cross, &contained);
+        CHECK(contained == 1 && cross == 0 && fabs(target - 36) < 1e-9);
+        for (int deg = 0; deg < 90; deg++) {
+            double trial = 0;
+            orient[2] = deg / 360.0;
+            scene_layers_motif_term(3, 0, fold, orient, &trial, NULL, NULL, NULL, NULL,
+                                    &cross, &contained);
+            CHECK(contained == 0);
+            if (trial > best) { best = trial; best_cross = cross; }
+        }
+        CHECK(best > 0.5 && best_cross > 0);
+        orient[2] = 0;
+        scene_layers_motif_term(3, 0, fold, orient, &q, NULL, NULL, NULL, NULL, &cross, NULL);
+        CHECK(q < 0.05);
+        {
+            double got_fold[16], got_orient[16];
+            sigl_canvas *pa = sigl_canvas_alloc(48, 48);
+            sigl_canvas *pb = sigl_canvas_alloc(48, 48);
+            CHECK(pa && pb);
+            scene_layers_phases_offsets(got_fold, got_orient);
+            CHECK(scene_draw_avatar_phases(pa, 4, 240) == 0);
+            CHECK(scene_draw_avatar_layers_phased(pb, 4, 240, got_fold, got_orient) == 0);
+            CHECK(same(pa, pb));
+            sigl_canvas_free(pa);
+            sigl_canvas_free(pb);
+        }
+        {
+            double fold[16], orient[16];
+            struct scene_layers_motif m;
+            double q, off;
+            int cross, contained;
+            sigl_canvas *ma = sigl_canvas_alloc(48, 48);
+            sigl_canvas *mb = sigl_canvas_alloc(48, 48);
+            CHECK(ma && mb);
+            scene_layers_motifs_offsets(fold, orient);
+            scene_layers_motif_at(77.0 / 240.0, fold, orient, &m);
+            CHECK(m.square > 0.99);
+            scene_layers_motif_at(47.0 / 240.0, fold, orient, &m);
+            CHECK(m.triangle > 0.80);
+            scene_layers_motif_at(21.0 / 240.0, fold, orient, &m);
+            CHECK(m.pentagon > 0.95);
+            scene_layers_motif_term(3, 12.0 / 240.0, fold, orient, &q, NULL, NULL, &off,
+                                    NULL, &cross, &contained);
+            CHECK(q > 0.80 && cross == 6 && contained == 0 && off > 12.0);
+            CHECK(scene_draw_avatar_motifs(ma, 0, 240) == 0);
+            CHECK(scene_draw_avatar_layers(mb, 0, 240) == 0);
+            CHECK(!same(ma, mb));
+            CHECK(scene_draw_avatar_phases(mb, 0, 240) == 0);
+            CHECK(!same(ma, mb));
+            CHECK(scene_draw_avatar_motifs(mb, 240, 240) == 0);
+            CHECK(same(ma, mb));
+            CHECK(scene_draw_avatar_motifs(ma, 7, 120) == 0);
+            CHECK(scene_draw_avatar_motifs(mb, 14, 240) == 0);
+            CHECK(same(ma, mb));
+            sigl_canvas_free(ma);
+            sigl_canvas_free(mb);
+        }
     }
 
     // Avatar: exact modulo closure, motion, square/odd-stride buffers, circle-safe crop.

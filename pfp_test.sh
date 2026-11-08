@@ -27,6 +27,8 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m rings -s 16 -o "$work/rings-default.gif"
 "$pfp" -m phases -s 128 -n 60 -d 5 -o "$work/phases.gif"
 "$pfp" -m phases -s 16 -o "$work/phases-default.gif"
+"$pfp" -m motifs -s 128 -n 60 -d 5 -o "$work/motifs.gif"
+"$pfp" -m motifs -s 16 -o "$work/motifs-default.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -83,7 +85,19 @@ pd=[diff(pf[i-1],pf[i]) for i in range(60)]
 assert 0<pd[0]<statistics.median(pd)*3
 phased=Image.open(p/'phases-default.gif')
 assert phased.n_frames==240 and phased.info['duration']==50 and phased.info['loop']==0
+motifs=Image.open(p/'motifs.gif')
+assert motifs.n_frames==60 and motifs.size==(128,128) and motifs.info['loop']==0
+mf=[]
+for i in range(60):
+    motifs.seek(i); motifs.load(); assert motifs.info['duration']==50
+    mf.append(motifs.convert('RGB'))
+assert mf[0].tobytes()!=lf[0].tobytes() and mf[0].tobytes()!=pf[0].tobytes()
+assert len({f.tobytes() for f in mf})>30
+md=[diff(mf[i-1],mf[i]) for i in range(60)]
+assert 0<md[0]<statistics.median(md)*3
+motif_default=Image.open(p/'motifs-default.gif')
+assert motif_default.n_frames==240 and motif_default.info['duration']==50 and motif_default.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
-print('pfp: CLI, deterministic GIF decode, both modes, phases, seam, odd stride PASS')
+print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')
 PYTEST
