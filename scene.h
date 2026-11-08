@@ -22,4 +22,9 @@
  * be any non-negative number. */
 void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long period_frames);
 
+/* Offline square avatar variant: fixed radii, original seed 0, complete symmetry loop.
+ * Square canvas >= 16 pixels; frame_no >= 0 and period_frames > 0.
+ * The caller owns the canvas. Never opens a surface or reads the live canvas. */
+void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames);
+
 #endif

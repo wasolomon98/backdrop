@@ -41,7 +41,7 @@ canvas_sample: canvas_sample.o
 %_test: %.c %.h $(OBJS) | $(SIGL)/libsigl.a
 	$(CC) $(CFLAGS) -D$(shell echo $* | tr a-z A-Z)_TEST $< $(filter-out $*.o,$(OBJS)) $(LDLIBS) -o $@
 
-test: $(TESTS) $(PROGRAMS) $(TOOLS)
+test: $(TESTS) $(PROGRAMS) $(TOOLS) pfp-test
 	@for t in $(TESTS); do printf '%s: ' $$t; ./$$t || exit 1; done
 	@sh test.sh
 
@@ -53,4 +53,22 @@ sanitize:
 	$(MAKE) clean
 
 clean:
-	rm -f $(OBJS) $(TESTS) $(PROGRAMS) $(TOOLS) backdrop.o p6png.o canvas_sample.o
+	rm -f $(OBJS) $(TESTS) $(PROGRAMS) $(TOOLS) backdrop.o p6png.o canvas_sample.o pfp pfp_sanitize_test
+
+# Offline export only; not installed or run by the desktop driver.
+pfp: pfp.c scene.o $(SIGL)/libsigl.a scene.h
+	$(CC) $(CFLAGS) -o $@ pfp.c scene.o $(LDLIBS)
+
+.PHONY: pfp-test
+pfp-test: pfp
+	sh pfp_test.sh
+
+# Compile the whole export path, including sigl, under ASan/UBSan without
+# replacing ordinary build products. Pillow remains a test-only dependency.
+PFP_SAN = -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer
+pfp_sanitize_test: pfp.c scene.c scene.h $(wildcard $(SIGL)/src/*.c) $(wildcard $(SIGL)/src/*.h) $(SIGL)/include/sigl.h
+	$(CC) $(CFLAGS) -g $(PFP_SAN) -o $@ pfp.c scene.c $(wildcard $(SIGL)/src/*.c) -lm
+
+.PHONY: pfp-sanitize-test
+pfp-sanitize-test: pfp_sanitize_test
+	PFP=./pfp_sanitize_test sh pfp_test.sh

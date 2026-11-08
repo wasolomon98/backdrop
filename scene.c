@@ -23,6 +23,7 @@
  * Angles in radians, counter-clockwise, as in the maths; the canvas has y down. */
 #include "scene.h"
 
+#include <assert.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -262,6 +263,34 @@ void scene_draw_frame(sigl_canvas *canvas, uint64_t seed, long frame_no, long pe
         draw_construction(&v, level, loop_pos, &p);
     for (int level = SCENE_LEVELS - 1; level >= 0; level--) draw_level(&v, level, loop_pos, &p);
     draw_vertices(&v, loop_pos, &p);
+}
+
+
+/* Design note (unreviewed by Solomon): keep all six original levels and colours.
+ * Fit the tangent square's circumcircle inside a four-pixel circular safe area;
+ * crop only the axes that extend beyond that area. No change to the desktop view. */
+void scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    assert(canvas && canvas->w == canvas->h && canvas->w >= 16);
+    assert(frame_no >= 0 && period_frames > 0);
+    struct phases p;
+    phases_from_seed(0, &p);
+    struct view v = view_of(canvas);
+    double safe = canvas->w / 2.0 - 4.0;
+    v.unit = canvas->w / 960.0;
+    v.radius = (safe - 2.0 - v.unit) / sqrt(2.0);
+    double loop_pos = loop_position(frame_no, period_frames);
+    draw_ground(canvas);
+    draw_axes_and_dial(&v, loop_pos);
+    for (int level = 0; level < CONSTRUCTION_LEVELS; level++)
+        draw_construction(&v, level, loop_pos, &p);
+    for (int level = SCENE_LEVELS - 1; level >= 0; level--)
+        draw_level(&v, level, loop_pos, &p);
+    draw_vertices(&v, loop_pos, &p);
+    for (int y = 0; y < canvas->h; y++)
+        for (int x = 0; x < canvas->w; x++)
+            if (hypot(x + 0.5 - v.cx, y + 0.5 - v.cy) > safe)
+                *sigl_px(canvas, x, y) = GRAPHITE_BG;
 }
 
 #ifdef SCENE_TEST
@@ -759,6 +788,24 @@ int main(void)
     }
 
     sigl_canvas *f0 = frame(W, H, 0, 0, P);
+
+    // Avatar: exact modulo closure, motion, square/odd-stride buffers, circle-safe crop.
+    {
+        sigl_canvas *av = sigl_canvas_alloc(129, 129);
+        sigl_canvas *end = sigl_canvas_alloc(129, 129);
+        CHECK(av && end);
+        scene_draw_avatar(av, 0, 60);
+        scene_draw_avatar(end, 60, 60);
+        CHECK(same(av, end));
+        scene_draw_avatar(end, 1, 60);
+        CHECK(!same(av, end));
+        for (int y = 0; y < av->h; y++)
+            for (int x = 0; x < av->w; x++)
+                if (hypot(x + 0.5 - 64.5, y + 0.5 - 64.5) > 60.5)
+                    CHECK(*sigl_px(av, x, y) == GRAPHITE_BG);
+        sigl_canvas_free(av);
+        sigl_canvas_free(end);
+    }
 
     // determinism: the same seed and frame draw the same bytes, however many other frames came
     // between

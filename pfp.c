@@ -1,0 +1,225 @@
+/* pfp.c -- offline backdrop canvas to an infinitely looping GIF89a.
+ * Provides: a small C99 CLI and bounded, fixed-nine-bit GIF LZW encoder.
+ * Units: size in pixels, delay in centiseconds, frames per symmetry period.
+ * Owns one sigl canvas, no display/surface/processes, no external runtime codecs.
+ * Design note (unreviewed by Solomon): palette and encoder stay private here.
+ */
+#include "scene.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PALETTE_SIZE 256
+#define HASH_SIZE 1024
+#define GIF_CLEAR 256
+#define GIF_END 257
+
+static void usage(FILE *out)
+{
+    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] -o OUTPUT.gif\n"
+          "  -s 16..16384 (default 128); -n 1..10000 (default 120)\n"
+          "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
+          "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
+}
+
+/* External values are quoted as one safe diagnostic record, including control bytes. */
+static void complaint(const char *value)
+{
+    fputs("pfp: invalid argument: ", stderr);
+    for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
+        if (*p < 32 || *p == 127 || *p == '\\') fprintf(stderr, "\\%03o", *p);
+        else fputc(*p, stderr);
+    }
+    fputc('\n', stderr);
+}
+
+static long number(const char *s, long lo, long hi)
+{
+    char *end;
+    long n;
+    if (!*s) return -1;
+    for (const char *p = s; *p; p++) if (*p < '0' || *p > '9') return -1;
+    errno = 0;
+    n = strtol(s, &end, 10);
+    return errno || *end || n < lo || n > hi ? -1 : n;
+}
+
+static void word(FILE *out, unsigned n)
+{
+    fputc((int)(n & 255), out);
+    fputc((int)((n >> 8) & 255), out);
+}
+
+/* Every byte in the global table has an exact, deterministic index. The cube
+ * preserves chromatic strokes; the gray ramp preserves fine AA on paper. */
+static void palette(unsigned char rgb[PALETTE_SIZE][3])
+{
+    for (int i = 0; i < 216; i++) {
+        rgb[i][0] = (unsigned char)((i / 36) * 51);
+        rgb[i][1] = (unsigned char)(((i / 6) % 6) * 51);
+        rgb[i][2] = (unsigned char)((i % 6) * 51);
+    }
+    for (int i = 0; i < 40; i++)
+        for (int c = 0; c < 3; c++) rgb[216 + i][c] = (unsigned char)((i * 250 + 19) / 39);
+}
+
+static unsigned index_of(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
+{
+    int r = (int)((pixel >> 16) & 255), g = (int)((pixel >> 8) & 255);
+    int b = (int)(pixel & 255);
+    unsigned cube = (unsigned)((r + 25) / 51 * 36 + (g + 25) / 51 * 6 + (b + 25) / 51);
+    int mean = (r + g + b + 1) / 3;
+    int gray = (mean * 39 + 125) / 250;
+    if (gray > 39) gray = 39;
+    unsigned ramp = (unsigned)(216 + gray);
+    int cr = r - rgb[cube][0], cg = g - rgb[cube][1], cb = b - rgb[cube][2];
+    int gr = r - rgb[ramp][0], gg = g - rgb[ramp][1], gb = b - rgb[ramp][2];
+    return gr * gr + gg * gg + gb * gb < cr * cr + cg * cg + cb * cb ? ramp : cube;
+}
+
+typedef struct {
+    FILE *out;                         // borrowed, caller closes
+    unsigned bits, count, used;
+    int failed;                       // sticky: no more encoding after a stream failure
+    unsigned char block[255];
+} bitstream;
+
+static void block_byte(bitstream *s, unsigned byte)
+{
+    if (s->failed) return;
+    s->block[s->used++] = (unsigned char)byte;
+    if (s->used == sizeof s->block) {
+        if (fputc((int)s->used, s->out) == EOF
+            || fwrite(s->block, 1, s->used, s->out) != s->used) s->failed = 1;
+        s->used = 0;
+    }
+}
+
+static void code(bitstream *s, unsigned value)
+{
+    if (s->failed) return;
+    s->bits |= value << s->count;
+    s->count += 9;
+    while (s->count >= 8) {
+        block_byte(s, s->bits & 255);
+        if (s->failed) return;
+        s->bits >>= 8;
+        s->count -= 8;
+    }
+}
+
+/* Reset at code 510, before either decoder or encoder reaches the ten-bit
+ * threshold. This is true dictionary LZW with bounded compression; it trades
+ * compression ratio for a small encoder with no variable-width boundary cases.
+ * Hash slots hold (prefix, next byte) => dictionary code, never pixel pointers. */
+static void image(FILE *out, const sigl_canvas *canvas, unsigned delay,
+                  unsigned char rgb[PALETTE_SIZE][3])
+{
+    int keys[HASH_SIZE], values[HASH_SIZE];
+    unsigned next = 258, prefix = 0;
+    int have_prefix = 0;
+    bitstream s = { .out = out };
+    for (int i = 0; i < HASH_SIZE; i++) keys[i] = -1;
+    fputs("\x21\xf9\x04\x04", out);   // keep full opaque frame until next replaces it
+    word(out, delay);
+    fputc(0, out); fputc(0, out);
+    fputc(0x2c, out);
+    word(out, 0); word(out, 0);
+    word(out, (unsigned)canvas->w); word(out, (unsigned)canvas->h);
+    fputc(0, out); fputc(8, out);       // global table, LZW minimum code size
+    if (ferror(out)) return;
+    code(&s, GIF_CLEAR);
+    for (int y = 0; y < canvas->h; y++) {
+        const uint32_t *row = sigl_px(canvas, 0, y);
+        for (int x = 0; x < canvas->w; x++) {
+            unsigned pixel = index_of(row[x], rgb);
+            if (!have_prefix) { prefix = pixel; have_prefix = 1; continue; }
+            int key = (int)(prefix * 256 + pixel);
+            unsigned slot = ((unsigned)key * 2654435761u) & (HASH_SIZE - 1);
+            while (keys[slot] >= 0 && keys[slot] != key) slot = (slot + 1) & (HASH_SIZE - 1);
+            if (keys[slot] == key) { prefix = (unsigned)values[slot]; continue; }
+            code(&s, prefix);
+            if (s.failed) return;
+            keys[slot] = key; values[slot] = (int)next++;
+            prefix = pixel;
+            if (next == 510) {
+                code(&s, GIF_CLEAR);
+                if (s.failed) return;
+                for (int i = 0; i < HASH_SIZE; i++) keys[i] = -1;
+                next = 258;
+            }
+        }
+    }
+    if (have_prefix) code(&s, prefix);
+    if (s.failed) return;
+    code(&s, GIF_END);
+    if (s.failed) return;
+    if (s.count) block_byte(&s, s.bits & 255);
+    if (s.failed) return;
+    if (s.used) {
+        if (fputc((int)s.used, out) == EOF
+            || fwrite(s.block, 1, s.used, out) != s.used) return;
+    }
+    fputc(0, out);
+}
+
+int main(int argc, char **argv)
+{
+    long size = 128, frames = 120, delay = 5;
+    const char *path = NULL;
+    unsigned char rgb[PALETTE_SIZE][3];
+    FILE *out;
+    sigl_canvas *canvas;
+    int failed;
+    const char *bad = "missing -o OUTPUT.gif";
+    for (int i = 1; i < argc; i++) {
+        const char *flag = argv[i];
+        bad = flag;
+        long *target = NULL, lo = 1, hi = 0;
+        if (!strcmp(flag, "-h") || !strcmp(flag, "--help")) { usage(stdout); return 0; }
+        if (!strcmp(flag, "-s")) { target = &size; lo = 16; hi = SIGL_SIDE_MAX; }
+        else if (!strcmp(flag, "-n")) { target = &frames; hi = 10000; }
+        else if (!strcmp(flag, "-d")) { target = &delay; hi = 65535; }
+        else if (strcmp(flag, "-o")) goto misuse;
+        if (++i == argc) goto misuse;
+        bad = argv[i];
+        if (target) {
+            long value = number(argv[i], lo, hi);
+            if (value < 0) goto misuse;
+            *target = value;
+        } else {
+            if (!*argv[i]) goto misuse;
+            path = argv[i];
+        }
+    }
+    if (!path) { bad = "missing -o OUTPUT.gif"; goto misuse; }
+    canvas = sigl_canvas_alloc((int)size, (int)size);
+    if (!canvas) { fputs("pfp: canvas allocation failed\n", stderr); return 1; }
+    out = fopen(path, "wb");
+    if (!out) {
+        fputs("pfp: cannot open output\n", stderr);
+        sigl_canvas_free(canvas); return 1;
+    }
+    palette(rgb);
+    fwrite("GIF89a", 1, 6, out);
+    word(out, (unsigned)size); word(out, (unsigned)size);
+    fputc(0xf7, out); fputc(255, out); fputc(0, out);
+    fwrite(rgb, 1, sizeof rgb, out);
+    fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
+    for (long frame = 0; frame < frames && !ferror(out); frame++) {
+        scene_draw_avatar(canvas, frame, frames);
+        image(out, canvas, (unsigned)delay, rgb);
+    }
+    if (!ferror(out)) fputc(0x3b, out);
+    failed = ferror(out);
+    if (fclose(out)) failed = 1;
+    sigl_canvas_free(canvas);
+    if (failed) { fputs("pfp: output write failed (file may be partial)\n", stderr); return 1; }
+    return 0;
+misuse:
+    complaint(bad);
+    usage(stderr);
+    return 1;
+}

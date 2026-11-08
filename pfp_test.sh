@@ -1,0 +1,49 @@
+#!/bin/sh
+# pfp_test.sh -- offline encoder/CLI sheet; Pillow is a test-only dependency.
+set -eu
+unset DISPLAY WAYLAND_DISPLAY
+pfp=${PFP:-./pfp}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+"$pfp" --help > "$work/help"
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-o' 'operand'; do
+    if "$pfp" $args > "$work/out" 2> "$work/err"; then
+        echo "FAIL accepted $args"; exit 1
+    fi
+    test ! -s "$work/out"
+    test -s "$work/err"
+done
+if "$pfp" -s 16 -n 1 -o "$work/missing/file.gif" 2> "$work/err"; then exit 1; fi
+if test -e /dev/full; then
+    if "$pfp" -s 16 -n 1 -o /dev/full 2> "$work/err"; then exit 1; fi
+fi
+"$pfp" -s 128 -n 60 -d 5 -o "$work/a.gif"
+"$pfp" -s 128 -n 60 -d 5 -o "$work/b.gif"
+cmp "$work/a.gif" "$work/b.gif"
+"$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
+python3 - "$work" <<'PYTEST'
+from PIL import Image, ImageChops, ImageStat
+from pathlib import Path
+import sys, statistics
+p=Path(sys.argv[1])
+im=Image.open(p/'a.gif')
+assert im.format=='GIF' and im.size==(128,128) and im.n_frames==60
+assert im.info['loop']==0
+frames=[]
+for i in range(im.n_frames):
+    im.seek(i); im.load()
+    assert im.info['duration']==50
+    frame=im.convert('RGB'); frames.append(frame)
+    for y in range(128):
+        for x in range(128):
+            if (x+.5-64)**2+(y+.5-64)**2 > (64-4)**2:
+                assert frame.getpixel((x,y))==(250,250,250)
+assert len({f.tobytes() for f in frames})>50
+# The seam is one regular step, not a duplicated terminal frame or a jump.
+def diff(a,b): return sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)
+deltas=[diff(frames[i-1],frames[i]) for i in range(60)]
+assert 0<deltas[0]<statistics.median(deltas)*2.5
+odd=Image.open(p/'odd.gif'); odd.load()
+assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
+print('pfp: CLI, deterministic GIF decode, 60 frames, timing, loop, circle, seam, odd stride PASS')
+PYTEST
