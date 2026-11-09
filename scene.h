@@ -95,6 +95,10 @@ int scene_draw_avatar_heart_tri(sigl_canvas *canvas, long frame_no, long period_
 /* heart-tri with a darker still triangle and a darker half-height eye. */
 int scene_draw_avatar_heart_pyramid(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* heart-pyramid, triangle inscribed in the middle ring and drawn behind
+ * every ring, with the inner triangle folding Y then X. */
+int scene_draw_avatar_heart_body(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */

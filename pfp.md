@@ -650,3 +650,28 @@ On white that is about grey 144 against the clockwise triangle's grey
 166. The half-height eye stays `#7070C7` and rises from alpha 0.16 to
 0.34. The L is unchanged and is still drawn after the eye. Design note,
 unreviewed.
+
+## Optional heart-body
+
+`-m heart-body` keeps heart-pyramid except for the still triangle, the
+eye, and the inner triangle's motion.
+
+The still triangle is inscribed in the middle ring. Its vertices use that
+ring's radius, apex up. An equilateral triangle's sides are then half as
+far from the centre, which is the innermost circle's radius, so the sides
+are tangent to that circle and the centre diamonds stay inside it. Stroke
+2.0 px, colour `#545454`, alpha 0.80. On white that is about grey 118,
+darker than the inner triangle's grey 166. It is drawn immediately after
+the ground and before every ring's back and front.
+
+The inner triangle no longer turns in the picture plane. Over the first
+half of the loop it folds once about Y, angle `-τ` times twice the loop
+position. Over the second half it folds once about X, angle `-τ` times
+twice the time since the halfway frame. That is the centre diamonds'
+sign, so the flat pose keeps the incoming half in front. Frame 0 and
+frame 60 are the flat upright triangle, where the axis changes. The
+stroke stays 4.5 px, `#909090`, alpha 0.80. Its back is painted with the
+middle ring's back and its front before that ring's front.
+
+The eye stays `#7070C7` at 1.5 px and rises from alpha 0.34 to 0.50.
+Design note, unreviewed.

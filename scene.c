@@ -549,6 +549,9 @@ static void draw_depth_guides(const struct view *v, double outer, double inner)
 static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
                             int level, double angle, double width, int flat_incoming,
                             int axis_x);
+static int triangle_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
+                              double radius, double angle, double width,
+                              int flat_incoming, int axis_x);
 
 /* heart-tri and heart-pyramid. Apex up, no turn. The side sits 4 px outside the inner
  * circle's 5 px stroke (both numbers are the 512 size, then scaled).
@@ -654,6 +657,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
     struct avatar_ring_mask square_masks[SCENE_LEVELS]={{0}};
     struct avatar_ring_mask gem = {0};
     struct avatar_ring_mask hoop = {0};
+    struct avatar_ring_mask trifold = {0};
     for(int level=0;level<SCENE_LEVELS;level++) {
         double radius=level ? level_radius(&v,level) : frame_radius;
         double ring_width=fmax(1.0,v.unit*(1.5-0.1*level))*1.4;
@@ -692,6 +696,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                     avatar_ring_mask_free(&square_masks[i]);
                 }
                 avatar_ring_mask_free(&hoop);
+                avatar_ring_mask_free(&trifold);
                 errno = saved;
                 return -1;
             }
@@ -709,6 +714,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                 }
                 avatar_ring_mask_free(&gem);
                 avatar_ring_mask_free(&hoop);
+                avatar_ring_mask_free(&trifold);
                 errno = saved;
                 return -1;
             }
@@ -724,6 +730,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                 }
                 avatar_ring_mask_free(&gem);
                 avatar_ring_mask_free(&hoop);
+                avatar_ring_mask_free(&trifold);
                 errno = saved;
                 return -1;
             }
@@ -737,13 +744,42 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                     }
                     avatar_ring_mask_free(&gem);
                     avatar_ring_mask_free(&hoop);
+                    avatar_ring_mask_free(&trifold);
                     errno = saved;
                     return -1;
                 }
             }
         }
     }
+    if (heart == 13) {
+        /* First half-loop is one full turn about Y, second half-loop one full
+         * turn about X. The sign matches the centre diamonds, so each handoff
+         * is the flat upright triangle. */
+        double sw = 4.5 * ((double)canvas->w / 512.0);
+        int axis_x = loop_pos <= 0.5 ? 0 : 1;
+        double span = loop_pos <= 0.5 ? loop_pos * 2.0 : (loop_pos - 0.5) * 2.0;
+        if (triangle_fold_mask(&trifold, &v, level_radius(&v, 1),
+                               -SCENE_TAU * span, sw, 1, axis_x) < 0) {
+            int saved = errno;
+            for (int i = 0; i < SCENE_LEVELS; i++) {
+                avatar_ring_mask_free(&masks[i]);
+                avatar_ring_mask_free(&square_masks[i]);
+            }
+            avatar_ring_mask_free(&gem);
+            avatar_ring_mask_free(&hoop);
+            avatar_ring_mask_free(&trifold);
+            errno = saved;
+            return -1;
+        }
+    }
     sigl_fill(canvas, ground);
+    if (heart == 13) {
+        /* Inscribed in the middle ring, behind every later stroke. */
+        double x[3], y[3];
+        double R = level_radius(&v, 1);
+        for (int j = 0; j < 3; j++) vertex(&v, R, 3, 0.0, j, &x[j], &y[j]);
+        outline(canvas, x, y, 3, 2.0 * ((double)canvas->w / 512.0), 0x545454u, 0.80);
+    }
     for(int level=SCENE_LEVELS-1;level>=0;level--) {
         if ((legible || heart) && level > 2) continue;
         double ring_alpha = heart ? (level == 0 ? 0.94 : level == 1 ? 0.80 : 0.68)
@@ -787,6 +823,8 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             if (heart >= 6)
                 avatar_mask_composite(canvas, &gem, fold_rgb, 0.68, 0);
         }
+        if (heart == 13 && level == 1)
+            avatar_mask_composite(canvas, &trifold, 0x909090u, 0.80, 0);
     }
     if (depth && !legible && !heart)
         draw_depth_guides(&v, frame_radius, level_radius(&v, SCENE_LEVELS - 1));
@@ -837,6 +875,8 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                 for (int o = 0; o < 2; o++) {
                     uint32_t pc = heart >= 4 ? heart_rgb(4, level, order[o]) : colour[order[o]];
                     /* The inner of the two triangles, one step lighter. Stroke and alpha stay. */
+                    if (heart == 13 && level == 1 && order[o] == SHAPE_TRIANGLE)
+                        continue;
                     if ((heart == 11 || heart == 12) && level == 1 && order[o] == SHAPE_TRIANGLE)
                         pc = 0x909090u;
                     figure_vertices(&v, level, order[o], loop_pos, &p, 1, 0, x, y);
@@ -904,6 +944,8 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             if (heart >= 6)
                 avatar_mask_composite(canvas, &gem, fold_rgb, 0.68, 1);
         }
+        if (heart == 13 && level == 1)
+            avatar_mask_composite(canvas, &trifold, 0x909090u, 0.80, 1);
         if (heart >= 4)
             avatar_mask_composite(canvas, &masks[level], heart_rgb(4, level, SHAPE_CIRCLE),
                                   ring_alpha, 1);
@@ -920,16 +962,17 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
     }
     avatar_ring_mask_free(&gem);
     avatar_ring_mask_free(&hoop);
-    if (heart == 10 || heart == 11 || heart == 12) {
+    avatar_ring_mask_free(&trifold);
+    if (heart == 10 || heart == 11 || heart == 12 || heart == 13) {
         /* Stationary eye, then the L on top of it. Both sit in front of the
          * inner fronts: at the flat pose the second diamond is a horizontal
          * line through the centre and would otherwise hide the marker.
-         * heart-pyramid keeps the same blue and raises it from 0.16 to 0.34. */
+         * heart-pyramid uses 0.34. heart-body uses 0.50. */
         double r = level_radius(&v, 2);
         double len = 0.22 * r;
         double eye_w = 1.5 * ((double)canvas->w / 512.0);
         double mark = 3.5 * ((double)canvas->w / 512.0);
-        double eye_a = heart == 12 ? 0.34 : 0.16;
+        double eye_a = heart == 13 ? 0.50 : heart == 12 ? 0.34 : 0.16;
         double ex[4] = { v.cx + r, v.cx, v.cx - r, v.cx };
         double ey[4] = { v.cy, v.cy - r * 0.5, v.cy, v.cy + r * 0.5 };
         outline(canvas, ex, ey, 4, eye_w, heart_rgb(4, 2, SHAPE_SQUARE), eye_a);
@@ -1030,6 +1073,11 @@ int scene_draw_avatar_heart_tri(sigl_canvas *canvas, long frame_no, long period_
 int scene_draw_avatar_heart_pyramid(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 12);
+}
+
+int scene_draw_avatar_heart_body(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 13);
 }
 
 
@@ -1158,6 +1206,67 @@ static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
     sigl_canvas_free(scratch);
     return 0;
 failure:
+    {
+        int saved = errno;
+        sigl_canvas_free(scratch);
+        avatar_ring_mask_free(mask);
+        errno = saved;
+        return -1;
+    }
+}
+
+/* Upright triangle. The fold matches square_fold_mask, including the flat tie. */
+static int triangle_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
+                              double radius, double angle, double width,
+                              int flat_incoming, int axis_x)
+{
+    double extent = radius + width + 2;
+    int x0 = (int)floor(v->cx - extent), y0 = (int)floor(v->cy - extent);
+    int x1 = (int)ceil(v->cx + extent), y1 = (int)ceil(v->cy + extent);
+    struct avatar_ring_point pts[3];
+    double c = cos(angle), s = sin(angle);
+    sigl_canvas *scratch;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > v->canvas->w) x1 = v->canvas->w;
+    if (y1 > v->canvas->h) y1 = v->canvas->h;
+    mask->x = x0; mask->y = y0; mask->w = x1 - x0; mask->h = y1 - y0;
+    mask->coverage = calloc((size_t)mask->w * (size_t)mask->h, 2);
+    if (!mask->coverage) return -1;
+    scratch = sigl_canvas_alloc(mask->w, mask->h);
+    if (!scratch) {
+        int saved = errno;
+        avatar_ring_mask_free(mask);
+        errno = saved;
+        return -1;
+    }
+    for (int i = 0; i < 3; i++) {
+        double th = SCENE_PI / 2.0 + SCENE_TAU * i / 3.0;
+        double x = radius * cos(th), y = radius * sin(th);
+        pts[i] = axis_x ? (struct avatar_ring_point){ x, y * c, -y * s }
+                        : (struct avatar_ring_point){ x * c, y, x * s };
+    }
+    for (int i = 0; i < 3; i++) {
+        struct avatar_ring_point a = pts[i], b = pts[(i + 1) % 3];
+        double cx = v->cx - x0, cy = v->cy - y0;
+        if (flat_incoming && a.z == 0.0 && b.z == 0.0) {
+            int front = axis_x ? 0.5 * (a.y + b.y) <= 0.0
+                               : 0.5 * (a.x + b.x) >= 0.0;
+            if (layers_edge(mask, scratch, a, b, cx, cy, width, front) < 0)
+                goto tri_failure;
+        } else if ((a.z < 0) != (b.z < 0)) {
+            double t = a.z / (a.z - b.z);
+            struct avatar_ring_point cut = { a.x + t * (b.x - a.x),
+                a.y + t * (b.y - a.y), 0 };
+            if (layers_edge(mask, scratch, a, cut, cx, cy, width, a.z >= 0) < 0
+                || layers_edge(mask, scratch, cut, b, cx, cy, width, b.z >= 0) < 0)
+                goto tri_failure;
+        } else if (layers_edge(mask, scratch, a, b, cx, cy, width, a.z >= 0) < 0)
+            goto tri_failure;
+    }
+    sigl_canvas_free(scratch);
+    return 0;
+tri_failure:
     {
         int saved = errno;
         sigl_canvas_free(scratch);
@@ -3003,6 +3112,56 @@ int main(void)
             sigl_canvas_free(tri);
             sigl_canvas_free(py);
             sigl_canvas_free(py2);
+        }
+        {
+            sigl_canvas *body = sigl_canvas_alloc(256, 256);
+            sigl_canvas *body2 = sigl_canvas_alloc(256, 256);
+            sigl_canvas *py = sigl_canvas_alloc(256, 256);
+            int cx, cy, y_ring, covered, body_grey;
+            CHECK(body && body2 && py);
+            CHECK(scene_draw_avatar_heart_body(body, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_body(body2, 120, 120) == 0);
+            CHECK(same(body, body2));
+            CHECK(scene_draw_avatar_heart_pyramid(py, 15, 120) == 0);
+            CHECK(scene_draw_avatar_heart_body(body2, 15, 120) == 0);
+            CHECK(!same(body2, py));
+            CHECK(scene_draw_avatar_heart_body(body, 60, 120) == 0);
+            CHECK(!same(body, body2));
+            cx = body2->w / 2;
+            cy = body2->h / 2;
+            y_ring = -1;
+            for (int y = 0; y < cy; y++) {
+                uint32_t px = *sigl_px(body2, cx, y);
+                int g = (int)((px >> 8) & 255);
+                int r = (int)((px >> 16) & 255);
+                if (g > r + 40 && y > cy / 5) { y_ring = y; break; }
+            }
+            CHECK(y_ring > 0);
+            covered = 0;
+            {
+                uint32_t px = *sigl_px(body2, cx, y_ring + 2);
+                int r = (int)((px >> 16) & 255);
+                int g = (int)((px >> 8) & 255);
+                int b = (int)(px & 255);
+                if (g > r + 20 && g > b + 20) covered = 1;
+            }
+            CHECK(covered);
+            body_grey = 0;
+            for (int x = cx + 12; x < cx + 40; x++)
+                for (int y = cy + 8; y < cy + 36; y++) {
+                    uint32_t px = *sigl_px(body2, x, y);
+                    int r = (int)((px >> 16) & 255);
+                    int g = (int)((px >> 8) & 255);
+                    int b = (int)(px & 255);
+                    if (abs(r - g) < 8 && abs(g - b) < 8 && r > 90 && r < 150) {
+                        body_grey = 1;
+                        break;
+                    }
+                }
+            CHECK(body_grey);
+            sigl_canvas_free(body);
+            sigl_canvas_free(body2);
+            sigl_canvas_free(py);
         }
         {
             int blended = 0;
