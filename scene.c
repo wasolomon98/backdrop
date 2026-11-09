@@ -579,7 +579,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
         double shape_w = 6.0 * ((double)canvas->w / 512.0);
         /* heart 2 spins the outer squares. A square corner is mitred, so the
          * ink reaches (stroke/2)*sqrt(2) past the vertex, not stroke/2. */
-        double shape_pad = heart == 2 ? shape_w * 0.5 * sqrt(2.0) + 1.5
+        double shape_pad = heart >= 2 ? shape_w * 0.5 * sqrt(2.0) + 1.5
                                       : shape_w * 0.5 + 1.0;
         double need_c = frame_radius + outer_w * 0.5 + 1.0;
         double need_s = v.radius + shape_pad;
@@ -656,8 +656,13 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                            : depth ? depth_alpha[level] : level_alpha[level];
         /* heart 2: this depth's square is behind its own circle, and still
          * in front of the deeper circles already drawn. */
-        if (heart == 2)
+        if (heart >= 2) {
+            /* Soft fixed square first, then the turning square, then the circle.
+             * Level 2 already has one quiet square inside the turning call. */
+            if (heart == 3 && level < 2)
+                heart_plane_square(&v, level, loop_pos, &p, 0);
             heart_plane_square(&v, level, loop_pos, &p, 1);
+        }
         avatar_ring_composite(canvas,&masks[level],ring_alpha,0);
         if (squares)
             avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
@@ -695,13 +700,20 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                     outline(canvas, x, y, sides[order[o]], sw, colour[order[o]], ink[level]);
                 }
             }
-        } else if (heart == 2) {
+        } else if (heart == 2 || heart == 3) {
             if (level < 2) {
                 static const double shape512[2] = { 6.0, 4.5 };
                 static const double ink[2] = { 0.94, 0.80 };
                 double sw = shape512[level] * ((double)canvas->w / 512.0);
                 double x[5], y[5];
                 static const enum shape order[2] = { SHAPE_PENTAGON, SHAPE_TRIANGLE };
+                if (heart == 3) {
+                    /* The construction pentagram: every second vertex, unit weight, 0.22. */
+                    figure_vertices(&v, level, SHAPE_PENTAGON, loop_pos, &p, 1, 0, x, y);
+                    for (int j = 0; j < 5; j++)
+                        sigl_line_aa(canvas, x[j], y[j], x[(j + 2) % 5], y[(j + 2) % 5],
+                                     v.unit, colour[SHAPE_PENTAGON], 0.22);
+                }
                 for (int o = 0; o < 2; o++) {
                     figure_vertices(&v, level, order[o], loop_pos, &p, 1, 0, x, y);
                     outline(canvas, x, y, sides[order[o]], sw, colour[order[o]], ink[level]);
@@ -794,6 +806,11 @@ int scene_draw_avatar_heart(sigl_canvas *canvas, long frame_no, long period_fram
 int scene_draw_avatar_heart_z(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 2);
+}
+
+int scene_draw_avatar_heart_soft(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 3);
 }
 
 
@@ -2440,6 +2457,34 @@ int main(void)
                 CHECK(max_g > max_b && max_b > 0);
             }
             CHECK(outside == 0);
+            {
+                sigl_canvas *soft = sigl_canvas_alloc(160, 160);
+                sigl_canvas *soft2 = sigl_canvas_alloc(160, 160);
+                int red_z = 0, red_s = 0, soft_out = 0;
+                CHECK(soft && soft2);
+                CHECK(scene_draw_avatar_heart_soft(soft, 0, 120) == 0);
+                CHECK(!same(soft, z0));
+                CHECK(scene_draw_avatar_heart_soft(soft2, 120, 120) == 0);
+                CHECK(same(soft, soft2));
+                CHECK(scene_draw_avatar_heart_soft(soft2, 30, 120) == 0);
+                CHECK(!same(soft, soft2));
+                for (int y = 0; y < soft->h; y++)
+                    for (int x = 0; x < soft->w; x++) {
+                        uint32_t pz = *sigl_px(z0, x, y), ps = *sigl_px(soft, x, y);
+                        int rz = (int)((pz >> 16) & 255), gz = (int)((pz >> 8) & 255), bz = (int)(pz & 255);
+                        int rs = (int)((ps >> 16) & 255), gs = (int)((ps >> 8) & 255), bs = (int)(ps & 255);
+                        double cx = soft->w / 2.0, cy = soft->h / 2.0;
+                        double rr = hypot(x + 0.5 - cx, y + 0.5 - cy);
+                        double safe = soft->w / 2.0 - 4.0;
+                        if (rr > safe && (rs != 255 || gs != 255 || bs != 255)) soft_out++;
+                        if (rz > gz + 12 && rz > bz + 8 && rz > 40) red_z++;
+                        if (rs > gs + 12 && rs > bs + 8 && rs > 40) red_s++;
+                    }
+                CHECK(red_s > red_z); /* the pentagram adds red inside the pentagon */
+                CHECK(soft_out == 0);
+                sigl_canvas_free(soft);
+                sigl_canvas_free(soft2);
+            }
             sigl_canvas_free(z0);
             sigl_canvas_free(z30);
             sigl_canvas_free(z60);

@@ -508,3 +508,20 @@ A square corner is mitred, so the ink reaches about `(stroke / 2) * sqrt(2)`
 past the vertex. The heart inset already pulls the 9 px outer circle inside
 the crop, and that pull is enough for a 6 px mitred corner as well. The crop
 radius is still `width / 2 - 4`. Design note, unreviewed.
+
+## Optional heart-soft
+
+`-m heart-soft` keeps heart-z and adds three light pieces. A fixed diamond
+sits under the turning outer square, and a fixed upright square sits under
+the turning middle square. They use the same quiet weight as the heart
+picture, 0.40 of that level's alpha, and the same stroke. The inner depth
+already has that quiet square, so it is not drawn twice. Each fixed square
+is painted before the turning square of the same depth, and both are painted
+before that depth's circle, triangle, and pentagon. They are not placed
+behind the deeper circles.
+
+Each of the two outer pentagons also gets the construction pentagram: every
+second vertex, the unit line, alpha 0.22, the same mark as the desktop
+construction. It is drawn just before that pentagon's strong outline. The
+circles, the folding inner square, the white ground, and the flat-pose rule
+are unchanged. Design note, unreviewed.

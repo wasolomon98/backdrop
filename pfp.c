@@ -19,10 +19,10 @@
 static void usage(FILE *out)
 {
     fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-g white]\n"
-          "          [-m rings|layers|phases|motifs|depth|squares|squares-legible|heart|heart-z]\n"
+          "          [-m rings|layers|phases|motifs|depth|squares|squares-legible|heart|heart-z|heart-soft]\n"
           "          -o OUTPUT.gif\n"
           "  -s 16..16384 (default 128); -n 1..10000\n"
-          "  default frames: rings/depth/squares/squares-legible/heart/heart-z 120,\n"
+          "  default frames: rings/depth/squares/squares-legible/heart/heart-z/heart-soft 120,\n"
           "                  layers/phases/motifs 240\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
           "  -m rings (default, offwhite), layers, phases, motifs,\n"
@@ -30,7 +30,8 @@ static void usage(FILE *out)
           "     squares (white ground, Y-folding square copies),\n"
           "     squares-legible (optional heavier comparison),\n"
           "     heart (three circles, inner square folds, white),\n"
-          "     heart-z (heart, outer squares turn in the plane)\n"
+          "     heart-z (heart, outer squares turn in the plane),\n"
+          "     heart-soft (heart-z plus quiet squares and pentagrams)\n"
           "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
@@ -334,6 +335,7 @@ int main(int argc, char **argv)
             else if (!strcmp(argv[i], "squares-legible")) mode = 6;
             else if (!strcmp(argv[i], "heart")) mode = 7;
             else if (!strcmp(argv[i], "heart-z")) mode = 8;
+            else if (!strcmp(argv[i], "heart-soft")) mode = 9;
             else goto misuse;
         } else if (!strcmp(flag, "-g")) {
             if (!strcmp(argv[i], "white")) white = 1;
@@ -353,7 +355,7 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    if (mode >= 5 && mode <= 8) palette_squares(rgb);
+    if (mode >= 5 && mode <= 9) palette_squares(rgb);
     else if (mode == 4) palette_depth(rgb);
     else palette(rgb);
     fwrite("GIF89a", 1, 6, out);
@@ -362,8 +364,9 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int kind = (mode >= 5 && mode <= 8) ? 2 : mode == 4 ? 1 : 0;
-        int rc = mode == 8 ? scene_draw_avatar_heart_z(canvas, frame, frames)
+        int kind = (mode >= 5 && mode <= 9) ? 2 : mode == 4 ? 1 : 0;
+        int rc = mode == 9 ? scene_draw_avatar_heart_soft(canvas, frame, frames)
+               : mode == 8 ? scene_draw_avatar_heart_z(canvas, frame, frames)
                : mode == 7 ? scene_draw_avatar_heart(canvas, frame, frames)
                : mode == 6 ? scene_draw_avatar_squares_legible(canvas, frame, frames)
                : mode == 5 ? scene_draw_avatar_squares(canvas, frame, frames)
