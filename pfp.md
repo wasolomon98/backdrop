@@ -724,3 +724,14 @@ stepped from `#18FF18` to `#41E341`. Each half is now cut at the exact
 pole, the nearby arc fades between those inks, and a round cap of the
 midpoint colour covers the join. An edge-on ring is one stroke, so the two
 halves are not drawn twice. Design note, unreviewed.
+
+## Optional heart-final
+
+`-m heart-final` and `--pfp heart-final` are heart-nested with one change.
+The still pyramid uses the full triangle ink `#303030` at alpha 3/4, the
+middle layer's alpha, instead of `#6B6B6B` at 5/8. On white that is grey
+100. The rotating inner triangle stays `#575757` at 3/4, grey 129. The
+pyramid is one ink step darker. Nothing else moves.
+
+`pfp` is an arbitrary canvas write, not the backdrop program. `make pfp-panel`
+builds it. The desktop backdrop is unchanged. Design note, unreviewed.

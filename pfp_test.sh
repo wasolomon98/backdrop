@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem' '-g white -m heart-midy' '-g white -m heart-sphere' '-g white -m heart-hoop' '-g white -m heart-eye' '-g white -m heart-tri' '-g white -m heart-pyramid' '-g white -m heart-body' '-g white -m heart-nested'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem' '-g white -m heart-midy' '-g white -m heart-sphere' '-g white -m heart-hoop' '-g white -m heart-eye' '-g white -m heart-tri' '-g white -m heart-pyramid' '-g white -m heart-body' '-g white -m heart-nested' '-g white --pfp heart-final' '-g white -m heart-final'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -67,6 +67,10 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m heart-body -s 16 -o "$work/body-default.gif"
 "$pfp" -m heart-nested -s 48 -n 12 -d 5 -o "$work/nested.gif"
 "$pfp" -m heart-nested -s 16 -o "$work/nested-default.gif"
+"$pfp" --pfp heart-final -s 48 -n 12 -d 5 -o "$work/final.gif"
+"$pfp" -m heart-final -s 48 -n 12 -d 5 -o "$work/final-m.gif"
+"$pfp" --pfp heart-final -s 16 -o "$work/final-default.gif"
+cmp "$work/final.gif" "$work/final-m.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -341,6 +345,16 @@ assert ns[0].getpixel((0,0))==(255,255,255)
 assert ns[0].tobytes()!=bd[0].tobytes()
 nested_default=Image.open(p/'nested-default.gif')
 assert nested_default.n_frames==120 and nested_default.info['duration']==50 and nested_default.info['loop']==0
+final=Image.open(p/'final.gif')
+assert final.n_frames==12 and final.size==(48,48) and final.info['loop']==0
+fn=[]
+for i in range(12):
+    final.seek(i); final.load(); assert final.info['duration']==50
+    fn.append(final.convert('RGB'))
+assert fn[0].getpixel((0,0))==(255,255,255)
+assert fn[0].tobytes()!=ns[0].tobytes()
+final_default=Image.open(p/'final-default.gif')
+assert final_default.n_frames==120 and final_default.info['duration']==50 and final_default.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')

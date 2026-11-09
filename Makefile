@@ -55,9 +55,13 @@ sanitize:
 clean:
 	rm -f $(OBJS) $(TESTS) $(PROGRAMS) $(TOOLS) backdrop.o p6png.o canvas_sample.o pfp pfp_sanitize_test
 
-# Offline export only; not installed or run by the desktop driver.
+# Offline canvas write for a profile panel. Not the backdrop program:
+# `make pfp-panel` builds ./pfp, then `./pfp --pfp MODE -o PANEL.gif`.
 pfp: pfp.c scene.o $(SIGL)/libsigl.a scene.h
 	$(CC) $(CFLAGS) -o $@ pfp.c scene.o $(LDLIBS)
+
+.PHONY: pfp-panel
+pfp-panel: pfp
 
 choreograph: choreograph.c scene.o $(SIGL)/libsigl.a scene.h
 	$(CC) $(CFLAGS) -o $@ choreograph.c scene.o $(LDLIBS)
