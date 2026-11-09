@@ -70,6 +70,76 @@ static void palette(unsigned char rgb[PALETTE_SIZE][3])
         for (int c = 0; c < 3; c++) rgb[216 + i][c] = (unsigned char)((i * 250 + 19) / 39);
 }
 
+/* Depth frames only. The 6x6x6 cube leaves pale ink nearer a gray step or
+ * white, so a thin green stroke breaks into green and gray specks. These
+ * ramps stay on the line from white to each ink. Unreviewed. */
+static void palette_depth(unsigned char rgb[PALETTE_SIZE][3])
+{
+    int n = 0;
+    for (int r = 0; r < 4; r++)
+        for (int g = 0; g < 4; g++)
+            for (int b = 0; b < 4; b++) {
+                rgb[n][0] = (unsigned char)(r * 85);
+                rgb[n][1] = (unsigned char)(g * 85);
+                rgb[n][2] = (unsigned char)(b * 85);
+                n++;
+            }
+    for (int i = 0; i < 24; i++) {
+        int v = 255 - i * 6;
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = (unsigned char)v;
+        n++;
+    }
+    static const int ink[4][3] = {
+        { 0x18, 0xff, 0x18 }, { 0x38, 0x38, 0xd6 },
+        { 0xff, 0x30, 0x30 }, { 0x30, 0x30, 0x30 }
+    };
+    static const int steps[4] = { 48, 40, 40, 40 };
+    for (int k = 0; k < 4; k++)
+        for (int i = 1; i <= steps[k]; i++) {
+            for (int c = 0; c < 3; c++)
+                rgb[n][c] = (unsigned char)(255 + (ink[k][c] - 255) * i / steps[k]);
+            n++;
+        }
+    while (n < PALETTE_SIZE) {
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = 255;
+        n++;
+    }
+}
+
+static unsigned nearest(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3],
+                        int start, int stop)
+{
+    int r = (int)((pixel >> 16) & 255), g = (int)((pixel >> 8) & 255);
+    int b = (int)(pixel & 255);
+    unsigned best = (unsigned)start;
+    int best_d = 1 << 30;
+    for (int i = start; i < stop; i++) {
+        int dr = r - rgb[i][0], dg = g - rgb[i][1], db = b - rgb[i][2];
+        int d = dr * dr + dg * dg + db * db;
+        if (d < best_d) { best_d = d; best = (unsigned)i; }
+    }
+    return best;
+}
+
+/* 64 cube, 24 gray, then green, blue, red, dark. */
+static unsigned index_depth(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
+{
+    int r = (int)((pixel >> 16) & 255), g = (int)((pixel >> 8) & 255);
+    int b = (int)(pixel & 255);
+    int start = 64, stop = 88;
+    if (g > r + 1 && g > b + 1) { start = 88; stop = 136; }
+    else if (b > r + 1 && b > g + 1) { start = 136; stop = 176; }
+    else if (r > g + 1 && r > b + 1) { start = 176; stop = 216; }
+    else if (r != g || g != b) { start = 216; stop = 256; }
+    {
+        unsigned ramp = nearest(pixel, rgb, start, stop);
+        unsigned cube = nearest(pixel, rgb, 0, 64);
+        int dr = r - rgb[ramp][0], dg = g - rgb[ramp][1], db = b - rgb[ramp][2];
+        int cr = r - rgb[cube][0], cg = g - rgb[cube][1], cb = b - rgb[cube][2];
+        return dr * dr + dg * dg + db * db <= cr * cr + cg * cg + cb * cb ? ramp : cube;
+    }
+}
+
 static unsigned index_of(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
 {
     int r = (int)((pixel >> 16) & 255), g = (int)((pixel >> 8) & 255);
@@ -120,7 +190,7 @@ static void code(bitstream *s, unsigned value)
  * compression ratio for a small encoder with no variable-width boundary cases.
  * Hash slots hold (prefix, next byte) => dictionary code, never pixel pointers. */
 static void image(FILE *out, const sigl_canvas *canvas, unsigned delay,
-                  unsigned char rgb[PALETTE_SIZE][3])
+                  unsigned char rgb[PALETTE_SIZE][3], int depth_color)
 {
     int keys[HASH_SIZE], values[HASH_SIZE];
     unsigned next = 258, prefix = 0;
@@ -139,7 +209,7 @@ static void image(FILE *out, const sigl_canvas *canvas, unsigned delay,
     for (int y = 0; y < canvas->h; y++) {
         const uint32_t *row = sigl_px(canvas, 0, y);
         for (int x = 0; x < canvas->w; x++) {
-            unsigned pixel = index_of(row[x], rgb);
+            unsigned pixel = depth_color ? index_depth(row[x], rgb) : index_of(row[x], rgb);
             if (!have_prefix) { prefix = pixel; have_prefix = 1; continue; }
             int key = (int)(prefix * 256 + pixel);
             unsigned slot = ((unsigned)key * 2654435761u) & (HASH_SIZE - 1);
@@ -221,7 +291,8 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    palette(rgb);
+    if (mode == 4) palette_depth(rgb);
+    else palette(rgb);
     fwrite("GIF89a", 1, 6, out);
     word(out, (unsigned)size); word(out, (unsigned)size);
     fputc(0xf7, out); fputc(255, out); fputc(0, out);
@@ -235,7 +306,7 @@ int main(int argc, char **argv)
                : white ? scene_draw_avatar_ground(canvas, frame, frames, 0xFFFFFFu)
                        : scene_draw_avatar(canvas, frame, frames);
         if (rc < 0) { render_failed = 1; break; }
-        image(out, canvas, (unsigned)delay, rgb);
+        image(out, canvas, (unsigned)delay, rgb, mode == 4);
     }
     if (!ferror(out) && !render_failed) fputc(0x3b, out);
     failed = ferror(out);

@@ -404,3 +404,12 @@ the same alpha on the front and back of each ring. Six static grey lines,
 outer ring, 30 degrees off the axes. They are a reading aid, not a camera
 and not a claim about which way the cone points. Design note, unreviewed.
 Default timing matches rings: 120 frames at 5 centiseconds.
+The depth GIF uses its own palette: a coarse 4-level cube plus ramps from
+white to each ink and to grey. The shared 6x6x6 cube maps a pale green
+fringe to a grey step or to white, which opens gaps in a line the
+full-color raster still draws continuously. Other modes keep that cube.
+A 2x supersample fed through the old cube made the inner gaps worse,
+because it diluted the stroke. Raising the thin strokes to a 1.05 px
+floor did not close the remaining gaps. The innermost ring stays about
+0.55 px at alpha 0.16. At a 64 px avatar that is about 0.07 px and
+cannot stay a continuous outline.
