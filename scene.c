@@ -531,6 +531,25 @@ static void draw_depth_guides(const struct view *v, double outer, double inner)
 static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
                             int level, double angle, double width, int flat_incoming);
 
+/* In-plane square of one heart depth. spinning draws the outer two at full
+ * strength, turned by the usual square rate. Otherwise the square is the
+ * quiet fixed outline. */
+static void heart_plane_square(const struct view *v, int level, double loop_pos,
+                               const struct phases *p, int spinning)
+{
+    static const double shape512[3] = { 6.0, 4.5, 4.0 };
+    static const double ink[3] = { 0.94, 0.80, 0.68 };
+    double sw = shape512[level] * ((double)v->canvas->w / 512.0);
+    double sx[4], sy[4];
+    if (spinning && level < 2) {
+        figure_vertices(v, level, SHAPE_SQUARE, loop_pos, p, 1, square_pose(level), sx, sy);
+        outline(v->canvas, sx, sy, 4, sw, colour[SHAPE_SQUARE], ink[level]);
+    } else {
+        square_plane(v, level, square_pose(level), sx, sy);
+        outline(v->canvas, sx, sy, 4, sw, colour[SHAPE_SQUARE], 0.40 * ink[level]);
+    }
+}
+
 /* depth 0 is the faithful rings picture. depth 1 only changes stroke weight,
  * per-ring alpha, guide lines and whatever ground the caller passed.
  * squares 1 adds the square treatment. legible 1 is the smaller-display
@@ -558,8 +577,12 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
          * box, is what cut the thick outer square. */
         double outer_w = 9.0 * ((double)canvas->w / 512.0);
         double shape_w = 6.0 * ((double)canvas->w / 512.0);
+        /* heart 2 spins the outer squares. A square corner is mitred, so the
+         * ink reaches (stroke/2)*sqrt(2) past the vertex, not stroke/2. */
+        double shape_pad = heart == 2 ? shape_w * 0.5 * sqrt(2.0) + 1.5
+                                      : shape_w * 0.5 + 1.0;
         double need_c = frame_radius + outer_w * 0.5 + 1.0;
-        double need_s = v.radius + shape_w * 0.5 + 1.0;
+        double need_s = v.radius + shape_pad;
         double need = need_c > need_s ? need_c : need_s;
         if (need > safe) {
             double shift = need - safe;
@@ -631,6 +654,10 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
         double ring_alpha = heart ? (level == 0 ? 0.94 : level == 1 ? 0.80 : 0.68)
                            : squares ? squares_ink_alpha(level, legible)
                            : depth ? depth_alpha[level] : level_alpha[level];
+        /* heart 2: this depth's square is behind its own circle, and still
+         * in front of the deeper circles already drawn. */
+        if (heart == 2)
+            heart_plane_square(&v, level, loop_pos, &p, 1);
         avatar_ring_composite(canvas,&masks[level],ring_alpha,0);
         if (squares)
             avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
@@ -655,14 +682,25 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             square_plane(&v, level, square_pose(level), sx, sy);
             outline(canvas, sx, sy, 4, sw, colour[SHAPE_SQUARE], quiet);
         }
-        if (heart) {
+        if (heart == 1) {
             static const double shape512[3] = { 6.0, 4.5, 4.0 };
             static const double ink[3] = { 0.94, 0.80, 0.68 };
             double sw = shape512[level] * ((double)canvas->w / 512.0);
-            double sx[4], sy[4], x[5], y[5];
-            square_plane(&v, level, square_pose(level), sx, sy);
-            outline(canvas, sx, sy, 4, sw, colour[SHAPE_SQUARE], 0.40 * ink[level]);
+            double x[5], y[5];
+            heart_plane_square(&v, level, loop_pos, &p, 0);
             if (level < 2) {
+                static const enum shape order[2] = { SHAPE_PENTAGON, SHAPE_TRIANGLE };
+                for (int o = 0; o < 2; o++) {
+                    figure_vertices(&v, level, order[o], loop_pos, &p, 1, 0, x, y);
+                    outline(canvas, x, y, sides[order[o]], sw, colour[order[o]], ink[level]);
+                }
+            }
+        } else if (heart == 2) {
+            if (level < 2) {
+                static const double shape512[2] = { 6.0, 4.5 };
+                static const double ink[2] = { 0.94, 0.80 };
+                double sw = shape512[level] * ((double)canvas->w / 512.0);
+                double x[5], y[5];
                 static const enum shape order[2] = { SHAPE_PENTAGON, SHAPE_TRIANGLE };
                 for (int o = 0; o < 2; o++) {
                     figure_vertices(&v, level, order[o], loop_pos, &p, 1, 0, x, y);
@@ -751,6 +789,11 @@ int scene_draw_avatar_squares_legible(sigl_canvas *canvas, long frame_no, long p
 int scene_draw_avatar_heart(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 1);
+}
+
+int scene_draw_avatar_heart_z(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 2);
 }
 
 
@@ -2357,6 +2400,51 @@ int main(void)
             sigl_canvas_free(b);
             sigl_canvas_free(c);
             sigl_canvas_free(leg);
+        }
+        {
+            sigl_canvas *z0 = sigl_canvas_alloc(160, 160);
+            sigl_canvas *z30 = sigl_canvas_alloc(160, 160);
+            sigl_canvas *z60 = sigl_canvas_alloc(160, 160);
+            sigl_canvas *z120 = sigl_canvas_alloc(160, 160);
+            sigl_canvas *plain = sigl_canvas_alloc(160, 160);
+            int frame, outside = 0;
+            CHECK(z0 && z30 && z60 && z120 && plain);
+            CHECK(scene_draw_avatar_heart_z(z0, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_z(z120, 120, 120) == 0);
+            CHECK(same(z0, z120));
+            CHECK(scene_draw_avatar_heart(plain, 0, 120) == 0);
+            CHECK(!same(z0, plain));
+            CHECK(*sigl_px(z0, 0, 0) == SCENE_SQUARES_BG);
+            CHECK(scene_draw_avatar_heart_z(z30, 30, 120) == 0);
+            CHECK(scene_draw_avatar_heart_z(z60, 60, 120) == 0);
+            CHECK(!same(z0, z30) && !same(z30, z60));
+            for (frame = 0; frame < 120; frame += 15) {
+                sigl_canvas *f = frame == 0 ? z0 : frame == 30 ? z30 : frame == 60 ? z60 : z120;
+                if (frame != 0 && frame != 30 && frame != 60) {
+                    CHECK(scene_draw_avatar_heart_z(z120, frame, 120) == 0);
+                    f = z120;
+                }
+                double cx = f->w / 2.0, cy = f->h / 2.0, safe = f->w / 2.0 - 4.0;
+                double max_b = 0, max_g = 0;
+                for (int y = 0; y < f->h; y++)
+                    for (int x = 0; x < f->w; x++) {
+                        uint32_t p = *sigl_px(f, x, y);
+                        int r = (int)((p >> 16) & 255), g = (int)((p >> 8) & 255);
+                        int b = (int)(p & 255);
+                        double rr = hypot(x + 0.5 - cx, y + 0.5 - cy);
+                        if (rr > safe && (r != 255 || g != 255 || b != 255)) outside++;
+                        if (b > r + 15 && b > g + 8 && b > 40 && rr > max_b) max_b = rr;
+                        if (g > r + 20 && g > b + 10 && g > 70 && rr > max_g) max_g = rr;
+                    }
+                /* The framing circle reaches farther out than the square. */
+                CHECK(max_g > max_b && max_b > 0);
+            }
+            CHECK(outside == 0);
+            sigl_canvas_free(z0);
+            sigl_canvas_free(z30);
+            sigl_canvas_free(z60);
+            sigl_canvas_free(z120);
+            sigl_canvas_free(plain);
         }
         {
             int blended = 0;

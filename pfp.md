@@ -486,3 +486,25 @@ the next step, when the ring actually leaves the plane. Design note,
 unreviewed. The back of a folded circle is still the round outline, and
 shapes in front of it still cover it. Thinning the strokes makes those
 crossings smaller. It does not remove them.
+
+## Optional heart-z
+
+`-m heart-z` is the heart picture with the outer two squares turning in the
+picture plane. It does not replace `-m heart`. Level 0 starts as a diamond
+and turns one square-step per loop, the opposite way from the triangle.
+Level 1 starts upright and turns the other way, two square-steps per loop.
+Those are the rates already used for squares in the avatar. The innermost
+square still folds once per loop about the vertical axis. Strokes and the
+white ground are the heart values.
+
+Each of those squares is drawn before the circle of its own depth, and
+before that depth's triangle and pentagon. It stays in front of the deeper
+circles already painted. The green ring of a depth is therefore not covered
+by its own square. The folding square's front and back passes are unchanged:
+its back is after its circle's back, and its front is before its circle's
+front.
+
+A square corner is mitred, so the ink reaches about `(stroke / 2) * sqrt(2)`
+past the vertex. The heart inset already pulls the 9 px outer circle inside
+the crop, and that pull is enough for a 6 px mitred corner as well. The crop
+radius is still `width / 2 - 4`. Design note, unreviewed.

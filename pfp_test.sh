@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -42,6 +42,8 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m squares -s 40 -n 1 -o "$work/sq40.gif"
 "$pfp" -m heart -s 48 -n 12 -d 5 -o "$work/heart.gif"
 "$pfp" -m heart -s 16 -o "$work/heart-default.gif"
+"$pfp" -m heart-z -s 48 -n 12 -d 5 -o "$work/heartz.gif"
+"$pfp" -m heart-z -s 16 -o "$work/heartz-default.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -175,6 +177,19 @@ hd=[diff(hf[i-1],hf[i]) for i in range(12)]
 assert 0<hd[0]<statistics.median(hd)*3
 heart_default=Image.open(p/'heart-default.gif')
 assert heart_default.n_frames==120 and heart_default.info['duration']==50 and heart_default.info['loop']==0
+hz=Image.open(p/'heartz.gif')
+assert hz.n_frames==12 and hz.size==(48,48) and hz.info['loop']==0
+hzf=[]
+for i in range(12):
+    hz.seek(i); hz.load(); assert hz.info['duration']==50
+    hzf.append(hz.convert('RGB'))
+assert hzf[0].getpixel((0,0))==(255,255,255)
+assert hzf[0].tobytes()!=hf[0].tobytes()
+assert hzf[0].tobytes()!=hzf[3].tobytes()
+hzd=[diff(hzf[i-1],hzf[i]) for i in range(12)]
+assert 0<hzd[0]<statistics.median(hzd)*3
+hz_default=Image.open(p/'heartz-default.gif')
+assert hz_default.n_frames==120 and hz_default.info['duration']==50 and hz_default.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')

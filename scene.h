@@ -58,6 +58,10 @@ int scene_draw_avatar_squares_legible(sigl_canvas *canvas, long frame_no,
  * of each circle in front. Same ground and loop length. Not a replacement. */
 int scene_draw_avatar_heart(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* Heart, plus the outer two squares turning in the picture plane. Level 0
+ * starts diamond, level 1 upright. Not a replacement for scene_draw_avatar_heart. */
+int scene_draw_avatar_heart_z(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */
