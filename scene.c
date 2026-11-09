@@ -553,6 +553,33 @@ static int triangle_fold_mask(struct avatar_ring_mask *mask, const struct view *
                               double radius, double angle, double width,
                               int flat_incoming, int axis_x);
 
+/* Circle strokes shrink by 3/4 each depth, anchored at canvas/64.
+ * A shape stroke is 2/3 of that circle. Depth alphas are 15/16, 3/4, 5/8. */
+static double nested_circle_stroke(int width, int depth)
+{
+    double s = (double)width / 64.0;
+    for (int i = 0; i < depth; i++) s *= 0.75;
+    return s;
+}
+
+static double nested_shape_stroke(int width, int depth)
+{
+    return nested_circle_stroke(width, depth) * (2.0 / 3.0);
+}
+
+static double nested_alpha(int depth)
+{
+    static const double a[3] = { 15.0 / 16.0, 0.75, 0.625 };
+    return a[depth];
+}
+
+static int heart_nested_paint(sigl_canvas *canvas, struct view *v, double loop_pos,
+                              const struct phases *p, struct avatar_ring_mask *rings,
+                              struct avatar_ring_mask *y_plane,
+                              struct avatar_ring_mask *x_plane,
+                              struct avatar_ring_mask *trifold, double frame_radius,
+                              double safe, uint32_t ground);
+
 /* heart-tri and heart-pyramid. Apex up, no turn. The side sits 4 px outside the inner
  * circle's 5 px stroke (both numbers are the 512 size, then scaled).
  * An equilateral triangle's vertices are twice as far out as its sides, so
@@ -720,7 +747,8 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             }
         }
         if (heart && level == 2) {
-            double sw = 4.0 * ((double)canvas->w / 512.0);
+            double sw = heart == 14 ? nested_shape_stroke(canvas->w, 2)
+                                    : 4.0 * ((double)canvas->w / 512.0);
             double fold = -SCENE_TAU * loop_pos;
             if (square_fold_mask(&square_masks[level], &v, level, fold, sw, 1, 0) < 0) {
                 int saved = errno;
@@ -751,11 +779,12 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             }
         }
     }
-    if (heart == 13) {
+    if (heart == 13 || heart == 14) {
         /* First half-loop is one full turn about Y, second half-loop one full
          * turn about X. The sign matches the centre diamonds, so each handoff
          * is the flat upright triangle. */
-        double sw = 4.5 * ((double)canvas->w / 512.0);
+        double sw = heart == 14 ? nested_shape_stroke(canvas->w, 1)
+                                : 4.5 * ((double)canvas->w / 512.0);
         int axis_x = loop_pos <= 0.5 ? 0 : 1;
         double span = loop_pos <= 0.5 ? loop_pos * 2.0 : (loop_pos - 0.5) * 2.0;
         if (triangle_fold_mask(&trifold, &v, level_radius(&v, 1),
@@ -771,6 +800,29 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             errno = saved;
             return -1;
         }
+    }
+    if (heart == 14) {
+        if (heart_nested_paint(canvas, &v, loop_pos, &p, masks, &square_masks[2],
+                               &gem, &trifold, frame_radius, safe, ground) < 0) {
+            int saved = errno;
+            for (int i = 0; i < SCENE_LEVELS; i++) {
+                avatar_ring_mask_free(&masks[i]);
+                avatar_ring_mask_free(&square_masks[i]);
+            }
+            avatar_ring_mask_free(&gem);
+            avatar_ring_mask_free(&hoop);
+            avatar_ring_mask_free(&trifold);
+            errno = saved;
+            return -1;
+        }
+        for (int i = 0; i < SCENE_LEVELS; i++) {
+            avatar_ring_mask_free(&masks[i]);
+            avatar_ring_mask_free(&square_masks[i]);
+        }
+        avatar_ring_mask_free(&gem);
+        avatar_ring_mask_free(&hoop);
+        avatar_ring_mask_free(&trifold);
+        return 0;
     }
     sigl_fill(canvas, ground);
     if (heart == 13) {
@@ -1080,6 +1132,11 @@ int scene_draw_avatar_heart_body(sigl_canvas *canvas, long frame_no, long period
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 13);
 }
 
+int scene_draw_avatar_heart_nested(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 14);
+}
+
 
 /* Four depths remain optional; the committed rings mode stays unchanged.
  * Design note (unreviewed by Solomon): N is the non-folding Z category, not a
@@ -1274,6 +1331,202 @@ tri_failure:
         errno = saved;
         return -1;
     }
+}
+
+static uint32_t nested_mix(uint32_t a, uint32_t b, double t)
+{
+    int out[3];
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    for (int i = 0; i < 3; i++) {
+        int shift = 16 - 8 * i;
+        int av = (int)((a >> shift) & 255);
+        int bv = (int)((b >> shift) & 255);
+        out[i] = av + (int)((bv - av) * t + 0.5);
+    }
+    return ((uint32_t)out[0] << 16) | ((uint32_t)out[1] << 8) | (uint32_t)out[2];
+}
+
+static int nested_arc(sigl_canvas *canvas, const struct view *v, double radius, double tilt,
+                      double width, int axis_y, double a0, double a1, int steps,
+                      uint32_t rgb, double alpha)
+{
+    sigl_pt pts[65];
+    if (steps < 1) steps = 1;
+    if (steps > 63) steps = 63;
+    for (int i = 0; i <= steps; i++) {
+        double a = a0 + (a1 - a0) * (double)i / (double)steps;
+        struct avatar_ring_point p = axis_y ? avatar_ring_vertex_y(radius, tilt, a)
+                                           : avatar_ring_vertex(radius, tilt, a);
+        pts[i] = (sigl_pt){ v->cx + p.x, v->cy - p.y };
+    }
+    return sigl_stroke_poly_aa(canvas, pts, (size_t)steps + 1, 0, width, rgb, alpha);
+}
+
+/* Semicircles meet at the fold-axis poles. Each half is stroked up to the
+ * exact pole, the last bit of arc fades toward the other tone, and a round
+ * cap of the midpoint colour covers the join. An edge-on ring is one stroke. */
+static int nested_ring(sigl_canvas *canvas, const struct view *v, double radius, double tilt,
+                       double width, int axis_y, int front_pass,
+                       uint32_t front_rgb, uint32_t back_rgb, double alpha)
+{
+    double poles[2], window;
+    uint32_t mid = nested_mix(back_rgb, front_rgb, 0.5);
+    if (fabs(cos(tilt)) * 2.0 * radius < width) {
+        struct avatar_ring_point a, b;
+        sigl_pt seg[2];
+        if (!front_pass) return 0;
+        if (axis_y) {
+            a = avatar_ring_vertex_y(radius, tilt, SCENE_PI / 2);
+            b = avatar_ring_vertex_y(radius, tilt, 3 * SCENE_PI / 2);
+        } else {
+            a = avatar_ring_vertex(radius, tilt, 0);
+            b = avatar_ring_vertex(radius, tilt, SCENE_PI);
+        }
+        seg[0] = (sigl_pt){ v->cx + a.x, v->cy - a.y };
+        seg[1] = (sigl_pt){ v->cx + b.x, v->cy - b.y };
+        if (sigl_stroke_poly_aa(canvas, seg, 2, 0, width, mid, alpha) < 0) return -1;
+        sigl_disc_aa(canvas, seg[0].x, seg[0].y, width * 0.5, mid, alpha);
+        sigl_disc_aa(canvas, seg[1].x, seg[1].y, width * 0.5, mid, alpha);
+        return 0;
+    }
+    if (axis_y) {
+        poles[0] = SCENE_PI / 2;
+        poles[1] = 3 * SCENE_PI / 2;
+    } else {
+        poles[0] = 0;
+        poles[1] = SCENE_PI;
+    }
+    window = 2.0 * width / radius;
+    if (window < 0.08) window = 0.08;
+    if (window > 0.4) window = 0.4;
+    for (int half = 0; half < 2; half++) {
+        double a0 = half == 0 ? poles[0] : poles[1];
+        double a1 = half == 0 ? poles[1] : poles[0] + SCENE_TAU;
+        double mid_a = 0.5 * (a0 + a1);
+        struct avatar_ring_point m = axis_y ? avatar_ring_vertex_y(radius, tilt, mid_a)
+                                           : avatar_ring_vertex(radius, tilt, mid_a);
+        int is_front = fabs(m.z) > 1e-8 ? m.z > 0
+                     : axis_y ? cos(mid_a) >= 0 : sin(mid_a) >= 0;
+        uint32_t rgb;
+        int blend_steps;
+        if (is_front != front_pass) continue;
+        rgb = is_front ? front_rgb : back_rgb;
+        blend_steps = 3;
+        for (int band = 0; band < 5; band++) {
+            double u0 = (double)band / 5.0, u1 = (double)(band + 1) / 5.0;
+            double tc = is_front ? 0.5 + 0.5 * (u0 + u1) * 0.5
+                                 : 0.5 - 0.5 * (u0 + u1) * 0.5;
+            uint32_t bc = nested_mix(back_rgb, front_rgb, tc);
+            if (nested_arc(canvas, v, radius, tilt, width, axis_y,
+                           a0 + window * u0, a0 + window * u1, blend_steps, bc, alpha) < 0)
+                return -1;
+            if (nested_arc(canvas, v, radius, tilt, width, axis_y,
+                           a1 - window * u1, a1 - window * u0, blend_steps, bc, alpha) < 0)
+                return -1;
+        }
+        if (nested_arc(canvas, v, radius, tilt, width, axis_y, a0 + window, a1 - window,
+                       32, rgb, alpha) < 0) return -1;
+    }
+    if (front_pass)
+        for (int i = 0; i < 2; i++) {
+            struct avatar_ring_point p = axis_y ? avatar_ring_vertex_y(radius, tilt, poles[i])
+                                               : avatar_ring_vertex(radius, tilt, poles[i]);
+            sigl_disc_aa(canvas, v->cx + p.x, v->cy - p.y, width * 0.5, mid, alpha);
+        }
+    return 0;
+}
+
+/* In-plane polygons of one depth, farther shapes first: triangle, square, pentagon. */
+static void nested_shapes(const struct view *v, int level, double loop_pos,
+                          const struct phases *p, int triangle)
+{
+    double sw = nested_shape_stroke(v->canvas->w, level);
+    double cw = sw * 0.25;
+    double alpha = nested_alpha(level);
+    double x[5], y[5];
+    if (triangle) {
+        figure_vertices(v, level, SHAPE_TRIANGLE, loop_pos, p, 1, 0, x, y);
+        outline(v->canvas, x, y, 3, sw, heart_rgb(4, level, SHAPE_TRIANGLE), alpha);
+    }
+    square_plane(v, level, square_pose(level), x, y);
+    outline(v->canvas, x, y, 4, cw, heart_rgb(4, level, SHAPE_SQUARE), 0.25);
+    figure_vertices(v, level, SHAPE_SQUARE, loop_pos, p, 1, square_pose(level), x, y);
+    outline(v->canvas, x, y, 4, sw, heart_rgb(4, level, SHAPE_SQUARE), alpha);
+    figure_vertices(v, level, SHAPE_PENTAGON, loop_pos, p, 1, 0, x, y);
+    for (int j = 0; j < 5; j++)
+        sigl_line_aa(v->canvas, x[j], y[j], x[(j + 2) % 5], y[(j + 2) % 5],
+                     cw, heart_rgb(4, level, SHAPE_PENTAGON), 0.25);
+    outline(v->canvas, x, y, 5, sw, heart_rgb(4, level, SHAPE_PENTAGON), alpha);
+}
+
+static int heart_nested_paint(sigl_canvas *canvas, struct view *v, double loop_pos,
+                              const struct phases *p, struct avatar_ring_mask *rings,
+                              struct avatar_ring_mask *y_plane,
+                              struct avatar_ring_mask *x_plane,
+                              struct avatar_ring_mask *trifold, double frame_radius,
+                              double safe, uint32_t ground)
+{
+    double w0 = nested_circle_stroke(canvas->w, 0);
+    double w1 = nested_circle_stroke(canvas->w, 1);
+    double w2 = nested_circle_stroke(canvas->w, 2);
+    double tilt0 = avatar_ring_tilt(loop_pos) * avatar_ring_turns(0);
+    double tilt1 = avatar_ring_tilt(loop_pos) * avatar_ring_turns(1);
+    double tilt2 = avatar_ring_tilt(loop_pos) * avatar_ring_turns(2);
+    double r1 = level_radius(v, 1), r2 = level_radius(v, 2);
+    uint32_t blue = heart_rgb(4, 2, SHAPE_SQUARE);
+    uint32_t mid_g = heart_rgb(4, 1, SHAPE_CIRCLE);
+    uint32_t in_g = heart_rgb(4, 2, SHAPE_CIRCLE);
+    double tri_a = nested_alpha(1);
+    (void)rings;
+    sigl_fill(canvas, ground);
+    /* Farthest first: outer back, inner back, inner contents, inner front,
+     * pyramid, middle band, outer shapes, outer front. */
+    if (nested_ring(canvas, v, frame_radius, tilt0, w0, 0, 0, 0x18FF18u, 0x41E341u,
+                    nested_alpha(0)) < 0) return -1;
+    if (nested_ring(canvas, v, r2, tilt2, w2, 0, 0, in_g, in_g, nested_alpha(2)) < 0)
+        return -1;
+    avatar_mask_composite(canvas, y_plane, blue, nested_alpha(2), 0);
+    avatar_mask_composite(canvas, x_plane, blue, nested_alpha(2), 0);
+    avatar_mask_composite(canvas, y_plane, blue, nested_alpha(2), 1);
+    avatar_mask_composite(canvas, x_plane, blue, nested_alpha(2), 1);
+    {
+        double x[4], y[4];
+        for (int j = 0; j < 4; j++) vertex(v, r2, 4, 0, j, &x[j], &y[j]);
+        outline(canvas, x, y, 4, nested_shape_stroke(canvas->w, 2), blue, nested_alpha(2));
+    }
+    {
+        double eye_w = nested_shape_stroke(canvas->w, 2) * 0.5;
+        double mark = nested_shape_stroke(canvas->w, 2);
+        double len = r2 * 0.25;
+        double ex[4] = { v->cx + r2, v->cx, v->cx - r2, v->cx };
+        double ey[4] = { v->cy, v->cy - r2 * 0.5, v->cy, v->cy + r2 * 0.5 };
+        outline(canvas, ex, ey, 4, eye_w, blue, 0.5);
+        sigl_line_aa(canvas, v->cx, v->cy, v->cx + len, v->cy, mark, 0xFF3030u, 0.5);
+        sigl_line_aa(canvas, v->cx, v->cy, v->cx, v->cy - len, mark, 0x18FF18u, 0.5);
+    }
+    if (nested_ring(canvas, v, r2, tilt2, w2, 0, 1, in_g, in_g, nested_alpha(2)) < 0)
+        return -1;
+    {
+        double x[3], y[3];
+        for (int j = 0; j < 3; j++) vertex(v, r1, 3, 0, j, &x[j], &y[j]);
+        outline(canvas, x, y, 3, nested_shape_stroke(canvas->w, 1), 0x6B6B6Bu, nested_alpha(2));
+    }
+    if (nested_ring(canvas, v, r1, tilt1, w1, 1, 0, mid_g, mid_g, nested_alpha(1)) < 0)
+        return -1;
+    avatar_mask_composite(canvas, trifold, heart_rgb(4, 1, SHAPE_TRIANGLE), tri_a, 0);
+    avatar_mask_composite(canvas, trifold, heart_rgb(4, 1, SHAPE_TRIANGLE), tri_a, 1);
+    nested_shapes(v, 1, loop_pos, p, 0);
+    if (nested_ring(canvas, v, r1, tilt1, w1, 1, 1, mid_g, mid_g, nested_alpha(1)) < 0)
+        return -1;
+    nested_shapes(v, 0, loop_pos, p, 1);
+    if (nested_ring(canvas, v, frame_radius, tilt0, w0, 0, 1, 0x18FF18u, 0x41E341u,
+                    nested_alpha(0)) < 0) return -1;
+    for (int y = 0; y < canvas->h; y++)
+        for (int x = 0; x < canvas->w; x++)
+            if (hypot(x + 0.5 - v->cx, y + 0.5 - v->cy) > safe)
+                *sigl_px(canvas, x, y) = ground;
+    return 0;
 }
 
 static int layers_mask_create(struct avatar_ring_mask *mask, const struct view *v,
@@ -3162,6 +3415,39 @@ int main(void)
             sigl_canvas_free(body);
             sigl_canvas_free(body2);
             sigl_canvas_free(py);
+        }
+        {
+            sigl_canvas *nest = sigl_canvas_alloc(256, 256);
+            sigl_canvas *nest2 = sigl_canvas_alloc(256, 256);
+            sigl_canvas *body = sigl_canvas_alloc(256, 256);
+            int cx, outside = 0;
+            CHECK(nest && nest2 && body);
+            CHECK(scene_draw_avatar_heart_nested(nest, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_nested(nest2, 120, 120) == 0);
+            CHECK(same(nest, nest2));
+            CHECK(scene_draw_avatar_heart_body(body, 0, 120) == 0);
+            CHECK(!same(nest, body));
+            CHECK(scene_draw_avatar_heart_nested(nest2, 20, 120) == 0);
+            cx = nest2->w / 2;
+            {
+                int green = 0;
+                for (int y = cx - 20; y <= cx + 20; y++) {
+                    uint32_t px = *sigl_px(nest2, nest2->w - 8, y);
+                    int r = (int)((px >> 16) & 255), g = (int)((px >> 8) & 255);
+                    int b = (int)(px & 255);
+                    if (g > r + 40 && g > b + 40) green = 1;
+                }
+                CHECK(green);
+            }
+            for (int y = 0; y < nest->h; y++)
+                for (int x = 0; x < nest->w; x++)
+                    if (hypot(x + 0.5 - cx, y + 0.5 - cx) > nest->w / 2.0 - 4.0 &&
+                        *sigl_px(nest, x, y) != SCENE_SQUARES_BG)
+                        outside++;
+            CHECK(outside == 0);
+            sigl_canvas_free(nest);
+            sigl_canvas_free(nest2);
+            sigl_canvas_free(body);
         }
         {
             int blended = 0;

@@ -41,7 +41,8 @@ static void usage(FILE *out)
           "     heart-eye (heart-midy, wider L, faint half-height diamond),\n"
           "     heart-tri (heart-eye, lighter inner triangle, static upright one),\n"
           "     heart-pyramid (heart-tri, darker still triangle and eye),\n"
-          "     heart-body (fitted still triangle behind, inner triangle folds)\n"
+          "     heart-body (fitted still triangle behind, inner triangle folds),\n"
+          "     heart-nested (hemisphere stack, one stroke scale)\n"
           "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
@@ -387,6 +388,7 @@ int main(int argc, char **argv)
             else if (!strcmp(argv[i], "heart-tri")) mode = 17;
             else if (!strcmp(argv[i], "heart-pyramid")) mode = 18;
             else if (!strcmp(argv[i], "heart-body")) mode = 19;
+            else if (!strcmp(argv[i], "heart-nested")) mode = 20;
             else goto misuse;
         } else if (!strcmp(flag, "-g")) {
             if (!strcmp(argv[i], "white")) white = 1;
@@ -406,7 +408,7 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    if (mode >= 10 && mode <= 19) palette_tone(rgb);
+    if (mode >= 10 && mode <= 20) palette_tone(rgb);
     else if (mode >= 5 && mode <= 9) palette_squares(rgb);
     else if (mode == 4) palette_depth(rgb);
     else palette(rgb);
@@ -416,8 +418,9 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int kind = (mode >= 5 && mode <= 19) ? 2 : mode == 4 ? 1 : 0;
-        int rc = mode == 19 ? scene_draw_avatar_heart_body(canvas, frame, frames)
+        int kind = (mode >= 5 && mode <= 20) ? 2 : mode == 4 ? 1 : 0;
+        int rc = mode == 20 ? scene_draw_avatar_heart_nested(canvas, frame, frames)
+               : mode == 19 ? scene_draw_avatar_heart_body(canvas, frame, frames)
                : mode == 18 ? scene_draw_avatar_heart_pyramid(canvas, frame, frames)
                : mode == 17 ? scene_draw_avatar_heart_tri(canvas, frame, frames)
                : mode == 16 ? scene_draw_avatar_heart_eye(canvas, frame, frames)

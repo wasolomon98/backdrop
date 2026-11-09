@@ -675,3 +675,52 @@ middle ring's back and its front before that ring's front.
 
 The eye stays `#7070C7` at 1.5 px and rises from alpha 0.34 to 0.50.
 Design note, unreviewed.
+
+## Optional heart-nested
+
+`-m heart-nested` keeps heart-body's motion and retunes depth, stroke, and
+the fold seam. Depth 0 is the outer sphere, nearest the viewer. The viewer
+is outside it. Painter's order, farthest first:
+
+1. depth 0 back, the outer circle's far hemisphere
+2. depth 1 back, empty, because the middle circle folds about Y
+3. depth 2 back, the inner circle's far hemisphere
+4. depth 2 contents: the octahedron, the eye, the L
+5. depth 2 front, the inner circle's near hemisphere
+6. the still pyramid
+7. depth 1 contents: middle circle back, folding triangle, square, pentagon, middle circle front
+8. depth 1 front, empty
+9. depth 0 contents: triangle, then square, then pentagon
+10. depth 0 front, the outer circle's near hemisphere
+
+Within a layer's contents the polygons go triangle, square, pentagon, the
+same way every frame. A circle that folds about X puts its back in that
+depth's back slot and its front in the front slot. The middle circle folds
+about Y, so both of its halves stay in the depth 1 band, back then front,
+with the shapes between them. The middle triangle alternates one full turn
+about Y and one about X, and it stays in that same band so the handoff
+does not jump layers. The pyramid is behind all of depth 1 and in front of
+the inner sphere. It is a closed equilateral triangle inscribed in the
+middle ring, so its sides are tangent to the inner circle.
+
+The octahedron is three planes at the inner radius. Two are the existing
+diamonds, one folded about Y and one about X a quarter turn ahead. The
+third is the face-on diamond already implied by the quiet inner square,
+now drawn at the same stroke and alpha as the other two.
+
+Circle strokes are `canvas/64`, then three quarters of that at each deeper
+sphere. A shape stroke is two thirds of its circle. Construction lines are
+a quarter of the shape stroke at alpha 1/4. Layer alphas are 15/16, 3/4
+and 5/8. On a 512 canvas that is circle strokes 8, 6 and 4.5, where
+heart-body used 9, 6.5 and 5, and shape strokes about 5.33, 4 and 3, where
+heart-body used 6, 4.5 and 4. The pyramid uses the middle shape stroke
+instead of 2 px, colour `#6B6B6B`, alpha 5/8. The eye is half the inner
+shape stroke, `#7070C7`, alpha 1/2. The L is a quarter of the inner radius,
+the inner shape stroke wide, alpha 1/2.
+
+A ring used to be four open quarters with flat ends, so the poles, where
+the fold crosses the picture plane, met as a hard cut and the outer green
+stepped from `#18FF18` to `#41E341`. Each half is now cut at the exact
+pole, the nearby arc fades between those inks, and a round cap of the
+midpoint colour covers the join. An edge-on ring is one stroke, so the two
+halves are not drawn twice. Design note, unreviewed.
