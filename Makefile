@@ -7,7 +7,7 @@ SIGL    ?= ../sigl
 
 MODULES  = scene
 PROGRAMS = backdrop p6png
-TOOLS    = canvas_sample
+TOOLS    = canvas_sample choreograph
 OBJS     = $(MODULES:=.o)
 TESTS    = $(MODULES:=_test)
 
@@ -41,7 +41,7 @@ canvas_sample: canvas_sample.o
 %_test: %.c %.h $(OBJS) | $(SIGL)/libsigl.a
 	$(CC) $(CFLAGS) -D$(shell echo $* | tr a-z A-Z)_TEST $< $(filter-out $*.o,$(OBJS)) $(LDLIBS) -o $@
 
-test: $(TESTS) $(PROGRAMS) $(TOOLS) pfp-test
+test: $(TESTS) $(PROGRAMS) $(TOOLS) pfp-test choreograph-test
 	@for t in $(TESTS); do printf '%s: ' $$t; ./$$t || exit 1; done
 	@sh test.sh
 
@@ -58,6 +58,13 @@ clean:
 # Offline export only; not installed or run by the desktop driver.
 pfp: pfp.c scene.o $(SIGL)/libsigl.a scene.h
 	$(CC) $(CFLAGS) -o $@ pfp.c scene.o $(LDLIBS)
+
+choreograph: choreograph.c scene.o $(SIGL)/libsigl.a scene.h
+	$(CC) $(CFLAGS) -o $@ choreograph.c scene.o $(LDLIBS)
+
+.PHONY: choreograph-test
+choreograph-test: choreograph
+	sh choreograph_test.sh
 
 .PHONY: pfp-test
 pfp-test: pfp

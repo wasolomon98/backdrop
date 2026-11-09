@@ -18,10 +18,32 @@
 
 static void usage(FILE *out)
 {
-    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-m rings|layers] -o OUTPUT.gif\n"
-          "  -s 16..16384 (default 128); -n 1..10000 (default rings:120, layers:240)\n"
+    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-g white]\n"
+          "          [-m rings|...|heart|heart-z|heart-soft|heart-tone]\n"
+          "          -o OUTPUT.gif\n"
+          "  -s 16..16384 (default 128); -n 1..10000\n"
+          "  default frames: rings/depth/squares and the heart modes 120,\n"
+          "                  layers/phases/motifs 240\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
-          "  -m rings (default, original) or layers (four axial depth layers)\n"
+          "  -m rings (default, offwhite), layers, phases, motifs,\n"
+          "     depth (quieter inner rings on white),\n"
+          "     squares (white ground, Y-folding square copies),\n"
+          "     squares-legible (optional heavier comparison),\n"
+          "     heart (three circles, inner square folds, white),\n"
+          "     heart-z (heart, outer squares turn in the plane),\n"
+          "     heart-soft (heart-z plus quiet squares and pentagrams),\n"
+          "     heart-tone (softer inner inks, hairline fixed squares),\n"
+          "     heart-back (heart-tone, outer rear ring #41E341),\n"
+          "     heart-gem (second inner diamond, light links, small L),\n"
+          "     heart-midy (heart-gem, middle ring folds about Y),\n"
+          "     heart-sphere (outer ring follows its own depth),\n"
+          "     heart-hoop (heart-sphere plus a perpendicular outer ring),\n"
+          "     heart-eye (heart-midy, wider L, faint half-height diamond),\n"
+          "     heart-tri (heart-eye, lighter inner triangle, static upright one),\n"
+          "     heart-pyramid (heart-tri, darker still triangle and eye),\n"
+          "     heart-body (fitted still triangle behind, inner triangle folds),\n"
+          "     heart-nested (hemisphere stack, one stroke scale)\n"
+          "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
 
@@ -64,6 +86,156 @@ static void palette(unsigned char rgb[PALETTE_SIZE][3])
     }
     for (int i = 0; i < 40; i++)
         for (int c = 0; c < 3; c++) rgb[216 + i][c] = (unsigned char)((i * 250 + 19) / 39);
+}
+
+/* Depth frames only. The 6x6x6 cube leaves pale ink nearer a gray step or
+ * white, so a thin green stroke breaks into green and gray specks. These
+ * ramps stay on the line from white to each ink. Unreviewed. */
+static void palette_depth(unsigned char rgb[PALETTE_SIZE][3])
+{
+    int n = 0;
+    for (int r = 0; r < 4; r++)
+        for (int g = 0; g < 4; g++)
+            for (int b = 0; b < 4; b++) {
+                rgb[n][0] = (unsigned char)(r * 85);
+                rgb[n][1] = (unsigned char)(g * 85);
+                rgb[n][2] = (unsigned char)(b * 85);
+                n++;
+            }
+    for (int i = 0; i < 24; i++) {
+        int v = 255 - i * 6;
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = (unsigned char)v;
+        n++;
+    }
+    static const int ink[4][3] = {
+        { 0x18, 0xff, 0x18 }, { 0x38, 0x38, 0xd6 },
+        { 0xff, 0x30, 0x30 }, { 0x30, 0x30, 0x30 }
+    };
+    static const int steps[4] = { 48, 40, 40, 40 };
+    for (int k = 0; k < 4; k++)
+        for (int i = 1; i <= steps[k]; i++) {
+            for (int c = 0; c < 3; c++)
+                rgb[n][c] = (unsigned char)(255 + (ink[k][c] - 255) * i / steps[k]);
+            n++;
+        }
+    while (n < PALETTE_SIZE) {
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = 255;
+        n++;
+    }
+}
+
+/* Square-fold frames. Index 0 is exact white. Each ramp leaves white and
+ * ends on an ink, so antialiased fringe stays on the ink instead of a gap. */
+static void palette_squares(unsigned char rgb[PALETTE_SIZE][3])
+{
+    int bg[3] = {
+        (int)((SCENE_SQUARES_BG >> 16) & 255),
+        (int)((SCENE_SQUARES_BG >> 8) & 255),
+        (int)(SCENE_SQUARES_BG & 255)
+    };
+    static const int ink[][3] = {
+        { 0x18, 0xff, 0x18 }, { 0x38, 0x38, 0xd6 },
+        { 0xff, 0x30, 0x30 }, { 0x30, 0x30, 0x30 },
+        { 0x73, 0x76, 0x7e }, { 0xb0, 0xb0, 0xb8 },
+        { 0xf6, 0xf6, 0xf6 }, { 0x96, 0x96, 0x98 }
+    };
+    static const int steps[] = { 36, 32, 28, 28, 16, 12, 12, 12 };
+    int n = 0;
+    rgb[n][0] = (unsigned char)bg[0];
+    rgb[n][1] = (unsigned char)bg[1];
+    rgb[n][2] = (unsigned char)bg[2];
+    n++;
+    for (int k = 0; k < 8; k++)
+        for (int i = 1; i <= steps[k]; i++) {
+            for (int c = 0; c < 3; c++)
+                rgb[n][c] = (unsigned char)((bg[c] * (steps[k] - i) + ink[k][c] * i) / steps[k]);
+            n++;
+        }
+    for (int r = 0; r < 4; r++)
+        for (int g = 0; g < 4; g++)
+            for (int b = 0; b < 4; b++) {
+                rgb[n][0] = (unsigned char)(r * 85);
+                rgb[n][1] = (unsigned char)(g * 85);
+                rgb[n][2] = (unsigned char)(b * 85);
+                n++;
+            }
+    while (n < PALETTE_SIZE) {
+        rgb[n][0] = (unsigned char)bg[0];
+        rgb[n][1] = (unsigned char)bg[1];
+        rgb[n][2] = (unsigned char)bg[2];
+        n++;
+    }
+}
+
+/* heart-tone only. Ramps from white to the full inks and to the two softened
+ * sets, so a paler inner green is not pulled back onto the neon ramp. */
+static void palette_tone(unsigned char rgb[PALETTE_SIZE][3])
+{
+    static const int ink[][3] = {
+        { 0x18, 0xff, 0x18 }, { 0x38, 0x38, 0xd6 }, { 0xff, 0x30, 0x30 }, { 0x30, 0x30, 0x30 },
+        { 0x41, 0xe3, 0x41 }, { 0x57, 0x57, 0xc6 }, { 0xe3, 0x52, 0x52 }, { 0x57, 0x57, 0x57 },
+        { 0x5e, 0xdd, 0x5e }, { 0x70, 0x70, 0xc7 }, { 0xdd, 0x6b, 0x6b }, { 0x6b, 0x6b, 0x6b }
+    };
+    static const int steps[] = { 20, 18, 16, 14, 14, 14, 12, 12, 12, 12, 10, 10 };
+    int n = 0;
+    rgb[0][0] = rgb[0][1] = rgb[0][2] = 255;
+    n = 1;
+    for (int k = 0; k < 12; k++)
+        for (int i = 1; i <= steps[k]; i++) {
+            for (int c = 0; c < 3; c++)
+                rgb[n][c] = (unsigned char)((255 * (steps[k] - i) + ink[k][c] * i) / steps[k]);
+            n++;
+        }
+    for (int i = 0; i < 24 && n < PALETTE_SIZE; i++) {
+        int v = 250 - i * 8;
+        if (v < 0) v = 0;
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = (unsigned char)v;
+        n++;
+    }
+    while (n < PALETTE_SIZE) {
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = 255;
+        n++;
+    }
+}
+
+static unsigned nearest(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3],
+                        int start, int stop)
+{
+    int r = (int)((pixel >> 16) & 255), g = (int)((pixel >> 8) & 255);
+    int b = (int)(pixel & 255);
+    unsigned best = (unsigned)start;
+    int best_d = 1 << 30;
+    for (int i = start; i < stop; i++) {
+        int dr = r - rgb[i][0], dg = g - rgb[i][1], db = b - rgb[i][2];
+        int d = dr * dr + dg * dg + db * db;
+        if (d < best_d) { best_d = d; best = (unsigned)i; }
+    }
+    return best;
+}
+
+/* 64 cube, 24 gray, then green, blue, red, dark. */
+static unsigned index_depth(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
+{
+    int r = (int)((pixel >> 16) & 255), g = (int)((pixel >> 8) & 255);
+    int b = (int)(pixel & 255);
+    int start = 64, stop = 88;
+    if (g > r + 1 && g > b + 1) { start = 88; stop = 136; }
+    else if (b > r + 1 && b > g + 1) { start = 136; stop = 176; }
+    else if (r > g + 1 && r > b + 1) { start = 176; stop = 216; }
+    else if (r != g || g != b) { start = 216; stop = 256; }
+    {
+        unsigned ramp = nearest(pixel, rgb, start, stop);
+        unsigned cube = nearest(pixel, rgb, 0, 64);
+        int dr = r - rgb[ramp][0], dg = g - rgb[ramp][1], db = b - rgb[ramp][2];
+        int cr = r - rgb[cube][0], cg = g - rgb[cube][1], cb = b - rgb[cube][2];
+        return dr * dr + dg * dg + db * db <= cr * cr + cg * cg + cb * cb ? ramp : cube;
+    }
+}
+
+static unsigned index_squares(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
+{
+    if (pixel == SCENE_SQUARES_BG) return 0;
+    return nearest(pixel, rgb, 0, PALETTE_SIZE);
 }
 
 static unsigned index_of(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
@@ -115,8 +287,9 @@ static void code(bitstream *s, unsigned value)
  * threshold. This is true dictionary LZW with bounded compression; it trades
  * compression ratio for a small encoder with no variable-width boundary cases.
  * Hash slots hold (prefix, next byte) => dictionary code, never pixel pointers. */
+/* kind 0: paper cube. kind 1: white depth ramps. kind 2: white square ramps. */
 static void image(FILE *out, const sigl_canvas *canvas, unsigned delay,
-                  unsigned char rgb[PALETTE_SIZE][3])
+                  unsigned char rgb[PALETTE_SIZE][3], int kind)
 {
     int keys[HASH_SIZE], values[HASH_SIZE];
     unsigned next = 258, prefix = 0;
@@ -135,7 +308,9 @@ static void image(FILE *out, const sigl_canvas *canvas, unsigned delay,
     for (int y = 0; y < canvas->h; y++) {
         const uint32_t *row = sigl_px(canvas, 0, y);
         for (int x = 0; x < canvas->w; x++) {
-            unsigned pixel = index_of(row[x], rgb);
+            unsigned pixel = kind == 2 ? index_squares(row[x], rgb)
+                            : kind == 1 ? index_depth(row[x], rgb)
+                            : index_of(row[x], rgb);
             if (!have_prefix) { prefix = pixel; have_prefix = 1; continue; }
             int key = (int)(prefix * 256 + pixel);
             unsigned slot = ((unsigned)key * 2654435761u) & (HASH_SIZE - 1);
@@ -170,7 +345,7 @@ int main(int argc, char **argv)
 {
     long size = 128, frames = 120, delay = 5;
     const char *path = NULL;
-    int layers = 0, frames_explicit = 0;
+    int mode = 0, frames_explicit = 0, white = 0;
     unsigned char rgb[PALETTE_SIZE][3];
     FILE *out;
     sigl_canvas *canvas;
@@ -184,7 +359,7 @@ int main(int argc, char **argv)
         if (!strcmp(flag, "-s")) { target = &size; lo = 16; hi = SIGL_SIDE_MAX; }
         else if (!strcmp(flag, "-n")) { target = &frames; hi = 10000; }
         else if (!strcmp(flag, "-d")) { target = &delay; hi = 65535; }
-        else if (strcmp(flag, "-o") && strcmp(flag, "-m")) goto misuse;
+        else if (strcmp(flag, "-o") && strcmp(flag, "-m") && strcmp(flag, "-g")) goto misuse;
         if (++i == argc) goto misuse;
         bad = argv[i];
         if (target) {
@@ -193,8 +368,30 @@ int main(int argc, char **argv)
             *target = value;
             if (target == &frames) frames_explicit = 1;
         } else if (!strcmp(flag, "-m")) {
-            if (!strcmp(argv[i], "rings")) layers = 0;
-            else if (!strcmp(argv[i], "layers")) layers = 1;
+            if (!strcmp(argv[i], "rings")) mode = 0;
+            else if (!strcmp(argv[i], "layers")) mode = 1;
+            else if (!strcmp(argv[i], "phases")) mode = 2;
+            else if (!strcmp(argv[i], "motifs")) mode = 3;
+            else if (!strcmp(argv[i], "depth")) mode = 4;
+            else if (!strcmp(argv[i], "squares")) mode = 5;
+            else if (!strcmp(argv[i], "squares-legible")) mode = 6;
+            else if (!strcmp(argv[i], "heart")) mode = 7;
+            else if (!strcmp(argv[i], "heart-z")) mode = 8;
+            else if (!strcmp(argv[i], "heart-soft")) mode = 9;
+            else if (!strcmp(argv[i], "heart-tone")) mode = 10;
+            else if (!strcmp(argv[i], "heart-back")) mode = 11;
+            else if (!strcmp(argv[i], "heart-gem")) mode = 12;
+            else if (!strcmp(argv[i], "heart-midy")) mode = 13;
+            else if (!strcmp(argv[i], "heart-sphere")) mode = 14;
+            else if (!strcmp(argv[i], "heart-hoop")) mode = 15;
+            else if (!strcmp(argv[i], "heart-eye")) mode = 16;
+            else if (!strcmp(argv[i], "heart-tri")) mode = 17;
+            else if (!strcmp(argv[i], "heart-pyramid")) mode = 18;
+            else if (!strcmp(argv[i], "heart-body")) mode = 19;
+            else if (!strcmp(argv[i], "heart-nested")) mode = 20;
+            else goto misuse;
+        } else if (!strcmp(flag, "-g")) {
+            if (!strcmp(argv[i], "white")) white = 1;
             else goto misuse;
         } else {
             if (!*argv[i]) goto misuse;
@@ -202,7 +399,8 @@ int main(int argc, char **argv)
         }
     }
     if (!path) { bad = "missing -o OUTPUT.gif"; goto misuse; }
-    if (layers && !frames_explicit) frames = 240;
+    if (white && mode != 0) { bad = "white"; goto misuse; }
+    if (mode >= 1 && mode <= 3 && !frames_explicit) frames = 240;
     canvas = sigl_canvas_alloc((int)size, (int)size);
     if (!canvas) { fputs("pfp: canvas allocation failed\n", stderr); return 1; }
     out = fopen(path, "wb");
@@ -210,17 +408,41 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    palette(rgb);
+    if (mode >= 10 && mode <= 20) palette_tone(rgb);
+    else if (mode >= 5 && mode <= 9) palette_squares(rgb);
+    else if (mode == 4) palette_depth(rgb);
+    else palette(rgb);
     fwrite("GIF89a", 1, 6, out);
     word(out, (unsigned)size); word(out, (unsigned)size);
     fputc(0xf7, out); fputc(255, out); fputc(0, out);
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int rc = layers ? scene_draw_avatar_layers(canvas, frame, frames)
-                        : scene_draw_avatar(canvas, frame, frames);
+        int kind = (mode >= 5 && mode <= 20) ? 2 : mode == 4 ? 1 : 0;
+        int rc = mode == 20 ? scene_draw_avatar_heart_nested(canvas, frame, frames)
+               : mode == 19 ? scene_draw_avatar_heart_body(canvas, frame, frames)
+               : mode == 18 ? scene_draw_avatar_heart_pyramid(canvas, frame, frames)
+               : mode == 17 ? scene_draw_avatar_heart_tri(canvas, frame, frames)
+               : mode == 16 ? scene_draw_avatar_heart_eye(canvas, frame, frames)
+               : mode == 15 ? scene_draw_avatar_heart_hoop(canvas, frame, frames)
+               : mode == 14 ? scene_draw_avatar_heart_sphere(canvas, frame, frames)
+               : mode == 13 ? scene_draw_avatar_heart_midy(canvas, frame, frames)
+               : mode == 12 ? scene_draw_avatar_heart_gem(canvas, frame, frames)
+               : mode == 11 ? scene_draw_avatar_heart_back(canvas, frame, frames)
+               : mode == 10 ? scene_draw_avatar_heart_tone(canvas, frame, frames)
+               : mode == 9 ? scene_draw_avatar_heart_soft(canvas, frame, frames)
+               : mode == 8 ? scene_draw_avatar_heart_z(canvas, frame, frames)
+               : mode == 7 ? scene_draw_avatar_heart(canvas, frame, frames)
+               : mode == 6 ? scene_draw_avatar_squares_legible(canvas, frame, frames)
+               : mode == 5 ? scene_draw_avatar_squares(canvas, frame, frames)
+               : mode == 4 ? scene_draw_avatar_depth(canvas, frame, frames)
+               : mode == 3 ? scene_draw_avatar_motifs(canvas, frame, frames)
+               : mode == 2 ? scene_draw_avatar_phases(canvas, frame, frames)
+               : mode == 1 ? scene_draw_avatar_layers(canvas, frame, frames)
+               : white ? scene_draw_avatar_ground(canvas, frame, frames, 0xFFFFFFu)
+                       : scene_draw_avatar(canvas, frame, frames);
         if (rc < 0) { render_failed = 1; break; }
-        image(out, canvas, (unsigned)delay, rgb);
+        image(out, canvas, (unsigned)delay, rgb, kind);
     }
     if (!ferror(out) && !render_failed) fputc(0x3b, out);
     failed = ferror(out);

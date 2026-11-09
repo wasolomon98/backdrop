@@ -249,3 +249,478 @@ adjacent-angle continuity checks, and allocation-failure injection. Current
 self-mask union references verify compositing arithmetic but are not an
 independent proof of the depth-clipping implementation. The passing suites
 do not close these gaps; retain them as explicit follow-ups.
+
+## Optional phase choreography
+
+Design note (unreviewed by Solomon). `-m layers` stays the approved baseline.
+`-m phases` is an optional pose from an offline search in `choreograph`. It
+keeps the same radii, stroke weights, colours, rates, axes, 240-frame loop and
+back/middle/front single-coverage compositing. It does not replace layers, and
+it does not change rings or the desktop.
+
+The search does not simulate bodies or test 3D collision. It scores painted
+stroke overlap. For each sample, each cell's union coverage is rasterized with
+the same masks the avatar uses. E is the sum over cell pairs of
+`weight * sum(min(coverage)) / 255`. The weight is 4 for two cells at the same
+depth, 2 for neighboring depths, and 1 otherwise. The score of a grid is
+`sum E(i)^2 + sum E(i)*E(next)`, with the last sample neighboring the first.
+A lower score means less piled, less persistent overlap. It is not a promise
+that strokes never cross.
+
+Some crossings cannot be removed by a phase. An in-plane polygon stays
+inscribed in its circle, so its vertices meet that circle on every frame.
+A folding cell still passes through edge-on and its stroke crosses the
+interior. Uniform Z and N circles have no visible spin, so their phase is
+fixed at zero. There is no universal constant that avoids coincidence, and
+none is claimed.
+
+`./choreograph` is deterministic. Seed `20261108`, lattice 12, two passes,
+two starts (all-zero, then a seeded stagger), 20 visible knobs. Folding
+polygons also get an in-plane orient before the fold; that second phase is
+part of this search, not a new axis. The search grid is 60 frames of the
+240-frame loop at 128 px. Finalists are then scored on a disjoint 120-frame
+grid at 192 px and, separately, on all 240 frames at 256 px. A candidate is
+kept only when both of those grids beat the zero-phase baseline by more than
+0.5 percent. The denser grids are not the ones that chose the steps.
+
+Measured on this machine, one run, `cpu_s 57.222` (about 57.2 seconds of CPU).
+Search evaluations: 960 pose scores. Dense evaluations: 3. Confirm evaluations: 3.
+The zero-start descent won the 192 px grid and also won the 256 px grid. The
+stagger start scored slightly better on the coarse search grid and worse on
+both holdouts, so it was not adopted.
+
+| Grid | Baseline score | Candidate score | Baseline mass | Candidate mass |
+| --- | --- | --- | --- | --- |
+| search 128 px, 60 frames | 188371360.65285656 | 171601268.92336792 | 74900.4156862745 | 71572.690196078416 |
+| dense 192 px, 120 frames | 396629488.56685877 | 352427555.45883882 | 153430.27450980389 | 145121.35294117648 |
+| confirm 256 px, 240 frames | 792002866.16716635 | 714664297.21862376 | 306518.57254901924 | 292184.64705882355 |
+
+That is 8.9027 percent lower on the search score, 11.1444 percent lower on the
+dense score, and 9.7649 percent lower on the full 256 px loop. Overlap mass on
+that full loop is 4.6764 percent lower. Scores from different grids are not
+comparable with each other. Rates and axes are untouched, so the Latin
+row/column uniqueness stands and no speed is repeated.
+
+Depth-major twelfths of a turn, then circle, triangle, square, pentagon.
+Fold phase (the existing angle): `0 3 9 6 / 0 0 0 11 / 0 9 1 10 / 0 11 0 0`.
+In-plane orient, used only by folding polygons: `0 2 2 0 / 0 0 0 7 / 0 1 0 0 / 0 0 1 11`.
+`./choreograph` reprints this report. `./pfp -m phases -s 256 -n 240 -d 5 -o
+/tmp/scry-pfp-256-tuned.gif` draws the candidate. `-m layers` remains the
+baseline those numbers were measured against.
+
+## Optional motif timing
+
+Design note (unreviewed by Solomon). Solomon asked for recognizable geometric
+motifs with a real dwell, then cleaner passes between them. `-m motifs` is
+that optional pose. `-m layers` and `-m phases` are unchanged comparison poses.
+Nothing here is merged to the desktop.
+
+### What the fixed geometry cannot do
+
+Every shape is concentric. Radii halve: 1, 1/2, 1/4, 1/8. There is one circle,
+one triangle, one square and one pentagon at each depth. Phase and in-plane
+orient are the only free timing. No shape is translated, and no new edge is drawn.
+
+- A vesica needs two equal circles whose centres are one radius apart. These
+  centres coincide and no two circles share a radius, so a vesica is impossible.
+- A hexagram needs two equal triangles. The only folding triangles are depths
+  0 and 2, circumradius ratio 4. The inner one sits inside the outer inradius
+  (`R/4 < R/2`), so the edges never meet. Opposing apexes are a nested pair,
+  not a hexagram.
+- An eight-pointed star needs two equal squares. The folding squares are depths
+  0 and 3, ratio 8, and the inner square is inside the outer inradius. A 45°
+  offset is a nested diamond, not an octagram.
+- A pentagram is the diagonals of a pentagon. Layers draws the outline only.
+  The radius ratio is 2, not the golden ratio (about 1.618), and the pentagram's
+  inner pentagon is about 0.382 of the outer circumradius, not 1/2 or 1/8.
+  A 36° nested pair is not a pentagram and not a golden-ratio figure.
+
+### What was searched
+
+`./choreograph --objective motif` keeps the overlap search available as the
+default. The motif objective, unreviewed, is lexicographic:
+
+1. On the even frames of the 240-frame loop, maximize the sum of four open-pose
+   qualities. A folding polygon counts as open only while every vertex stays
+   near its circumradius. Nested pairs score the half-step (60°, 45°, 36°).
+   The outer triangle and square score minimum vertex separation, saturating
+   at 12°. Quality is multiplied by the fourth power of each fold's `|cos|`,
+   so the credit sits on the face-on dwell and dies when a shape is edge-on.
+2. Then one refinement pass may change a phase only when that even-frame sum
+   stays at least 98% of the motif result and the painted overlap that falls
+   outside those open poses goes down. Overlap is the same weighted
+   min-coverage mass as the phase search.
+
+A mirrored face-on later in the same turn does not have to repeat the pointing,
+so a pair may dwell once per loop. The loop brings it back. A run shorter than
+6 frames above quality 0.5 is not accepted. Odd frames are held out of the
+search. Adoption required the odd-frame motif sum to beat both the zero pose
+and the phase pose by more than 0.08, and each of the three nested terms to
+hold a run of at least 6 frames with mean quality at least 0.025 on all 240
+frames. Overlap is reported beside that, including when it competes.
+
+Measured on this machine, seed `20261109`, lattice 120, two passes, two starts.
+Motif evaluations: 9600. Refinement evaluations: 2380. `cpu_s 42.015`.
+Confirm raster: 160 px, all 240 frames.
+
+| Pose | Odd-frame motif sum | Confirm overlap mass | Overlap outside open poses |
+| --- | --- | --- | --- |
+| layers baseline | 0.10193062119133761 | 302763.2156862744 | 285556.41512718447 |
+| phases | 0.10646441395414277 | 290996.8156862742 | 263925.85720122611 |
+| motifs | 0.37448984659690709 | 292479.11764705903 | 192435.07879710922 |
+
+The motif sum is 3.67 times the baseline and 3.52 times the phase pose.
+Total overlap mass is 3.397% below the baseline and 0.509% above the phase
+pose, so the overlap-only pose remains the cleaner of the two tuned poses.
+Overlap outside the open motifs is 32.610% below the baseline. The coincidence
+score (`sum E^2 + sum E·E(next)`) is 771541256.79867709, 708833938.43249524
+and 720483798.14983451 for baseline, phases and motifs. Goals compete: motifs
+are much stronger here, and the phase pose still wins raw overlap.
+
+| Moment | Frame | Time | What is actually there |
+| --- | --- | --- | --- |
+| outer triangle and square | 12 | 0.60 s | Same circle, both open (face 0.988 and 0.966). Minimum vertex gap 14.82°. Six edge crossings. Not a named star. |
+| nested pentagons | 21 | 1.05 s | Depths 1 and 3, radii 1/2 and 1/8, offset 36°. Quality 0.966. Contained, zero crossings. Two runs, longest 9 frames (0.45 s). |
+| nested triangles | 47 | 2.35 s | Depths 0 and 2, radii 1 and 1/4, opposing apexes at 60°. Quality 0.818. Contained, zero crossings. One run of 7 frames (0.35 s) per loop. |
+| nested squares | 77 | 3.85 s | Depths 0 and 3, radii 1 and 1/8, offset 45°. Quality 0.999. Contained, zero crossings. Two runs, longest 20 frames (1.0 s). |
+
+`./pfp -m motifs -s 256 -n 240 -d 5 -o /tmp/scry-pfp-256-motifs.gif` draws it.
+Frame 160 (8.00 s) is a gap where all four qualities are about 0. The phase
+candidate is still `./pfp -m phases`.
+
+## Rings on white, and an optional depth pass
+
+The kept avatar is `-m rings`: six circles folding about X, rates
+`+1 +2 +3 -4 +5 -6`, level 1 reversed. That path still paints the house
+offwhite `0xFAFAFA`. `-g white` is only for that mode and fills `#FFFFFF`
+before the same strokes, so coverage blends onto white. It does not change
+layers, phases, motifs, or the desktop.
+
+`-m depth` is a separate picture on white. Radii, polygon turns and the six
+ring rates stay the rings values. Level 0 keeps its stroke. Inner levels use
+scales 0.90, 0.76, 0.62, 0.50, 0.40 and alphas 0.72, 0.52, 0.36, 0.24, 0.16,
+the same alpha on the front and back of each ring. Six static grey lines,
+0.55 to 0.85 px at alpha 0.22, run from an open centre to just inside the
+outer ring, 30 degrees off the axes. They are a reading aid, not a camera
+and not a claim about which way the cone points. Design note, unreviewed.
+Default timing matches rings: 120 frames at 5 centiseconds.
+The depth GIF uses its own palette: a coarse 4-level cube plus ramps from
+white to each ink and to grey. The shared 6x6x6 cube maps a pale green
+fringe to a grey step or to white, which opens gaps in a line the
+full-color raster still draws continuously. Other modes keep that cube.
+A 2x supersample fed through the old cube made the inner gaps worse,
+because it diluted the stroke. Raising the thin strokes to a 1.05 px
+floor did not close the remaining gaps. The innermost ring stays about
+0.55 px at alpha 0.16. At a 64 px avatar that is about 0.07 px and
+cannot stay a continuous outline.
+
+## Optional squares
+
+`-m squares` keeps the depth radii, circle folds about X, and the other
+polygons' in-plane turns. The ground is exact `#FFFFFF`, and the GIF ramps
+run from that white to each ink so the fringe does not open gaps. A Discord
+Nitro frame can draw its own green ring around the avatar; that ring is not
+part of this picture.
+
+Squares are the exception to the in-plane turns. Each depth keeps a fixed
+outline and adds a copy that folds about the vertical axis, left and right.
+Even depths sit as a diamond (vertex up). Odd depths sit upright (side up).
+That 45-degree change is which way the square is drawn, not a fold about a
+diagonal. Fold counts per loop are -1, +2, -3, +4, -5, +6. The fixed outline
+is drawn at 0.34 of that level's alpha, under the pentagon and triangle.
+When the copy is face-on the two blends meet and the blue is a little
+stronger than the copy alone. Front and back of the copy share one alpha.
+
+A 512 file shown at 32 px is scaled 16:1, and the same file at about 100 px
+(the enlarged profile view) is scaled about 5:1. One hairline cannot survive
+both. Stroke floors on a 512 master, scaled with the canvas, are 14, 10, 8,
+6, 5, 3.5 px from the outside in, and never more than 0.42 of that level's
+radius. Alphas are 0.95, 0.82, 0.68, 0.56, 0.46, 0.38. The outer ring is the
+part meant to stay a ring at 32 and 40. Inner levels stay nearer a 1 px line
+at a 100 px profile, so the larger view keeps the nested wheel. Drawing the
+same mode directly at 32 or 40 is not the same pixels as scaling the 512
+file down. The GIF palette's first entry is `#FFFFFF` exactly. Design note,
+unreviewed. Default
+timing is the rings loop, 120 frames at 5 centiseconds.
+
+`-m squares-legible` is a separate comparison, not a replacement. It keeps
+three depths instead of six, drops the guide lines, construction, and vertex
+dots, and drops the triangle and pentagon on the innermost of those three.
+Floors are 20, 13, 9 px at 512. Alphas are 0.98, 0.86, 0.72. The fixed
+square is 0.48 of the level alpha. It is heavier at 32 px and still has the
+outer wheel when opened near 100 px. Same ground, folds, orientations, and
+loop.
+
+## Optional heart
+
+`-m heart` starts from that three-circle picture and changes four things.
+The moving squares on the outer two depths are gone. Only the innermost
+square folds, one turn per loop, about the vertical axis, opposite the outer
+circle. Quiet fixed squares remain on all three depths, at 0.40 of the level
+alpha. Circle strokes at a 512 master are 9, 6.5 and 5 px. Polygon strokes
+are 6, 4.5 and 4 px. The figure is pulled in so those strokes end inside the
+circular crop.
+
+The crop is a disc of radius `width/2 - 4`. On the legible picture the outer
+square's vertex sits near radius 247 and the 20 px stroke reaches about 257,
+five pixels past the crop, so the corners are erased after they are drawn.
+The mask box is large enough; it is clamped to the canvas, not to that disc.
+Deleting the moving outer squares does not move that crop. The heart picture
+fits the strokes inside it instead.
+
+The loop stays 120 frames at 5 centiseconds, 6 seconds, the same angular
+speed. One full turn already brings every circle back to the same angle.
+A second turn would pass through the same flat pose and would not close the
+picture any better. The seam on the legible file is that flat pose. At frame
+0 every sample has depth 0 and the old rule paints the whole ring in front.
+Frame 119, one step before the repeat, still has one half in front and the
+other half behind the polygons. A whole-picture average of those two frames
+looks like ordinary motion (about the same size as the step from frame 0 to
+frame 1). The upper and lower thirds do not: on the legible file the lower
+third jumps about twice as hard as the upper third across the repeat. Along
+the inner circle the missing green is other ink, red, blue or dark, not
+white, so that break is coverage by the shapes, not the GIF palette opening
+holes. Heart keeps the half that was already in front when the ring arrives
+at the flat pose, so frame 119 and frame 0 show the same half. The swap is
+the next step, when the ring actually leaves the plane. Design note,
+unreviewed. The back of a folded circle is still the round outline, and
+shapes in front of it still cover it. Thinning the strokes makes those
+crossings smaller. It does not remove them.
+
+## Optional heart-z
+
+`-m heart-z` is the heart picture with the outer two squares turning in the
+picture plane. It does not replace `-m heart`. Level 0 starts as a diamond
+and turns one square-step per loop, the opposite way from the triangle.
+Level 1 starts upright and turns the other way, two square-steps per loop.
+Those are the rates already used for squares in the avatar. The innermost
+square still folds once per loop about the vertical axis. Strokes and the
+white ground are the heart values.
+
+Each of those squares is drawn before the circle of its own depth, and
+before that depth's triangle and pentagon. It stays in front of the deeper
+circles already painted. The green ring of a depth is therefore not covered
+by its own square. The folding square's front and back passes are unchanged:
+its back is after its circle's back, and its front is before its circle's
+front.
+
+A square corner is mitred, so the ink reaches about `(stroke / 2) * sqrt(2)`
+past the vertex. The heart inset already pulls the 9 px outer circle inside
+the crop, and that pull is enough for a 6 px mitred corner as well. The crop
+radius is still `width / 2 - 4`. Design note, unreviewed.
+
+## Optional heart-soft
+
+`-m heart-soft` keeps heart-z and adds three light pieces. A fixed diamond
+sits under the turning outer square, and a fixed upright square sits under
+the turning middle square. They use the same quiet weight as the heart
+picture, 0.40 of that level's alpha, and the same stroke. The inner depth
+already has that quiet square, so it is not drawn twice. Each fixed square
+is painted before the turning square of the same depth, and both are painted
+before that depth's circle, triangle, and pentagon. They are not placed
+behind the deeper circles.
+
+Each of the two outer pentagons also gets the construction pentagram: every
+second vertex, the unit line, alpha 0.22, the same mark as the desktop
+construction. It is drawn just before that pentagon's strong outline. The
+circles, the folding inner square, the white ground, and the flat-pose rule
+are unchanged. Design note, unreviewed.
+
+## Optional heart-tone
+
+`-m heart-tone` keeps heart-soft's motion and adds a quieter inner colour.
+The fixed outer diamond and the fixed middle square stay, but they are drawn
+like the pentagram: the unit line at alpha 0.22, not the 0.40 shape stroke.
+They are painted before the turning square of the same depth, and before
+that depth's circle. The innermost ring keeps its one quiet diamond, the
+shape stroke at 0.40 of 0.68, in the level-2 blue. It is not drawn again.
+The pentagram stays at alpha 0.22.
+
+Depth is a change of ink, not of width. Level 0 keeps the full colours.
+Level 1 is 30% `#A0A0A0`: green `#41E341`, blue `#5757C6`, red `#E35252`,
+dark `#575757`. Level 2 is 45% `#B4B4B4`: green `#5EDD5E`, blue `#7070C7`,
+red `#DD6B6B`, dark `#6B6B6B`. Circle and strong-shape alphas stay 0.94,
+0.80 and 0.68. The GIF palette for this mode has a ramp from white to each
+of those inks, so the paler green is not pulled back to the neon green.
+Design note, unreviewed.
+
+## Optional heart-back
+
+`-m heart-back` is heart-tone with one change. The back half of the outer
+circle, the one folding forward about the horizontal axis, is `#41E341` at
+alpha 0.94. That is the middle ring's green. No separate rear colour was
+defined. The front half stays `#18FF18` at 0.94. Inner circles, squares,
+pentagrams, strokes, and the flat-pose rule are unchanged. Which half is
+behind follows the fold, not the top or bottom of the picture. Design note,
+unreviewed.
+
+## Optional heart-gem
+
+`-m heart-gem` keeps heart-back and adds a second diamond on the inner
+ring. The first diamond folds about the vertical axis, one turn per loop.
+The second uses the same four compass vertices and the same speed, but
+folds about the horizontal axis and leads by a quarter turn, so its plane
+stays square to the first. At the start the first diamond is flat to the
+picture and the second is edge-on, a horizontal line. An in-plane turn of
+90 degrees would have drawn the same diamond; this one does not.
+
+Four unit lines at alpha 0.22 join each vertex of the first diamond to the
+same vertex of the second. They stay inside the inner ring. A short L sits
+on the centre: red along +X, green along +Y, each 0.22 of the inner radius,
+unit width, alpha 0.45. Blue +Z is the local marker direction away from the viewer and is not drawn.
+Design note, unreviewed.
+
+## Optional heart-midy
+
+`-m heart-midy` keeps heart-gem, except the middle circle folds about the
+upward axis instead of the horizontal one. It still makes two full turns
+per loop, and the round outline stays. Positive angle is the right-hand
+rule with the thumb pointing up: counterclockwise when that axis points at
+the eye. From the flat pose, the right side of the ring goes behind the
+shapes and the left side comes in front. At the exact flat frame the half
+that was in front on the way in stays in front, so the loop does not pop.
+The outer and inner circles still fold about the horizontal axis. Design
+note, unreviewed.
+
+## Optional heart-sphere
+
+The outer ring was two drawings. A fixed circle was stored in the back
+plane, and the folded arc was split by depth. Once the fold peels inward,
+the ellipse no longer covers that fixed circle, so the round silhouette
+stays behind the shapes and only an inner arc comes forward. That is why
+the outer ring reads as part of the back layer.
+
+`-m heart-sphere` is heart-midy without that fixed outer circle. The folded
+ring alone is drawn. Its near half is composited in front of the nested
+shapes and its far half behind them, using the same front green `#18FF18`
+and rear green `#41E341` as heart-back. Inner lightness, the diamond pair,
+the links, and the red-green L are unchanged. At edge-on the outer ring is
+a line. That is the fold, not a missing circle.
+
+`-m heart-hoop` is a separate candidate, not a replacement. It adds one
+companion outer ring of the same radius and stroke, folded about the upward
+axis, a quarter turn ahead, also without a fixed outline. Whether that
+second ring earns its place is a design choice, not a measured requirement.
+Design note, unreviewed.
+
+## Optional heart-eye
+
+`-m heart-eye` is the reviewed heart-midy picture with two additions.
+The centre L was a unit line, about 0.53 px on a 512 canvas, which
+disappears at profile size. It is now 3.5 px wide on that canvas, still
+0.22 of the inner radius long, alpha 0.45, red along +X and green along +Y.
++Z points away from the viewer and is not drawn.
+
+Behind that L is one stationary diamond on the inner ring: the east and
+west vertices keep the inner radius, and the north and south vertices are
+at half that radius. Stroke 1.5 px on a 512 canvas, colour `#7070C7`, alpha
+0.16. It does not fold and does not replace the two folding diamonds.
+
+Both are drawn after the inner fronts. At the flat pose the second diamond
+is a horizontal line through the centre, and that line was covering the
+unit-width L. The eye is drawn first and the L second, so the marker stays
+on top and the eye stays outside the short arms. Design note, unreviewed.
+
+## Optional heart-tri
+
+`-m heart-tri` is heart-eye with two further changes. The inner of the two
+turning triangles, the one on the middle ring, changes from `#575757` to
+`#909090`. Its 4.5 px stroke and alpha 0.80 stay. The outer triangle stays
+`#303030`.
+
+A second triangle stands still, apex up. Its sides are 6.5 px outside the
+inner circle's centreline on a 512 canvas: half of that circle's 5 px
+stroke, plus 4 px of air. The vertices of an equilateral triangle are twice
+that far, so the tips pass the middle ring. The triangle is drawn before
+the middle ring, and the ring covers the overlap. Stroke 2.0 px, colour
+`#B4B4B4`, alpha 0.28. It does not turn. Design note, unreviewed.
+
+## Optional heart-pyramid
+
+`-m heart-pyramid` keeps heart-tri's geometry and motion. The inner
+triangle, on the middle ring, is the one that turns clockwise: an odd
+level negates the triangle's positive turn, so the apex leaves the top
+toward the right. It still travels two sides of itself per loop. That
+ink stays `#909090` at alpha 0.80, the lightened tone, on the 4.5 px
+stroke.
+
+The still triangle uses the same 2.0 px stroke and moves to `#747474`
+at alpha 0.80, so its ink is a step darker than the clockwise triangle.
+On white that is about grey 144 against the clockwise triangle's grey
+166. The half-height eye stays `#7070C7` and rises from alpha 0.16 to
+0.34. The L is unchanged and is still drawn after the eye. Design note,
+unreviewed.
+
+## Optional heart-body
+
+`-m heart-body` keeps heart-pyramid except for the still triangle, the
+eye, and the inner triangle's motion.
+
+The still triangle is inscribed in the middle ring. Its vertices use that
+ring's radius, apex up. An equilateral triangle's sides are then half as
+far from the centre, which is the innermost circle's radius, so the sides
+are tangent to that circle and the centre diamonds stay inside it. Stroke
+2.0 px, colour `#545454`, alpha 0.80. On white that is about grey 118,
+darker than the inner triangle's grey 166. It is drawn immediately after
+the ground and before every ring's back and front.
+
+The inner triangle no longer turns in the picture plane. Over the first
+half of the loop it folds once about Y, angle `-τ` times twice the loop
+position. Over the second half it folds once about X, angle `-τ` times
+twice the time since the halfway frame. That is the centre diamonds'
+sign, so the flat pose keeps the incoming half in front. Frame 0 and
+frame 60 are the flat upright triangle, where the axis changes. The
+stroke stays 4.5 px, `#909090`, alpha 0.80. Its back is painted with the
+middle ring's back and its front before that ring's front.
+
+The eye stays `#7070C7` at 1.5 px and rises from alpha 0.34 to 0.50.
+Design note, unreviewed.
+
+## Optional heart-nested
+
+`-m heart-nested` keeps heart-body's motion and retunes depth, stroke, and
+the fold seam. Depth 0 is the outer sphere, nearest the viewer. The viewer
+is outside it. Painter's order, farthest first:
+
+1. depth 0 back, the outer circle's far hemisphere
+2. depth 1 back, empty, because the middle circle folds about Y
+3. depth 2 back, the inner circle's far hemisphere
+4. depth 2 contents: the octahedron, the eye, the L
+5. depth 2 front, the inner circle's near hemisphere
+6. the still pyramid
+7. depth 1 contents: middle circle back, folding triangle, square, pentagon, middle circle front
+8. depth 1 front, empty
+9. depth 0 contents: triangle, then square, then pentagon
+10. depth 0 front, the outer circle's near hemisphere
+
+Within a layer's contents the polygons go triangle, square, pentagon, the
+same way every frame. A circle that folds about X puts its back in that
+depth's back slot and its front in the front slot. The middle circle folds
+about Y, so both of its halves stay in the depth 1 band, back then front,
+with the shapes between them. The middle triangle alternates one full turn
+about Y and one about X, and it stays in that same band so the handoff
+does not jump layers. The pyramid is behind all of depth 1 and in front of
+the inner sphere. It is a closed equilateral triangle inscribed in the
+middle ring, so its sides are tangent to the inner circle.
+
+The octahedron is three planes at the inner radius. Two are the existing
+diamonds, one folded about Y and one about X a quarter turn ahead. The
+third is the face-on diamond already implied by the quiet inner square,
+now drawn at the same stroke and alpha as the other two.
+
+Circle strokes are `canvas/64`, then three quarters of that at each deeper
+sphere. A shape stroke is two thirds of its circle. Construction lines are
+a quarter of the shape stroke at alpha 1/4. Layer alphas are 15/16, 3/4
+and 5/8. On a 512 canvas that is circle strokes 8, 6 and 4.5, where
+heart-body used 9, 6.5 and 5, and shape strokes about 5.33, 4 and 3, where
+heart-body used 6, 4.5 and 4. The pyramid uses the middle shape stroke
+instead of 2 px, colour `#6B6B6B`, alpha 5/8. The eye is half the inner
+shape stroke, `#7070C7`, alpha 1/2. The L is a quarter of the inner radius,
+the inner shape stroke wide, alpha 1/2.
+
+A ring used to be four open quarters with flat ends, so the poles, where
+the fold crosses the picture plane, met as a hard cut and the outer green
+stepped from `#18FF18` to `#41E341`. Each half is now cut at the exact
+pole, the nearby arc fades between those inks, and a round cap of the
+midpoint colour covers the join. An edge-on ring is one stroke, so the two
+halves are not drawn twice. Design note, unreviewed.
