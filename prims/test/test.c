@@ -145,6 +145,11 @@ static void test_grid(void)
     expect(at(&f, 8, 0) == 0xFFFFFFFFu, "minor lattice column");
     expect(at(&f, 8, 1) == 0xFFFFFFFFu, "minor vertical arm");
     expect(at(&f, 0, 16) == 0xFF00FF00u, "next major rung");
+    expect(at(&f, 31, 0) == 0xFF00FF00u, "top-right corner");
+    expect(at(&f, 0, 31) == 0xFF00FF00u, "bottom-left corner");
+    expect(at(&f, 31, 31) == 0xFF00FF00u, "bottom-right corner");
+    expect(at(&f, 31, 8) == 0xFFFFFFFFu, "right-edge minor");
+    expect(at(&f, 8, 31) == 0xFFFFFFFFu, "bottom-edge minor");
     memset(&kids, 0, sizeof kids);
     memset(&root, 0, sizeof root);
     root.kind = PRIMS_VBOX;
@@ -160,6 +165,127 @@ static void test_grid(void)
     prims_layout(&root);
     expect(kids[0].w == 5 && kids[1].x == 5 && kids[1].w == 5, "hbox split");
     prims_frame_free(&f);
+}
+
+/* grid.c draws the minor lattice with arm 2 and the major lattice with arm 5. */
+static uint32_t look(const uint32_t *px, int stride, int x, int y)
+{
+    return px[(size_t)y * (size_t)stride + (size_t)x];
+}
+
+static void wash(uint32_t *px, int n)
+{
+    int i;
+    for (i = 0; i < n; ++i) px[i] = 0xFF000000u;
+}
+
+static void test_grid_edges(void)
+{
+    uint32_t px[40 * 40];
+    const uint32_t bg = 0xFF000000u;
+    const uint32_t mi = 0xFFFFFFFFu;
+    const uint32_t ma = 0xFF00FF00u;
+
+    /* 32x32 is a multiple of both 8 and 16, so i = n sits on the boundary
+     * and clips to pixel 31. Minor arm 2, drawn alone. */
+    wash(px, 32 * 32);
+    prims_grid_overlay(px, 32, 32, 32, 0, 0, 32, 32, 8, 0, mi, ma);
+    expect(look(px, 32, 0, 0) == mi && look(px, 32, 2, 0) == mi && look(px, 32, 0, 2) == mi &&
+               look(px, 32, 3, 0) == bg && look(px, 32, 0, 3) == bg,
+           "minor top-left quarter");
+    expect(look(px, 32, 31, 8) == mi && look(px, 32, 29, 8) == mi && look(px, 32, 28, 8) == bg &&
+               look(px, 32, 31, 6) == mi && look(px, 32, 31, 10) == mi &&
+               look(px, 32, 31, 5) == bg && look(px, 32, 31, 11) == bg,
+           "minor right-edge half");
+    expect(look(px, 32, 8, 31) == mi && look(px, 32, 6, 31) == mi && look(px, 32, 10, 31) == mi &&
+               look(px, 32, 5, 31) == bg && look(px, 32, 11, 31) == bg &&
+               look(px, 32, 8, 29) == mi && look(px, 32, 8, 28) == bg,
+           "minor bottom-edge half");
+    expect(look(px, 32, 31, 31) == mi && look(px, 32, 29, 31) == mi && look(px, 32, 28, 31) == bg &&
+               look(px, 32, 31, 29) == mi && look(px, 32, 31, 28) == bg,
+           "minor bottom-right quarter");
+    expect(look(px, 32, 31, 0) == mi && look(px, 32, 29, 0) == mi && look(px, 32, 31, 2) == mi &&
+               look(px, 32, 28, 0) == bg && look(px, 32, 31, 3) == bg,
+           "minor top-right quarter");
+    expect(look(px, 32, 0, 31) == mi && look(px, 32, 2, 31) == mi && look(px, 32, 0, 29) == mi &&
+               look(px, 32, 3, 31) == bg && look(px, 32, 0, 28) == bg,
+           "minor bottom-left quarter");
+
+    /* Major arm 5. The minor pass is painted in the background colour so it
+     * does not hide the major mark; arm 5 is the second lattice only. */
+    wash(px, 32 * 32);
+    prims_grid_overlay(px, 32, 32, 32, 0, 0, 32, 32, 8, 16, bg, ma);
+    expect(look(px, 32, 0, 0) == ma && look(px, 32, 5, 0) == ma && look(px, 32, 0, 5) == ma &&
+               look(px, 32, 6, 0) == bg && look(px, 32, 0, 6) == bg,
+           "major top-left quarter");
+    expect(look(px, 32, 31, 16) == ma && look(px, 32, 26, 16) == ma && look(px, 32, 25, 16) == bg &&
+               look(px, 32, 31, 11) == ma && look(px, 32, 31, 21) == ma &&
+               look(px, 32, 31, 10) == bg && look(px, 32, 31, 22) == bg,
+           "major right-edge half");
+    expect(look(px, 32, 16, 31) == ma && look(px, 32, 11, 31) == ma && look(px, 32, 21, 31) == ma &&
+               look(px, 32, 10, 31) == bg && look(px, 32, 22, 31) == bg &&
+               look(px, 32, 16, 26) == ma && look(px, 32, 16, 25) == bg,
+           "major bottom-edge half");
+    expect(look(px, 32, 31, 31) == ma && look(px, 32, 26, 31) == ma && look(px, 32, 25, 31) == bg &&
+               look(px, 32, 31, 26) == ma && look(px, 32, 31, 25) == bg,
+           "major bottom-right quarter");
+    expect(look(px, 32, 0, 16) == ma && look(px, 32, 5, 16) == ma && look(px, 32, 6, 16) == bg &&
+               look(px, 32, 0, 11) == ma && look(px, 32, 0, 21) == ma,
+           "major left-edge half mirrors the right");
+
+    /* Both lattices. Major paints over the shared boundary; minor keeps the
+     * columns and rows the major arm does not reach. */
+    wash(px, 32 * 32);
+    prims_grid_overlay(px, 32, 32, 32, 0, 0, 32, 32, 8, 16, mi, ma);
+    expect(look(px, 32, 31, 8) == mi && look(px, 32, 29, 8) == mi && look(px, 32, 31, 9) == mi,
+           "combined right-edge stays minor");
+    expect(look(px, 32, 8, 31) == mi && look(px, 32, 8, 30) == mi && look(px, 32, 10, 31) == mi &&
+               look(px, 32, 6, 31) == mi,
+           "combined bottom-edge stays minor");
+    expect(look(px, 32, 31, 31) == ma && look(px, 32, 27, 31) == ma && look(px, 32, 31, 27) == ma &&
+               look(px, 32, 0, 31) == ma && look(px, 32, 31, 0) == ma && look(px, 32, 0, 0) == ma,
+           "combined corners are the major quarter");
+    expect(look(px, 32, 4, 31) == ma && look(px, 32, 16, 26) == ma && look(px, 32, 16, 25) == mi,
+           "major bottom arm wins, minor fills the gap under it");
+
+    /* 20 is not a multiple of 8. i = n lands at 16, inside, and the frame
+     * edge itself is not a half-plus. */
+    wash(px, 20 * 20);
+    prims_grid_overlay(px, 20, 20, 20, 0, 0, 20, 20, 8, 0, mi, ma);
+    expect(look(px, 20, 16, 0) == mi && look(px, 20, 18, 0) == mi && look(px, 20, 14, 0) == mi &&
+               look(px, 20, 16, 2) == mi && look(px, 20, 19, 0) == bg && look(px, 20, 19, 1) == bg,
+           "non-multiple keeps a full plus at i = n");
+    expect(look(px, 20, 0, 16) == mi && look(px, 20, 0, 18) == mi && look(px, 20, 0, 19) == bg &&
+               look(px, 20, 19, 19) == bg,
+           "non-multiple has no bottom or corner mark");
+
+    /* 18 is not a multiple either, and the arm of the last interior point
+     * is clipped by the frame without moving that point onto the edge. */
+    wash(px, 18 * 18);
+    prims_grid_overlay(px, 18, 18, 18, 0, 0, 18, 18, 8, 0, mi, ma);
+    expect(look(px, 18, 16, 0) == mi && look(px, 18, 17, 0) == mi && look(px, 18, 16, 1) == mi &&
+               look(px, 18, 17, 1) == bg && look(px, 18, 14, 0) == mi,
+           "clipped arm keeps its centre inside the frame");
+
+    /* One axis divides, the other does not. */
+    wash(px, 24 * 20);
+    prims_grid_overlay(px, 24, 24, 20, 0, 0, 24, 20, 8, 0, mi, ma);
+    expect(look(px, 24, 23, 0) == mi && look(px, 24, 21, 0) == mi && look(px, 24, 20, 0) == bg &&
+               look(px, 24, 23, 1) == mi && look(px, 24, 0, 19) == bg && look(px, 24, 23, 19) == bg,
+           "right edge half when only the width divides");
+
+    /* Box inset in the canvas: outward pixels stay background. */
+    wash(px, 40 * 40);
+    prims_grid_overlay(px, 40, 40, 40, 1, 2, 16, 16, 8, 0, mi, ma);
+    expect(look(px, 40, 1, 2) == mi && look(px, 40, 0, 2) == bg && look(px, 40, 1, 1) == bg &&
+               look(px, 40, 3, 2) == mi && look(px, 40, 1, 4) == mi,
+           "box origin is a quarter, clipped to the box");
+    expect(look(px, 40, 16, 10) == mi && look(px, 40, 14, 10) == mi && look(px, 40, 13, 10) == bg &&
+               look(px, 40, 17, 10) == bg && look(px, 40, 16, 12) == mi && look(px, 40, 16, 13) == bg,
+           "box right edge is a half-plus inside the box");
+    expect(look(px, 40, 16, 17) == mi && look(px, 40, 14, 17) == mi && look(px, 40, 16, 15) == mi &&
+               look(px, 40, 17, 17) == bg && look(px, 40, 16, 18) == bg,
+           "box corner is a quarter-plus, outside the box stays clear");
 }
 
 static void test_png(void)
@@ -184,6 +310,7 @@ int main(void)
     test_z();
     test_ladder();
     test_grid();
+    test_grid_edges();
     test_png();
     if (fails) {
         fprintf(stderr, "prims: %d failed\n", fails);

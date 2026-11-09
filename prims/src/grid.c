@@ -186,15 +186,31 @@ static void run(uint32_t *row, int canvas_w, int box0, int box1,
     else prims_span_fill_blend(row, x0, x1, argb, cov);
 }
 
-static int floor_div(int a, int b)
+#ifdef PRIMS_HAVE_PLUS
+/* Inclusive upper index. n = size/cell, and i runs 0 .. n. */
+static int lattice_n(int size, int cell)
 {
-    int q = a / b;
-    int r = a % b;
-    if (r && ((a < 0 && b > 0) || (a > 0 && b < 0))) --q;
-    return q;
+    return size / cell;
 }
 
-#ifdef PRIMS_HAVE_PLUS
+/* i * cell. When that lands on size, the point is the boundary, which is
+ * not a pixel. Clip the centre to the last pixel inside the frame. */
+static int lattice_at(int i, int cell, int size)
+{
+    int c = i * cell;
+    if (c >= size) return size > 0 ? size - 1 : 0;
+    return c;
+}
+
+/* rel is a drawable centre: a multiple of the cell inside the box, or the
+ * clipped boundary centre when the cell divides the size. */
+static int on_lattice(int rel, int cell, int size)
+{
+    if (rel < 0 || rel >= size || cell < 1) return 0;
+    if ((rel % cell) == 0) return 1;
+    return rel == size - 1 && (size % cell) == 0;
+}
+
 typedef struct plus_span {
     short dy, dx0, dx1;
     unsigned char cov;
@@ -234,52 +250,91 @@ static void stamp_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
                        int x, int y, int w, int h, int cell,
                        const plus_span *tmpl, int nt, uint32_t argb)
 {
-    int py, s;
+    int py, nx;
     int y1 = y + h;
     int x1 = x + w;
-    (void)canvas_h;
+    if (cell < 1 || w < 1 || h < 1) return;
+    nx = lattice_n(w, cell);
     for (py = y; py < y1; ++py) {
         uint32_t *row;
+        int s;
         if ((unsigned)py >= (unsigned)canvas_h) continue;
-        row = px + (size_t)py * (size_t)stride;
+        row = 0;
         for (s = 0; s < nt; ++s) {
-            int cy = py - tmpl[s].dy;
-            int rel, px0;
-            if (cy < y || cy >= y1) continue;
-            rel = cy - y;
-            if (rel % cell) continue;
-            for (px0 = x; px0 < x1; px0 += cell)
-                run(row, canvas_w, x, x1, px0 + tmpl[s].dx0, px0 + tmpl[s].dx1,
+            int rel_c = (py - y) - (int)tmpl[s].dy;
+            int i, prev, have;
+            if (!on_lattice(rel_c, cell, h)) continue;
+            if (!row) row = px + (size_t)py * (size_t)stride;
+            prev = 0;
+            have = 0;
+            for (i = 0; i <= nx; ++i) {
+                int cx = x + lattice_at(i, cell, w);
+                if (have && cx == prev) continue;
+                have = 1;
+                prev = cx;
+                run(row, canvas_w, x, x1, cx + tmpl[s].dx0, cx + tmpl[s].dx1,
                     argb, tmpl[s].cov);
+            }
         }
     }
 }
 #endif
 
-/* Fallback +: on a lattice row, one horizontal run per column. On a row that
- * only cuts a vertical arm, one 1px run per column. No per-mark setup. */
+#ifndef PRIMS_HAVE_PLUS
+static int floor_div(int a, int b)
+{
+    int q = a / b;
+    int r = a % b;
+    if (r && ((a < 0 && b > 0) || (a > 0 && b < 0))) --q;
+    return q;
+}
+
+/* Fallback +. Interior centres are a stride of `cell`. When the cell divides
+ * the side, index i = n sits on the boundary and is clipped to the last pixel:
+ * a half-plus on that edge, a quarter-plus where both axes clip. cell == 1
+ * already steps on that pixel. On a centre row, one horizontal run per column.
+ * On a row that only cuts a vertical arm, one 1px run per column. */
 static void plus_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
                       int x, int y, int w, int h, int cell, int arm, uint32_t argb)
 {
     int py;
     int y1 = y + h;
     int x1 = x + w;
-    if (cell < 1 || arm < 0) return;
+    int x_edge, y_edge, y_n;
+    if (cell < 1 || arm < 0 || w < 1 || h < 1) return;
+    x_edge = (w % cell) == 0 && cell > 1;
+    y_edge = (h % cell) == 0 && cell > 1;
+    y_n = h / cell;
     for (py = y; py < y1; ++py) {
-        int rel, j0, j1, j, vert, horiz, px0;
+        int rel, horiz, vert, j0, j1, j, px0;
         uint32_t *row;
         if ((unsigned)py >= (unsigned)canvas_h) continue;
         rel = py - y;
         horiz = (rel % cell) == 0;
+        if (!horiz && y_edge && rel == h - 1) horiz = 1;
         vert = 0;
-        j0 = floor_div(rel - arm, cell);
-        j1 = floor_div(rel + arm, cell);
-        for (j = j0; j <= j1; ++j) {
-            int cy = j * cell;
-            int d = rel - cy;
-            if (cy < 0 || cy >= h) continue;
-            if (d < 0) d = -d;
-            if (d > 0 && d <= arm) vert = 1;
+        if (!horiz && arm > 0) {
+            j0 = floor_div(rel - arm, cell);
+            j1 = floor_div(rel + arm, cell);
+            /* The clipped boundary centre is one pixel inside i * cell == h,
+             * so its tip row falls just outside that window. */
+            if (y_edge) {
+                int edge = rel - (h - 1);
+                if (edge < 0) edge = -edge;
+                if (edge <= arm && j1 < y_n) j1 = y_n;
+            }
+            for (j = j0; j <= j1; ++j) {
+                int cy = j * cell;
+                int draw = cy == h ? h - 1 : cy;
+                int d;
+                if (draw < 0 || draw >= h || cy > h) continue;
+                d = rel - draw;
+                if (d < 0) d = -d;
+                if (d > 0 && d <= arm) {
+                    vert = 1;
+                    break;
+                }
+            }
         }
         if (!horiz && !vert) continue;
         row = px + (size_t)py * (size_t)stride;
@@ -289,8 +344,16 @@ static void plus_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
             else
                 run(row, canvas_w, x, x1, px0, px0 + 1, argb, 255u);
         }
+        if (x_edge) {
+            int cx = x1 - 1;
+            if (horiz)
+                run(row, canvas_w, x, x1, cx - arm, cx + arm + 1, argb, 255u);
+            else
+                run(row, canvas_w, x, x1, cx, cx + 1, argb, 255u);
+        }
     }
 }
+#endif
 
 void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,
                         int x, int y, int w, int h, int minor, int major,

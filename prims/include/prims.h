@@ -187,6 +187,10 @@ int prims_ladder_cell(const prims_ladder *L);
 int prims_ladder_major(const prims_ladder *L);
 
 void prims_layout(prims_node *n);
+/* One formula pass. Lattice index i runs 0 .. size/cell inclusive, so a
+ * multiple of the cell puts a point on x = width and y = height. That point
+ * is clipped to the last pixel in the box: a half-plus on an edge, a
+ * quarter-plus in a corner, origin included. */
 void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,
                         int x, int y, int w, int h, int minor, int major,
                         uint32_t minor_argb, uint32_t major_argb);
