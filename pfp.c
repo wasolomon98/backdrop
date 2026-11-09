@@ -32,7 +32,8 @@ static void usage(FILE *out)
           "     heart (three circles, inner square folds, white),\n"
           "     heart-z (heart, outer squares turn in the plane),\n"
           "     heart-soft (heart-z plus quiet squares and pentagrams),\n"
-          "     heart-tone (softer inner inks, hairline fixed squares)\n"
+          "     heart-tone (softer inner inks, hairline fixed squares),\n"
+          "     heart-back (heart-tone, outer rear ring #41E341)\n"
           "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
@@ -369,6 +370,7 @@ int main(int argc, char **argv)
             else if (!strcmp(argv[i], "heart-z")) mode = 8;
             else if (!strcmp(argv[i], "heart-soft")) mode = 9;
             else if (!strcmp(argv[i], "heart-tone")) mode = 10;
+            else if (!strcmp(argv[i], "heart-back")) mode = 11;
             else goto misuse;
         } else if (!strcmp(flag, "-g")) {
             if (!strcmp(argv[i], "white")) white = 1;
@@ -388,7 +390,7 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    if (mode == 10) palette_tone(rgb);
+    if (mode == 10 || mode == 11) palette_tone(rgb);
     else if (mode >= 5 && mode <= 9) palette_squares(rgb);
     else if (mode == 4) palette_depth(rgb);
     else palette(rgb);
@@ -398,8 +400,9 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int kind = (mode >= 5 && mode <= 10) ? 2 : mode == 4 ? 1 : 0;
-        int rc = mode == 10 ? scene_draw_avatar_heart_tone(canvas, frame, frames)
+        int kind = (mode >= 5 && mode <= 11) ? 2 : mode == 4 ? 1 : 0;
+        int rc = mode == 11 ? scene_draw_avatar_heart_back(canvas, frame, frames)
+               : mode == 10 ? scene_draw_avatar_heart_tone(canvas, frame, frames)
                : mode == 9 ? scene_draw_avatar_heart_soft(canvas, frame, frames)
                : mode == 8 ? scene_draw_avatar_heart_z(canvas, frame, frames)
                : mode == 7 ? scene_draw_avatar_heart(canvas, frame, frames)

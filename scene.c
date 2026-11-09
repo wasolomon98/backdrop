@@ -676,17 +676,22 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
              * Level 2 already has one quiet diamond inside the turning call. */
             if (heart == 3 && level < 2)
                 heart_plane_square(&v, level, loop_pos, &p, 0, 0);
-            if (heart == 4 && level < 2) {
+            if (heart >= 4 && level < 2) {
                 double sx[4], sy[4];
                 square_plane(&v, level, square_pose(level), sx, sy);
                 outline(canvas, sx, sy, 4, v.unit, heart_rgb(4, level, SHAPE_SQUARE), 0.22);
             }
             heart_plane_square(&v, level, loop_pos, &p, 1,
-                               heart == 4 ? heart_rgb(4, level, SHAPE_SQUARE) : 0);
+                               heart >= 4 ? heart_rgb(4, level, SHAPE_SQUARE) : 0);
         }
-        if (heart == 4)
-            avatar_mask_composite(canvas, &masks[level], heart_rgb(4, level, SHAPE_CIRCLE),
-                                  ring_alpha, 0);
+        if (heart >= 4) {
+            uint32_t ink = heart_rgb(4, level, SHAPE_CIRCLE);
+            /* Rear half of the outer forward ring only. No separate rear
+             * green exists, so this reuses the middle ring's #41E341. */
+            if (heart == 5 && level == 0)
+                ink = heart_rgb(4, 1, SHAPE_CIRCLE);
+            avatar_mask_composite(canvas, &masks[level], ink, ring_alpha, 0);
+        }
         else
             avatar_ring_composite(canvas,&masks[level],ring_alpha,0);
         if (squares)
@@ -694,7 +699,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                                   squares_ink_alpha(level, legible), 0);
         if (heart && level == 2)
             avatar_mask_composite(canvas, &square_masks[level],
-                                  heart == 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
+                                  heart >= 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
                                   0.68, 0);
     }
     if (depth && !legible && !heart)
@@ -736,7 +741,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                 static const enum shape order[2] = { SHAPE_PENTAGON, SHAPE_TRIANGLE };
                 if (heart >= 3) {
                     /* The construction pentagram: every second vertex, unit weight, 0.22. */
-                    uint32_t pc = heart == 4 ? heart_rgb(4, level, SHAPE_PENTAGON)
+                    uint32_t pc = heart >= 4 ? heart_rgb(4, level, SHAPE_PENTAGON)
                                              : colour[SHAPE_PENTAGON];
                     figure_vertices(&v, level, SHAPE_PENTAGON, loop_pos, &p, 1, 0, x, y);
                     for (int j = 0; j < 5; j++)
@@ -744,7 +749,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                                      v.unit, pc, 0.22);
                 }
                 for (int o = 0; o < 2; o++) {
-                    uint32_t pc = heart == 4 ? heart_rgb(4, level, order[o]) : colour[order[o]];
+                    uint32_t pc = heart >= 4 ? heart_rgb(4, level, order[o]) : colour[order[o]];
                     figure_vertices(&v, level, order[o], loop_pos, &p, 1, 0, x, y);
                     outline(canvas, x, y, sides[order[o]], sw, pc, ink[level]);
                 }
@@ -788,9 +793,9 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                                   squares_ink_alpha(level, legible), 1);
         if (heart && level == 2)
             avatar_mask_composite(canvas, &square_masks[level],
-                                  heart == 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
+                                  heart >= 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
                                   0.68, 1);
-        if (heart == 4)
+        if (heart >= 4)
             avatar_mask_composite(canvas, &masks[level], heart_rgb(4, level, SHAPE_CIRCLE),
                                   ring_alpha, 1);
         else
@@ -852,6 +857,11 @@ int scene_draw_avatar_heart_soft(sigl_canvas *canvas, long frame_no, long period
 int scene_draw_avatar_heart_tone(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 4);
+}
+
+int scene_draw_avatar_heart_back(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 5);
 }
 
 
@@ -2567,6 +2577,49 @@ int main(void)
             sigl_canvas_free(tone2);
             sigl_canvas_free(hz);
             sigl_canvas_free(hs);
+        }
+        {
+            sigl_canvas *a = sigl_canvas_alloc(160, 160);
+            sigl_canvas *b = sigl_canvas_alloc(160, 160);
+            sigl_canvas *tone = sigl_canvas_alloc(160, 160);
+            double ru0 = 0, rl0 = 0, ru1 = 0, rl1 = 0;
+            int nu0 = 0, nl0 = 0, nu1 = 0, nl1 = 0, outside = 0;
+            CHECK(a && b && tone);
+            CHECK(scene_draw_avatar_heart_back(a, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_back(b, 120, 120) == 0);
+            CHECK(same(a, b));
+            CHECK(scene_draw_avatar_heart_tone(tone, 0, 120) == 0);
+            CHECK(!same(a, tone));
+            CHECK(*sigl_px(a, 0, 0) == SCENE_SQUARES_BG);
+            CHECK(scene_draw_avatar_heart_back(b, 1, 120) == 0);
+            for (int pass = 0; pass < 2; pass++) {
+                sigl_canvas *f = pass ? b : a;
+                double cx = f->w / 2.0, cy = f->h / 2.0, safe = f->w / 2.0 - 4.0;
+                for (int y = 0; y < f->h; y++)
+                    for (int x = 0; x < f->w; x++) {
+                        uint32_t p = *sigl_px(f, x, y);
+                        int r = (int)((p >> 16) & 255), g = (int)((p >> 8) & 255);
+                        int bl = (int)(p & 255);
+                        double rr = hypot(x + 0.5 - cx, y + 0.5 - cy);
+                        if (rr > safe && (r != 255 || g != 255 || bl != 255)) outside++;
+                        if (rr < f->w * 0.36) continue;
+                        if (!(g > r + 20 && g > bl + 10 && g > 80)) continue;
+                        if (y + 0.5 < cy) {
+                            if (pass) { ru1 += r; nu1++; } else { ru0 += r; nu0++; }
+                        } else {
+                            if (pass) { rl1 += r; nl1++; } else { rl0 += r; nl0++; }
+                        }
+                    }
+            }
+            CHECK(nu0 > 15 && nl0 > 15 && nu1 > 15 && nl1 > 15);
+            /* Frame 0: lower half is behind, so its green is lighter (higher red).
+             * Frame 1 has crossed the plane, so the lighter green is above. */
+            CHECK(rl0 / nl0 > ru0 / nu0 + 8.0);
+            CHECK(ru1 / nu1 > rl1 / nl1 + 8.0);
+            CHECK(outside == 0);
+            sigl_canvas_free(a);
+            sigl_canvas_free(b);
+            sigl_canvas_free(tone);
         }
         {
             int blended = 0;

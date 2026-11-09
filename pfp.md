@@ -543,3 +543,13 @@ red `#DD6B6B`, dark `#6B6B6B`. Circle and strong-shape alphas stay 0.94,
 0.80 and 0.68. The GIF palette for this mode has a ramp from white to each
 of those inks, so the paler green is not pulled back to the neon green.
 Design note, unreviewed.
+
+## Optional heart-back
+
+`-m heart-back` is heart-tone with one change. The back half of the outer
+circle, the one folding forward about the horizontal axis, is `#41E341` at
+alpha 0.94. That is the middle ring's green. No separate rear colour was
+defined. The front half stays `#18FF18` at 0.94. Inner circles, squares,
+pentagrams, strokes, and the flat-pose rule are unchanged. Which half is
+behind follows the fold, not the top or bottom of the picture. Design note,
+unreviewed.
