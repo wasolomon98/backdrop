@@ -1,0 +1,332 @@
+#include "prims.h"
+
+#include <stdlib.h>
+
+static int igcd(int a, int b)
+{
+    if (a < 0) a = -a;
+    if (b < 0) b = -b;
+    while (b) {
+        int t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+static int align_rank(int d)
+{
+    if (d > 0 && (d & (d - 1)) == 0) return 0;
+    if ((d % 8) == 0) return 1;
+    return 2;
+}
+
+static int pick_divisor(const int *rungs, int n, int target)
+{
+    int i, best = 1, best_key;
+    if (n < 1) return 1;
+    if (target < 1) target = 1;
+    best = rungs[0];
+    best_key = (target > best ? target - best : best - target) + align_rank(best) * 8;
+    for (i = 1; i < n; ++i) {
+        int d = rungs[i];
+        int dist = d > target ? d - target : target - d;
+        int key = dist + align_rank(d) * 8;
+        if (key < best_key || (key == best_key && d < best)) {
+            best_key = key;
+            best = d;
+        }
+    }
+    return best;
+}
+
+int prims_cell_size(int w, int h, int target)
+{
+    prims_ladder L;
+    int cell;
+    if (prims_ladder_init(&L, w, h) != 0) return 1;
+    cell = prims_ladder_seek(&L, target);
+    prims_ladder_free(&L);
+    return cell;
+}
+
+int prims_ladder_init(prims_ladder *L, int w, int h)
+{
+    int g, d, n;
+    if (!L) return -1;
+    L->rungs = 0;
+    L->n = 0;
+    L->index = 0;
+    L->major_rungs = 0;
+    if (w < 1 || h < 1) return -1;
+    g = igcd(w, h);
+    if (g < 1) g = 1;
+    n = 0;
+    for (d = 1; d <= g; ++d)
+        if (g % d == 0) ++n;
+    L->rungs = (int *)malloc((size_t)n * sizeof(int));
+    if (!L->rungs) return -1;
+    n = 0;
+    for (d = 1; d <= g; ++d)
+        if (g % d == 0) L->rungs[n++] = d;
+    L->n = n;
+    return 0;
+}
+
+void prims_ladder_free(prims_ladder *L)
+{
+    if (!L) return;
+    free(L->rungs);
+    L->rungs = 0;
+    L->n = 0;
+    L->index = 0;
+}
+
+int prims_ladder_seek(prims_ladder *L, int target)
+{
+    int want, i;
+    if (!L || L->n < 1) return 1;
+    want = pick_divisor(L->rungs, L->n, target);
+    L->index = 0;
+    for (i = 0; i < L->n; ++i) {
+        if (L->rungs[i] == want) {
+            L->index = i;
+            break;
+        }
+    }
+    return L->rungs[L->index];
+}
+
+int prims_ladder_step(prims_ladder *L, int m)
+{
+    long i;
+    if (!L || L->n < 1) return 1;
+    i = (long)L->index + (long)m;
+    if (i < 0) i = 0;
+    if (i >= L->n) i = L->n - 1;
+    L->index = (int)i;
+    return L->rungs[L->index];
+}
+
+int prims_ladder_cell(const prims_ladder *L)
+{
+    if (!L || L->n < 1 || L->index < 0 || L->index >= L->n) return 1;
+    return L->rungs[L->index];
+}
+
+int prims_ladder_major(const prims_ladder *L)
+{
+    int i;
+    if (!L || L->major_rungs <= 0 || L->n < 1) return 0;
+    i = L->index + L->major_rungs;
+    if (i >= L->n) i = L->n - 1;
+    if (i < 0) i = 0;
+    return L->rungs[i];
+}
+
+void prims_layout(prims_node *n)
+{
+    int i;
+    if (!n || n->nkids <= 0 || !n->kids) return;
+    if (n->kind == PRIMS_VBOX) {
+        int used = 0;
+        int each = n->h / n->nkids;
+        for (i = 0; i < n->nkids; ++i) {
+            int h = (i == n->nkids - 1) ? n->h - used : each;
+            n->kids[i].x = n->x;
+            n->kids[i].y = n->y + used;
+            n->kids[i].w = n->w;
+            n->kids[i].h = h;
+            used += h;
+            prims_layout(&n->kids[i]);
+        }
+    } else if (n->kind == PRIMS_HBOX) {
+        int used = 0;
+        int each = n->w / n->nkids;
+        for (i = 0; i < n->nkids; ++i) {
+            int w = (i == n->nkids - 1) ? n->w - used : each;
+            n->kids[i].x = n->x + used;
+            n->kids[i].y = n->y;
+            n->kids[i].w = w;
+            n->kids[i].h = n->h;
+            used += w;
+            prims_layout(&n->kids[i]);
+        }
+    } else {
+        int cols = n->cols > 0 ? n->cols : 1;
+        int cw = n->cell > 0 ? n->cell : (n->w / cols > 0 ? n->w / cols : 1);
+        int ch = n->cell > 0 ? n->cell : cw;
+        for (i = 0; i < n->nkids; ++i) {
+            int col = i % cols;
+            int row = i / cols;
+            n->kids[i].x = n->x + col * cw;
+            n->kids[i].y = n->y + row * ch;
+            n->kids[i].w = cw;
+            n->kids[i].h = ch;
+            prims_layout(&n->kids[i]);
+        }
+    }
+}
+
+#ifdef PRIMS_HAVE_PLUS
+#include "berkeley_plus.h"
+#endif
+
+/* One scanline of short runs. Clipped to the box and the canvas, then the
+ * opaque bitwise fill. Coverage below 255 is the only blend. */
+static void run(uint32_t *row, int canvas_w, int box0, int box1,
+                int x0, int x1, uint32_t argb, unsigned cov)
+{
+    if (x0 < box0) x0 = box0;
+    if (x1 > box1) x1 = box1;
+    if (x0 < 0) x0 = 0;
+    if (x1 > canvas_w) x1 = canvas_w;
+    if (x0 >= x1) return;
+    if (cov >= 255u) prims_span_fill_opaque(row, x0, x1, argb);
+    else prims_span_fill_blend(row, x0, x1, argb, cov);
+}
+
+static int floor_div(int a, int b)
+{
+    int q = a / b;
+    int r = a % b;
+    if (r && ((a < 0 && b > 0) || (a > 0 && b < 0))) --q;
+    return q;
+}
+
+#ifdef PRIMS_HAVE_PLUS
+typedef struct plus_span {
+    short dy, dx0, dx1;
+    unsigned char cov;
+} plus_span;
+
+/* The glyph becomes a handful of horizontal runs, once per overlay. */
+static int flatten_plus(plus_span *out, int cap)
+{
+    int n = 0, row, col;
+    int ox = prims_plus_w / 2;
+    int oy = prims_plus_h / 2;
+    for (row = 0; row < prims_plus_h; ++row) {
+        col = 0;
+        while (col < prims_plus_w) {
+            unsigned cov;
+            int run;
+            const unsigned char *bits = prims_plus_bits + row * prims_plus_w;
+            while (col < prims_plus_w && bits[col] == 0) ++col;
+            if (col >= prims_plus_w) break;
+            cov = bits[col];
+            run = col + 1;
+            while (run < prims_plus_w && bits[run] == cov) ++run;
+            if (n < cap) {
+                out[n].dy = (short)(row - oy);
+                out[n].dx0 = (short)(col - ox);
+                out[n].dx1 = (short)(run - ox);
+                out[n].cov = (unsigned char)cov;
+                ++n;
+            }
+            col = run;
+        }
+    }
+    return n;
+}
+
+static void stamp_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                       int x, int y, int w, int h, int cell,
+                       const plus_span *tmpl, int nt, uint32_t argb)
+{
+    int py, s;
+    int y1 = y + h;
+    int x1 = x + w;
+    (void)canvas_h;
+    for (py = y; py < y1; ++py) {
+        uint32_t *row;
+        if ((unsigned)py >= (unsigned)canvas_h) continue;
+        row = px + (size_t)py * (size_t)stride;
+        for (s = 0; s < nt; ++s) {
+            int cy = py - tmpl[s].dy;
+            int rel, px0;
+            if (cy < y || cy >= y1) continue;
+            rel = cy - y;
+            if (rel % cell) continue;
+            for (px0 = x; px0 < x1; px0 += cell)
+                run(row, canvas_w, x, x1, px0 + tmpl[s].dx0, px0 + tmpl[s].dx1,
+                    argb, tmpl[s].cov);
+        }
+    }
+}
+#endif
+
+/* Fallback +: on a lattice row, one horizontal run per column. On a row that
+ * only cuts a vertical arm, one 1px run per column. No per-mark setup. */
+static void plus_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                      int x, int y, int w, int h, int cell, int arm, uint32_t argb)
+{
+    int py;
+    int y1 = y + h;
+    int x1 = x + w;
+    if (cell < 1 || arm < 0) return;
+    for (py = y; py < y1; ++py) {
+        int rel, j0, j1, j, vert, horiz, px0;
+        uint32_t *row;
+        if ((unsigned)py >= (unsigned)canvas_h) continue;
+        rel = py - y;
+        horiz = (rel % cell) == 0;
+        vert = 0;
+        j0 = floor_div(rel - arm, cell);
+        j1 = floor_div(rel + arm, cell);
+        for (j = j0; j <= j1; ++j) {
+            int cy = j * cell;
+            int d = rel - cy;
+            if (cy < 0 || cy >= h) continue;
+            if (d < 0) d = -d;
+            if (d > 0 && d <= arm) vert = 1;
+        }
+        if (!horiz && !vert) continue;
+        row = px + (size_t)py * (size_t)stride;
+        for (px0 = x; px0 < x1; px0 += cell) {
+            if (horiz)
+                run(row, canvas_w, x, x1, px0 - arm, px0 + arm + 1, argb, 255u);
+            else
+                run(row, canvas_w, x, x1, px0, px0 + 1, argb, 255u);
+        }
+    }
+}
+
+void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                        int x, int y, int w, int h, int minor, int major,
+                        uint32_t minor_argb, uint32_t major_argb)
+{
+#ifdef PRIMS_HAVE_PLUS
+    plus_span tmpl[128];
+    int nt;
+#endif
+    if (!px || w < 1 || h < 1 || stride < 1 || canvas_w < 1 || canvas_h < 1) return;
+    if (minor < 1) return;
+#ifdef PRIMS_HAVE_PLUS
+    nt = flatten_plus(tmpl, 128);
+    stamp_rows(px, stride, canvas_w, canvas_h, x, y, w, h, minor, tmpl, nt, minor_argb);
+    if (major > minor)
+        stamp_rows(px, stride, canvas_w, canvas_h, x, y, w, h, major, tmpl, nt, major_argb);
+#else
+    plus_rows(px, stride, canvas_w, canvas_h, x, y, w, h, minor, 2, minor_argb);
+    if (major > minor)
+        plus_rows(px, stride, canvas_w, canvas_h, x, y, w, h, major, 5, major_argb);
+#endif
+}
+
+void prims_hook(uint32_t *px, int w, int h, int stride)
+{
+    const char *e = getenv("PRIMS_GRID");
+    prims_ladder L;
+    int target = 32;
+    int minor, major;
+    if (!e || !e[0] || e[0] == '0') return;
+    if (e[0] >= '1' && e[0] <= '9') target = atoi(e);
+    if (prims_ladder_init(&L, w, h) != 0) return;
+    L.major_rungs = 2;
+    minor = prims_ladder_seek(&L, target);
+    major = prims_ladder_major(&L);
+    prims_grid_overlay(px, stride, w, h, 0, 0, w, h, minor, major,
+                       0xFF40FF40u, 0xFF108010u);
+    prims_ladder_free(&L);
+}

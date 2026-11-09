@@ -24,6 +24,18 @@
 #include "scene.h"
 #include "sigl.h"
 
+/* Optional canvas-write overlay from prims/. Not the backdrop picture.
+ * The desktop build leaves BACKDROP_PRIMS unset, so this call is absent
+ * and the frame bytes stay the backdrop frame. PRIMS_GRID must also be
+ * set or the hook draws nothing. */
+#ifdef BACKDROP_PRIMS
+#include "prims.h"
+#define BACKDROP_PRIMS_HOOK(canvas) \
+    prims_hook((uint32_t *)sigl_px((canvas), 0, 0), (canvas)->w, (canvas)->h, (canvas)->w)
+#else
+#define BACKDROP_PRIMS_HOOK(canvas) ((void)0)
+#endif
+
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
@@ -188,6 +200,7 @@ int main(int argc, char **argv)
 
     if (!rate) {                                       /* one frame, as before */
         scene_draw_frame(sigl_surface_canvas(s), (uint64_t)seed, (long)frame_no, (long)period);
+        BACKDROP_PRIMS_HOOK(sigl_surface_canvas(s));
         if (sigl_present(s) != 0) rc = cannot("write the picture");
         goto out;
     }
@@ -215,6 +228,7 @@ int main(int argc, char **argv)
             }
         }
         scene_draw_frame(work, (uint64_t)seed, (long)frame_no, (long)period);
+        BACKDROP_PRIMS_HOOK(work);
         publish(canvas, work);
         if (sigl_present(s) != 0) { rc = cannot("write the picture"); goto out; }
         frame_no = (frame_no + 1) % period;            /* stays small forever */

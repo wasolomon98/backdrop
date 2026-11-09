@@ -1,0 +1,7 @@
+gen/
+test_prims
+test_prims_san
+demo_prims
+bench_prims
+bench_gcc_*
+bench_clang_*

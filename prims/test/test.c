@@ -1,0 +1,194 @@
+#include "prims.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int fails;
+
+static void expect(int cond, const char *msg)
+{
+    if (!cond) {
+        fprintf(stderr, "FAIL %s\n", msg);
+        ++fails;
+    }
+}
+
+static uint32_t at(const prims_frame *f, int x, int y)
+{
+    return f->px[(size_t)y * (size_t)f->stride + (size_t)x];
+}
+
+static void test_spans(void)
+{
+    uint32_t row[8];
+    int i;
+    for (i = 0; i < 8; ++i) row[i] = 0xFF000000u;
+    prims_span_fill_opaque(row, 2, 5, 0xFF112233u);
+    expect(row[1] == 0xFF000000u && row[2] == 0xFF112233u && row[4] == 0xFF112233u &&
+               row[5] == 0xFF000000u,
+           "opaque span");
+    expect(prims_span_match(0xFF112233u, 0xFF110000u, 0xFFFF0000u), "match masked key");
+    expect(!prims_span_match(0xFF112233u, 0xFF220000u, 0xFFFF0000u), "match rejects");
+    expect(prims_span_set(0xFF112233u, 0x000000ABu, 0x000000FFu) == 0xFF1122ABu, "set channel");
+    expect(prims_span_xor(0xFF00FF00u, 0x00FF0000u) == 0xFFFFFF00u, "xor channel");
+    prims_span_fill_blend(row, 2, 3, 0xFF000000u, 128);
+    expect(row[2] != 0xFF112233u && row[3] == 0xFF112233u, "blend touches only the edge run");
+    expect(prims_span_count_match(row, 0, 8, 0xFF112233u, 0xFFFFFFFFu) == 2, "two opaque pixels left");
+}
+
+static void test_draw(void)
+{
+    uint32_t px[64 * 64];
+    prims_frame f;
+    prims_pt tri[3];
+    memset(px, 0, sizeof px);
+    expect(prims_frame_init(&f, px, 64, 64) == 0, "init");
+    prims_clear(&f, 0xFF000000u);
+    expect(prims_rect(&f, 4, 4, 6, 3, 0xFFFF0000u, 1) == 0, "rect cmd");
+    expect(prims_line(&f, 0, 20, 10, 20, 0xFF00FF00u, 0) == 0, "line cmd");
+    tri[0].x = 30;
+    tri[0].y = 10;
+    tri[1].x = 50;
+    tri[1].y = 10;
+    tri[2].x = 40;
+    tri[2].y = 28;
+    expect(prims_polygon(&f, tri, 3, 0xFF0000FFu, 2) == 0, "poly cmd");
+    expect(prims_circle(&f, 16, 40, 4, 0xFFFFFFFFU, 1) == 0, "circle cmd");
+    expect(prims_cube(&f, 20, 20, 8.f, 0.4f, 0.3f, 0xFFFFFF00u, 3) == 0, "cube cmd");
+    expect(prims_octahedron(&f, 40, 40, 8.f, 0.2f, 0.5f, 0xFF00FFFFu, 3) == 0, "oct cmd");
+    expect(prims_brush(&f, PRIMS_RECT, 2, 50, 20, 50, 4, 2, 0xFF808080u, 1) == 0, "brush cmd");
+    expect(f.n == 7, "seven commands, grid not enqueued");
+    prims_frame_draw(&f);
+    expect(at(&f, 5, 5) == 0xFFFF0000u, "rect pixel");
+    expect(at(&f, 3, 3) == 0xFF000000u, "outside rect");
+    expect(at(&f, 0, 20) == 0xFF00FF00u && at(&f, 10, 20) == 0xFF00FF00u, "hline");
+    expect(at(&f, 40, 16) == 0xFF0000FFu, "triangle interior");
+    expect(at(&f, 16, 40) == 0xFFFFFFFFu, "circle centre");
+    expect(f.n == 7, "draw did not enqueue marks");
+    prims_frame_free(&f);
+}
+
+static void test_z(void)
+{
+    uint32_t px[16 * 16];
+    prims_frame f;
+    memset(px, 0, sizeof px);
+    prims_frame_init(&f, px, 16, 16);
+    prims_clear(&f, 0xFF000000u);
+    prims_rect(&f, 2, 2, 4, 4, 0xFF0000FFu, 5);
+    prims_rect(&f, 2, 2, 4, 4, 0xFFFF0000u, 1);
+    prims_frame_draw(&f);
+    expect(at(&f, 3, 3) == 0xFF0000FFu, "higher z paints later");
+    prims_frame_free(&f);
+}
+
+static int same_list(const prims_ladder *L, const int *want, int n)
+{
+    int i;
+    if (L->n != n) return 0;
+    for (i = 0; i < n; ++i)
+        if (L->rungs[i] != want[i]) return 0;
+    return 1;
+}
+
+static void test_ladder(void)
+{
+    static const int hd[] = {1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 40, 60, 120};
+    static const int qhd[] = {1, 2, 4, 5, 8, 10, 16, 20, 32, 40, 80, 160};
+    static const int uhd[] = {1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 20, 24, 30, 40, 48, 60, 80, 120, 240};
+    prims_ladder L;
+    expect(prims_ladder_init(&L, 1920, 1080) == 0, "ladder 1080");
+    expect(same_list(&L, hd, 16), "1920x1080 rungs");
+    expect(prims_ladder_seek(&L, 32) == 24, "1080 starts at 24");
+    L.major_rungs = 2;
+    expect(prims_ladder_major(&L) == 40, "two rungs above 24 is 40");
+    expect(prims_ladder_step(&L, 1) == 30, "step up");
+    expect(prims_ladder_step(&L, 100) == 120, "clamp top");
+    expect(prims_ladder_step(&L, -100) == 1, "clamp bottom");
+    prims_ladder_free(&L);
+    expect(prims_ladder_init(&L, 2560, 1440) == 0, "ladder 1440");
+    expect(same_list(&L, qhd, 12), "2560x1440 rungs");
+    expect(prims_ladder_seek(&L, prims_cell_target(16, 192)) == 32, "1440 starts at 32");
+    prims_ladder_free(&L);
+    expect(prims_ladder_init(&L, 3840, 2160) == 0, "ladder 2160");
+    expect(same_list(&L, uhd, 20), "3840x2160 rungs");
+    expect(prims_ladder_seek(&L, 32) == 16, "2160 starts at 16");
+    prims_ladder_free(&L);
+    expect(prims_cell_size(1920, 1080, 32) == 24, "helper matches seek");
+}
+
+static void test_grid(void)
+{
+    uint32_t px[32 * 32];
+    prims_frame f;
+    prims_node kids[2], root;
+    int before;
+    memset(px, 0, sizeof px);
+    prims_frame_init(&f, px, 32, 32);
+    prims_clear(&f, 0xFF000000u);
+    prims_rect(&f, 1, 1, 2, 2, 0xFF0000FFu, 0);
+    before = (int)f.n;
+    f.grid_on = 0;
+    prims_frame_draw(&f);
+    expect((int)f.n == before, "grid off adds no commands");
+    expect(at(&f, 0, 0) == 0xFF000000u, "no plus while off");
+    f.grid_on = 1;
+    f.grid_cell = 8;
+    f.grid_major = 16;
+    f.grid_argb = 0xFFFFFFFFU;
+    f.grid_major_argb = 0xFF00FF00u;
+    prims_frame_draw(&f);
+    expect((int)f.n == before, "grid on still adds no commands");
+    expect(at(&f, 0, 0) == 0xFF00FF00u, "major plus covers the origin");
+    expect(at(&f, 4, 0) == 0xFF00FF00u, "major horizontal arm");
+    expect(at(&f, 0, 2) == 0xFF00FF00u, "major vertical arm");
+    expect(at(&f, 8, 0) == 0xFFFFFFFFu, "minor lattice column");
+    expect(at(&f, 8, 1) == 0xFFFFFFFFu, "minor vertical arm");
+    expect(at(&f, 0, 16) == 0xFF00FF00u, "next major rung");
+    memset(&kids, 0, sizeof kids);
+    memset(&root, 0, sizeof root);
+    root.kind = PRIMS_VBOX;
+    root.x = 0;
+    root.y = 0;
+    root.w = 10;
+    root.h = 10;
+    root.kids = kids;
+    root.nkids = 2;
+    prims_layout(&root);
+    expect(kids[0].h == 5 && kids[1].y == 5 && kids[1].h == 5, "vbox split");
+    root.kind = PRIMS_HBOX;
+    prims_layout(&root);
+    expect(kids[0].w == 5 && kids[1].x == 5 && kids[1].w == 5, "hbox split");
+    prims_frame_free(&f);
+}
+
+static void test_png(void)
+{
+    uint32_t px[4] = {0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFFFFu};
+    FILE *fp;
+    unsigned char sig[8];
+    expect(prims_write_png("/tmp/prims-test.png", px, 2, 2) == 0, "png write");
+    fp = fopen("/tmp/prims-test.png", "rb");
+    expect(fp != 0, "png open");
+    if (fp) {
+        expect(fread(sig, 1, 8, fp) == 8, "png sig read");
+        expect(memcmp(sig, "\211PNG\r\n\032\n", 8) == 0, "png signature");
+        fclose(fp);
+    }
+}
+
+int main(void)
+{
+    test_spans();
+    test_draw();
+    test_z();
+    test_ladder();
+    test_grid();
+    test_png();
+    if (fails) {
+        fprintf(stderr, "prims: %d failed\n", fails);
+        return 1;
+    }
+    printf("prims: all ok\n");
+    return 0;
+}
