@@ -39,4 +39,4 @@ bench_prims: src/bench.c src/bench_rast.c src/grid.c include/prims.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ src/bench.c src/bench_rast.c src/grid.c $(LDLIBS)
 
 clean:
-	rm -f test_prims test_prims_san demo_prims bench_prims bench_gcc_* bench_clang_*
+	rm -f test_prims test_prims_san demo_prims bench_prims bench_gcc-* bench_clang-*
