@@ -419,20 +419,88 @@ static const double depth_alpha[SCENE_LEVELS] = {
     0.95, 0.72, 0.52, 0.36, 0.24, 0.16
 };
 
-/* Polygons at a depth, without the rotating ring. The ring is the mask. */
-static void draw_depth_level(const struct view *v, int level, double loop_pos,
-                             const struct phases *p)
+static double depth_shape_width(const struct view *v, int level)
 {
     double width = v->unit * (1.5 - 0.1 * level);
-    double x[5], y[5];
     if (width < 1.0) width = 1.0;
     width *= depth_scale[level];
     if (width < 0.55) width = 0.55;
+    return width;
+}
+
+/* Px on a 512 master, scaled with the canvas. A 512 file shown at 32 px is
+ * 16:1 and at 100 px is about 5:1, so one weight cannot be a hairline at both.
+ * full[] is the square-fold candidate: outer ring still a line at 32, inner
+ * lines near 1 px at a 100 px profile. bold[] is the optional comparison.
+ * Unreviewed. */
+static double squares_stroke_floor(const struct view *v, int level, int legible)
+{
+    static const double full[6] = { 14.0, 10.0, 8.0, 6.0, 5.0, 3.5 };
+    static const double bold[3] = { 20.0, 13.0, 9.0 };
+    double at = legible ? bold[level] : full[level];
+    return at * ((double)v->canvas->w / 512.0);
+}
+
+static double squares_ink_alpha(int level, int legible)
+{
+    static const double full[6] = { 0.95, 0.82, 0.68, 0.56, 0.46, 0.38 };
+    static const double bold[3] = { 0.98, 0.86, 0.72 };
+    return legible ? bold[level] : full[level];
+}
+
+static double cap_stroke(double width, double floor, double radius)
+{
+    if (width < floor) width = floor;
+    if (radius * 0.42 > 1.0 && width > radius * 0.42) width = radius * 0.42;
+    return width;
+}
+
+/* Polygons at a depth, without the rotating ring. The ring is the mask.
+ * kind 0 is the white depth picture. kind 1 skips the spinning square.
+ * kind 2 also drops triangle and pentagon inside the outer two depths. */
+static void draw_depth_level(const struct view *v, int level, double loop_pos,
+                             const struct phases *p, int kind)
+{
+    int legible = kind == 2;
+    double width = kind ? cap_stroke(depth_shape_width(v, level),
+                                     squares_stroke_floor(v, level, legible),
+                                     level_radius(v, level))
+                        : depth_shape_width(v, level);
+    double alpha = kind ? squares_ink_alpha(level, legible) : depth_alpha[level];
+    double x[5], y[5];
     static const enum shape order[3] = { SHAPE_SQUARE, SHAPE_PENTAGON, SHAPE_TRIANGLE };
     for (int o = 0; o < 3; o++) {
         enum shape k = order[o];
+        if (kind && k == SHAPE_SQUARE) continue;
+        if (legible && level >= 2) continue;
         figure_vertices(v, level, k, loop_pos, p, 1, 0, x, y);
-        outline(v->canvas, x, y, sides[k], width, colour[k], depth_alpha[level]);
+        outline(v->canvas, x, y, sides[k], width, colour[k], alpha);
+    }
+}
+
+/* Even depth: vertex up (diamond). Odd depth: side up, half a square's symmetry.
+ * That is an in-plane pose, not a fold about a diagonal. */
+static double square_pose(int level)
+{
+    return (level & 1) ? SCENE_PI / 4.0 : 0.0;
+}
+
+/* Magnitudes 1..6 match the ring steps per loop. Signs alternate, and level 0
+ * is opposite the outer circle's +1, so the two folds do not share a sign. */
+static int square_fold_turns(int level)
+{
+    int mag = level + 1;
+    return (level & 1) ? mag : -mag;
+}
+
+static void square_plane(const struct view *v, int level, double orient,
+                         double *x, double *y)
+{
+    double r = level_radius(v, level);
+    for (int j = 0; j < 4; j++) {
+        double a = SCENE_PI / 2.0 + orient + SCENE_TAU * j / 4.0;
+        x[j] = v->cx + r * cos(a);
+        y[j] = v->cy - r * sin(a);
     }
 }
 
@@ -455,10 +523,15 @@ static void draw_depth_guides(const struct view *v, double outer, double inner)
     }
 }
 
+static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
+                            int level, double angle, double width);
+
 /* depth 0 is the faithful rings picture. depth 1 only changes stroke weight,
- * per-ring alpha, guide lines and whatever ground the caller passed. */
+ * per-ring alpha, guide lines and whatever ground the caller passed.
+ * squares 1 adds the square treatment. legible 1 is the smaller-display
+ * comparison and implies squares. */
 static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
-                       uint32_t ground, int depth)
+                       uint32_t ground, int depth, int squares, int legible)
 {
     assert(canvas && canvas->w == canvas->h && canvas->w >= 16);
     assert(frame_no >= 0 && period_frames > 0);
@@ -473,38 +546,108 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
     v.radius = fmax(0.5, frame_radius - inset);
     double loop_pos = loop_position(frame_no, period_frames);
     struct avatar_ring_mask masks[SCENE_LEVELS]={{0}};
+    struct avatar_ring_mask square_masks[SCENE_LEVELS]={{0}};
     for(int level=0;level<SCENE_LEVELS;level++) {
         double radius=level ? level_radius(&v,level) : frame_radius;
         double ring_width=fmax(1.0,v.unit*(1.5-0.1*level))*1.4;
         double tilt=avatar_ring_tilt(loop_pos)*avatar_ring_turns(level);
+        if (legible && level > 2) continue;
         if (depth) {
             ring_width *= depth_scale[level];
             if (ring_width < 0.55) ring_width = 0.55;
         }
+        if (squares)
+            ring_width = cap_stroke(ring_width, squares_stroke_floor(&v, level, legible), radius);
         if(avatar_ring_mask_create(&masks[level],&v,radius,tilt,ring_width)<0) {
             int saved = errno;
-            for (int i = 0; i < SCENE_LEVELS; i++) avatar_ring_mask_free(&masks[i]);
+            for (int i = 0; i < SCENE_LEVELS; i++) {
+                avatar_ring_mask_free(&masks[i]);
+                avatar_ring_mask_free(&square_masks[i]);
+            }
             errno = saved;
             return -1;
+        }
+        if (squares) {
+            double fold = SCENE_TAU * loop_pos * square_fold_turns(level);
+            double sw = cap_stroke(depth_shape_width(&v, level),
+                                   squares_stroke_floor(&v, level, legible),
+                                   level_radius(&v, level));
+            if (square_fold_mask(&square_masks[level], &v, level, fold, sw) < 0) {
+                int saved = errno;
+                for (int i = 0; i < SCENE_LEVELS; i++) {
+                    avatar_ring_mask_free(&masks[i]);
+                    avatar_ring_mask_free(&square_masks[i]);
+                }
+                errno = saved;
+                return -1;
+            }
         }
     }
     sigl_fill(canvas, ground);
     for(int level=SCENE_LEVELS-1;level>=0;level--) {
-        double ring_alpha = depth ? depth_alpha[level] : level_alpha[level];
+        if (legible && level > 2) continue;
+        double ring_alpha = squares ? squares_ink_alpha(level, legible)
+                           : depth ? depth_alpha[level] : level_alpha[level];
         avatar_ring_composite(canvas,&masks[level],ring_alpha,0);
+        if (squares)
+            avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
+                                  squares_ink_alpha(level, legible), 0);
     }
-    if (depth) draw_depth_guides(&v, frame_radius, level_radius(&v, SCENE_LEVELS - 1));
-    for (int level = 0; level < CONSTRUCTION_LEVELS; level++)
-        draw_construction_parts(&v, level, loop_pos, &p, 0);
+    if (depth && !legible) draw_depth_guides(&v, frame_radius, level_radius(&v, SCENE_LEVELS - 1));
+    if (!legible)
+        for (int level = 0; level < CONSTRUCTION_LEVELS; level++)
+            draw_construction_parts(&v, level, loop_pos, &p, 0);
     for (int level = SCENE_LEVELS - 1; level >= 0; level--) {
-        if (depth) draw_depth_level(&v, level, loop_pos, &p);
+        if (legible && level > 2) continue;
+        /* Quiet outline under the pentagon and triangle, the depth stacking order. */
+        if (squares) {
+            double sx[4], sy[4];
+            double sw = cap_stroke(depth_shape_width(&v, level),
+                                   squares_stroke_floor(&v, level, legible),
+                                   level_radius(&v, level));
+            double quiet = (legible ? 0.48 : 0.34) * squares_ink_alpha(level, legible);
+            square_plane(&v, level, square_pose(level), sx, sy);
+            outline(canvas, sx, sy, 4, sw, colour[SHAPE_SQUARE], quiet);
+        }
+        if (depth) draw_depth_level(&v, level, loop_pos, &p, legible ? 2 : squares ? 1 : 0);
         else draw_level_parts(&v, level, loop_pos, &p, 0);
     }
-    draw_vertices(&v, loop_pos, &p);
+    if (squares && !legible) {
+        double u = v.unit, dot = 4.5 * u;
+        for (int k = SHAPE_TRIANGLE; k < SHAPE_COUNT; k++) {
+            if (k == SHAPE_SQUARE) continue;
+            double x[5], y[5];
+            figure_vertices(&v, 0, k, loop_pos, &p, 1, 0, x, y);
+            for (int j = 0; j < sides[k]; j++)
+                sigl_disc_aa(canvas, x[j], y[j], dot, 0x73767e, 0.95);
+            figure_vertices(&v, 1, k, loop_pos, &p, 1, 0, x, y);
+            for (int j = 0; j < sides[k]; j++) {
+                sigl_disc_aa(canvas, x[j], y[j], 2.5 * u, 0xf6f6f6, 0.9);
+                sigl_ring_aa(canvas, x[j], y[j], 2.5 * u, u, colour[k], 0.8, 0, 0);
+            }
+        }
+        {
+            double x[4], y[4];
+            square_plane(&v, 0, square_pose(0), x, y);
+            for (int j = 0; j < 4; j++)
+                sigl_disc_aa(canvas, x[j], y[j], dot, 0x73767e, 0.95);
+            square_plane(&v, 1, square_pose(1), x, y);
+            for (int j = 0; j < 4; j++) {
+                sigl_disc_aa(canvas, x[j], y[j], 2.5 * u, 0xf6f6f6, 0.9);
+                sigl_ring_aa(canvas, x[j], y[j], 2.5 * u, u, colour[SHAPE_SQUARE], 0.8, 0, 0);
+            }
+        }
+    } else if (!legible) draw_vertices(&v, loop_pos, &p);
     for(int level=SCENE_LEVELS-1;level>=0;level--) {
-        double ring_alpha = depth ? depth_alpha[level] : level_alpha[level];
+        if (legible && level > 2) continue;
+        double ring_alpha = squares ? squares_ink_alpha(level, legible)
+                           : depth ? depth_alpha[level] : level_alpha[level];
+        if (squares)
+            avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
+                                  squares_ink_alpha(level, legible), 1);
         avatar_ring_composite(canvas,&masks[level],ring_alpha,1);
         avatar_ring_mask_free(&masks[level]);
+        avatar_ring_mask_free(&square_masks[level]);
     }
     for (int y = 0; y < canvas->h; y++)
         for (int x = 0; x < canvas->w; x++)
@@ -518,18 +661,28 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
  * Inset polygon vertices/dots so all artwork stays inside the circular frame. */
 int scene_draw_avatar(sigl_canvas *canvas, long frame_no, long period_frames)
 {
-    return avatar_draw(canvas, frame_no, period_frames, GRAPHITE_BG, 0);
+    return avatar_draw(canvas, frame_no, period_frames, GRAPHITE_BG, 0, 0, 0);
 }
 
 int scene_draw_avatar_ground(sigl_canvas *canvas, long frame_no, long period_frames,
                              uint32_t ground)
 {
-    return avatar_draw(canvas, frame_no, period_frames, ground, 0);
+    return avatar_draw(canvas, frame_no, period_frames, ground, 0, 0, 0);
 }
 
 int scene_draw_avatar_depth(sigl_canvas *canvas, long frame_no, long period_frames)
 {
-    return avatar_draw(canvas, frame_no, period_frames, 0xFFFFFFu, 1);
+    return avatar_draw(canvas, frame_no, period_frames, 0xFFFFFFu, 1, 0, 0);
+}
+
+int scene_draw_avatar_squares(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 1, 1, 0);
+}
+
+int scene_draw_avatar_squares_legible(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 1, 1, 1);
 }
 
 
@@ -598,6 +751,63 @@ static int layers_edge(struct avatar_ring_mask *mask, sigl_canvas *scratch,
     sigl_disc_aa(scratch, cx + b.x, cy - b.y, width / 2, 0xffffff, 1);
     layers_merge(mask, scratch, front);
     return 0;
+}
+
+/* Square folded about vertical Y: x' = x cos, z' = x sin, y unchanged.
+ * Left/right, not a diagonal axis. Front and back share one colour later. */
+static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
+                            int level, double angle, double width)
+{
+    double radius = level_radius(v, level);
+    double extent = radius + width + 2;
+    int x0 = (int)floor(v->cx - extent), y0 = (int)floor(v->cy - extent);
+    int x1 = (int)ceil(v->cx + extent), y1 = (int)ceil(v->cy + extent);
+    struct avatar_ring_point pts[4];
+    double orient = square_pose(level);
+    double c = cos(angle), s = sin(angle);
+    sigl_canvas *scratch;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > v->canvas->w) x1 = v->canvas->w;
+    if (y1 > v->canvas->h) y1 = v->canvas->h;
+    mask->x = x0; mask->y = y0; mask->w = x1 - x0; mask->h = y1 - y0;
+    mask->coverage = calloc((size_t)mask->w * (size_t)mask->h, 2);
+    if (!mask->coverage) return -1;
+    scratch = sigl_canvas_alloc(mask->w, mask->h);
+    if (!scratch) {
+        int saved = errno;
+        avatar_ring_mask_free(mask);
+        errno = saved;
+        return -1;
+    }
+    for (int i = 0; i < 4; i++) {
+        double th = SCENE_PI / 2.0 + orient + SCENE_TAU * i / 4.0;
+        double x = radius * cos(th), y = radius * sin(th);
+        pts[i] = (struct avatar_ring_point){ x * c, y, x * s };
+    }
+    for (int i = 0; i < 4; i++) {
+        struct avatar_ring_point a = pts[i], b = pts[(i + 1) % 4];
+        double cx = v->cx - x0, cy = v->cy - y0;
+        if ((a.z < 0) != (b.z < 0)) {
+            double t = a.z / (a.z - b.z);
+            struct avatar_ring_point cut = { a.x + t * (b.x - a.x),
+                a.y + t * (b.y - a.y), 0 };
+            if (layers_edge(mask, scratch, a, cut, cx, cy, width, a.z >= 0) < 0
+                || layers_edge(mask, scratch, cut, b, cx, cy, width, b.z >= 0) < 0)
+                goto failure;
+        } else if (layers_edge(mask, scratch, a, b, cx, cy, width, a.z >= 0) < 0)
+            goto failure;
+    }
+    sigl_canvas_free(scratch);
+    return 0;
+failure:
+    {
+        int saved = errno;
+        sigl_canvas_free(scratch);
+        avatar_ring_mask_free(mask);
+        errno = saved;
+        return -1;
+    }
 }
 
 static int layers_mask_create(struct avatar_ring_mask *mask, const struct view *v,
@@ -1968,6 +2178,62 @@ int main(void)
         CHECK(scene_draw_avatar_ground(white, 0, 120, 0xFFFFFFu) == 0);
         CHECK(!same(depth, white));
         CHECK(*sigl_px(depth, 0, 0) == 0xFFFFFFu);
+        {
+            sigl_canvas *sq = sigl_canvas_alloc(64, 64);
+            sigl_canvas *sq2 = sigl_canvas_alloc(64, 64);
+            CHECK(sq && sq2);
+            CHECK(square_fold_turns(0) == -1 && square_fold_turns(1) == 2);
+            CHECK(square_fold_turns(2) == -3 && square_fold_turns(5) == 6);
+            CHECK(square_pose(0) == 0.0 && fabs(square_pose(1) - SCENE_PI / 4.0) < 1e-12);
+            CHECK(scene_draw_avatar_squares(sq, 0, 120) == 0);
+            CHECK(*sigl_px(sq, 0, 0) == SCENE_SQUARES_BG);
+            CHECK(!same(sq, depth));
+            CHECK(scene_draw_avatar_squares(sq2, 120, 120) == 0);
+            CHECK(same(sq, sq2));
+            CHECK(scene_draw_avatar_squares(sq, 7, 120) == 0);
+            CHECK(scene_draw_avatar_squares(sq2, 14, 240) == 0);
+            CHECK(same(sq, sq2));
+            sigl_canvas_free(sq);
+            sigl_canvas_free(sq2);
+        }
+        {
+            sigl_canvas *leg = sigl_canvas_alloc(128, 128);
+            sigl_canvas *full = sigl_canvas_alloc(128, 128);
+            sigl_canvas *tiny = sigl_canvas_alloc(32, 32);
+            sigl_canvas *tiny2 = sigl_canvas_alloc(32, 32);
+            sigl_canvas *mid = sigl_canvas_alloc(40, 40);
+            int run_full = 0, run_leg = 0, x;
+            CHECK(leg && full && tiny && tiny2 && mid);
+            CHECK(scene_draw_avatar_squares(full, 0, 120) == 0);
+            CHECK(scene_draw_avatar_squares_legible(leg, 0, 120) == 0);
+            CHECK(!same(full, leg));
+            CHECK(*sigl_px(leg, 0, 0) == SCENE_SQUARES_BG);
+            CHECK(scene_draw_avatar_squares_legible(tiny, 0, 120) == 0);
+            CHECK(*sigl_px(tiny, 0, 0) == SCENE_SQUARES_BG);
+            /* At 32 the inner strokes meet the centre. The hole is asserted at 40. */
+            CHECK(scene_draw_avatar_squares_legible(tiny2, 120, 120) == 0);
+            CHECK(same(tiny, tiny2));
+            CHECK(scene_draw_avatar_squares_legible(tiny, 7, 120) == 0);
+            CHECK(scene_draw_avatar_squares_legible(tiny2, 14, 240) == 0);
+            CHECK(same(tiny, tiny2));
+            CHECK(scene_draw_avatar_squares_legible(mid, 0, 120) == 0);
+            CHECK(*sigl_px(mid, 0, 0) == SCENE_SQUARES_BG);
+            CHECK(*sigl_px(mid, 20, 20) == SCENE_SQUARES_BG);
+            for (x = 0; x < full->w && *sigl_px(full, x, full->h / 2) == SCENE_SQUARES_BG; x++)
+                ;
+            for (; x < full->w && *sigl_px(full, x, full->h / 2) != SCENE_SQUARES_BG; x++)
+                run_full++;
+            for (x = 0; x < leg->w && *sigl_px(leg, x, leg->h / 2) == SCENE_SQUARES_BG; x++)
+                ;
+            for (; x < leg->w && *sigl_px(leg, x, leg->h / 2) != SCENE_SQUARES_BG; x++)
+                run_leg++;
+            CHECK(run_leg > run_full && run_full > 0);
+            sigl_canvas_free(leg);
+            sigl_canvas_free(full);
+            sigl_canvas_free(tiny);
+            sigl_canvas_free(tiny2);
+            sigl_canvas_free(mid);
+        }
         {
             int blended = 0;
             for (int y = 0; y < white->h && !blended; y++)

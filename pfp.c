@@ -19,12 +19,16 @@
 static void usage(FILE *out)
 {
     fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-g white]\n"
-          "          [-m rings|layers|phases|motifs|depth] -o OUTPUT.gif\n"
+          "          [-m rings|layers|phases|motifs|depth|squares|squares-legible]\n"
+          "          -o OUTPUT.gif\n"
           "  -s 16..16384 (default 128); -n 1..10000\n"
-          "  default frames: rings/depth 120, layers/phases/motifs 240\n"
+          "  default frames: rings/depth/squares/squares-legible 120,\n"
+          "                  layers/phases/motifs 240\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
           "  -m rings (default, offwhite), layers, phases, motifs,\n"
-          "     depth (optional quieter inner rings on white)\n"
+          "     depth (quieter inner rings on white),\n"
+          "     squares (white ground, Y-folding square copies),\n"
+          "     squares-legible (optional heavier comparison)\n"
           "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
@@ -106,6 +110,49 @@ static void palette_depth(unsigned char rgb[PALETTE_SIZE][3])
     }
 }
 
+/* Square-fold frames. Index 0 is exact white. Each ramp leaves white and
+ * ends on an ink, so antialiased fringe stays on the ink instead of a gap. */
+static void palette_squares(unsigned char rgb[PALETTE_SIZE][3])
+{
+    int bg[3] = {
+        (int)((SCENE_SQUARES_BG >> 16) & 255),
+        (int)((SCENE_SQUARES_BG >> 8) & 255),
+        (int)(SCENE_SQUARES_BG & 255)
+    };
+    static const int ink[][3] = {
+        { 0x18, 0xff, 0x18 }, { 0x38, 0x38, 0xd6 },
+        { 0xff, 0x30, 0x30 }, { 0x30, 0x30, 0x30 },
+        { 0x73, 0x76, 0x7e }, { 0xb0, 0xb0, 0xb8 },
+        { 0xf6, 0xf6, 0xf6 }, { 0x96, 0x96, 0x98 }
+    };
+    static const int steps[] = { 36, 32, 28, 28, 16, 12, 12, 12 };
+    int n = 0;
+    rgb[n][0] = (unsigned char)bg[0];
+    rgb[n][1] = (unsigned char)bg[1];
+    rgb[n][2] = (unsigned char)bg[2];
+    n++;
+    for (int k = 0; k < 8; k++)
+        for (int i = 1; i <= steps[k]; i++) {
+            for (int c = 0; c < 3; c++)
+                rgb[n][c] = (unsigned char)((bg[c] * (steps[k] - i) + ink[k][c] * i) / steps[k]);
+            n++;
+        }
+    for (int r = 0; r < 4; r++)
+        for (int g = 0; g < 4; g++)
+            for (int b = 0; b < 4; b++) {
+                rgb[n][0] = (unsigned char)(r * 85);
+                rgb[n][1] = (unsigned char)(g * 85);
+                rgb[n][2] = (unsigned char)(b * 85);
+                n++;
+            }
+    while (n < PALETTE_SIZE) {
+        rgb[n][0] = (unsigned char)bg[0];
+        rgb[n][1] = (unsigned char)bg[1];
+        rgb[n][2] = (unsigned char)bg[2];
+        n++;
+    }
+}
+
 static unsigned nearest(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3],
                         int start, int stop)
 {
@@ -138,6 +185,12 @@ static unsigned index_depth(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
         int cr = r - rgb[cube][0], cg = g - rgb[cube][1], cb = b - rgb[cube][2];
         return dr * dr + dg * dg + db * db <= cr * cr + cg * cg + cb * cb ? ramp : cube;
     }
+}
+
+static unsigned index_squares(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
+{
+    if (pixel == SCENE_SQUARES_BG) return 0;
+    return nearest(pixel, rgb, 0, PALETTE_SIZE);
 }
 
 static unsigned index_of(uint32_t pixel, unsigned char rgb[PALETTE_SIZE][3])
@@ -189,8 +242,9 @@ static void code(bitstream *s, unsigned value)
  * threshold. This is true dictionary LZW with bounded compression; it trades
  * compression ratio for a small encoder with no variable-width boundary cases.
  * Hash slots hold (prefix, next byte) => dictionary code, never pixel pointers. */
+/* kind 0: paper cube. kind 1: white depth ramps. kind 2: white square ramps. */
 static void image(FILE *out, const sigl_canvas *canvas, unsigned delay,
-                  unsigned char rgb[PALETTE_SIZE][3], int depth_color)
+                  unsigned char rgb[PALETTE_SIZE][3], int kind)
 {
     int keys[HASH_SIZE], values[HASH_SIZE];
     unsigned next = 258, prefix = 0;
@@ -209,7 +263,9 @@ static void image(FILE *out, const sigl_canvas *canvas, unsigned delay,
     for (int y = 0; y < canvas->h; y++) {
         const uint32_t *row = sigl_px(canvas, 0, y);
         for (int x = 0; x < canvas->w; x++) {
-            unsigned pixel = depth_color ? index_depth(row[x], rgb) : index_of(row[x], rgb);
+            unsigned pixel = kind == 2 ? index_squares(row[x], rgb)
+                            : kind == 1 ? index_depth(row[x], rgb)
+                            : index_of(row[x], rgb);
             if (!have_prefix) { prefix = pixel; have_prefix = 1; continue; }
             int key = (int)(prefix * 256 + pixel);
             unsigned slot = ((unsigned)key * 2654435761u) & (HASH_SIZE - 1);
@@ -272,6 +328,8 @@ int main(int argc, char **argv)
             else if (!strcmp(argv[i], "phases")) mode = 2;
             else if (!strcmp(argv[i], "motifs")) mode = 3;
             else if (!strcmp(argv[i], "depth")) mode = 4;
+            else if (!strcmp(argv[i], "squares")) mode = 5;
+            else if (!strcmp(argv[i], "squares-legible")) mode = 6;
             else goto misuse;
         } else if (!strcmp(flag, "-g")) {
             if (!strcmp(argv[i], "white")) white = 1;
@@ -291,7 +349,8 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    if (mode == 4) palette_depth(rgb);
+    if (mode == 5 || mode == 6) palette_squares(rgb);
+    else if (mode == 4) palette_depth(rgb);
     else palette(rgb);
     fwrite("GIF89a", 1, 6, out);
     word(out, (unsigned)size); word(out, (unsigned)size);
@@ -299,14 +358,17 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int rc = mode == 4 ? scene_draw_avatar_depth(canvas, frame, frames)
+        int kind = (mode == 5 || mode == 6) ? 2 : mode == 4 ? 1 : 0;
+        int rc = mode == 6 ? scene_draw_avatar_squares_legible(canvas, frame, frames)
+               : mode == 5 ? scene_draw_avatar_squares(canvas, frame, frames)
+               : mode == 4 ? scene_draw_avatar_depth(canvas, frame, frames)
                : mode == 3 ? scene_draw_avatar_motifs(canvas, frame, frames)
                : mode == 2 ? scene_draw_avatar_phases(canvas, frame, frames)
                : mode == 1 ? scene_draw_avatar_layers(canvas, frame, frames)
                : white ? scene_draw_avatar_ground(canvas, frame, frames, 0xFFFFFFu)
                        : scene_draw_avatar(canvas, frame, frames);
         if (rc < 0) { render_failed = 1; break; }
-        image(out, canvas, (unsigned)delay, rgb, mode == 4);
+        image(out, canvas, (unsigned)delay, rgb, kind);
     }
     if (!ferror(out) && !render_failed) fputc(0x3b, out);
     failed = ferror(out);

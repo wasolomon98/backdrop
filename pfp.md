@@ -413,3 +413,40 @@ because it diluted the stroke. Raising the thin strokes to a 1.05 px
 floor did not close the remaining gaps. The innermost ring stays about
 0.55 px at alpha 0.16. At a 64 px avatar that is about 0.07 px and
 cannot stay a continuous outline.
+
+## Optional squares
+
+`-m squares` keeps the depth radii, circle folds about X, and the other
+polygons' in-plane turns. The ground is exact `#FFFFFF`, and the GIF ramps
+run from that white to each ink so the fringe does not open gaps. A Discord
+Nitro frame can draw its own green ring around the avatar; that ring is not
+part of this picture.
+
+Squares are the exception to the in-plane turns. Each depth keeps a fixed
+outline and adds a copy that folds about the vertical axis, left and right.
+Even depths sit as a diamond (vertex up). Odd depths sit upright (side up).
+That 45-degree change is which way the square is drawn, not a fold about a
+diagonal. Fold counts per loop are -1, +2, -3, +4, -5, +6. The fixed outline
+is drawn at 0.34 of that level's alpha, under the pentagon and triangle.
+When the copy is face-on the two blends meet and the blue is a little
+stronger than the copy alone. Front and back of the copy share one alpha.
+
+A 512 file shown at 32 px is scaled 16:1, and the same file at about 100 px
+(the enlarged profile view) is scaled about 5:1. One hairline cannot survive
+both. Stroke floors on a 512 master, scaled with the canvas, are 14, 10, 8,
+6, 5, 3.5 px from the outside in, and never more than 0.42 of that level's
+radius. Alphas are 0.95, 0.82, 0.68, 0.56, 0.46, 0.38. The outer ring is the
+part meant to stay a ring at 32 and 40. Inner levels stay nearer a 1 px line
+at a 100 px profile, so the larger view keeps the nested wheel. Drawing the
+same mode directly at 32 or 40 is not the same pixels as scaling the 512
+file down. The GIF palette's first entry is `#FFFFFF` exactly. Design note,
+unreviewed. Default
+timing is the rings loop, 120 frames at 5 centiseconds.
+
+`-m squares-legible` is a separate comparison, not a replacement. It keeps
+three depths instead of six, drops the guide lines, construction, and vertex
+dots, and drops the triangle and pentagon on the innermost of those three.
+Floors are 20, 13, 9 px at 512. Alphas are 0.98, 0.86, 0.72. The fixed
+square is 0.48 of the level alpha. It is heavier at 32 px and still has the
+outer wheel when opened near 100 px. Same ground, folds, orientations, and
+loop.

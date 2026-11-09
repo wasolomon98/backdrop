@@ -39,6 +39,20 @@ int scene_draw_avatar_ground(sigl_canvas *canvas, long frame_no, long period_fra
  * scene_draw_avatar. Design note (unreviewed by Solomon). */
 int scene_draw_avatar_depth(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* Ground of the square-fold pictures: exact white. Coverage blends onto it. */
+#define SCENE_SQUARES_BG 0xFFFFFFu
+
+/* Depth picture plus square treatment, on SCENE_SQUARES_BG. Quiet fixed
+ * outline, and a copy that folds about the vertical axis. Even depths sit
+ * diamond, odd depths upright. Stroke floors are a display compromise for a
+ * 512 file shown near 32 px and near 100 px. Design note, unreviewed. */
+int scene_draw_avatar_squares(sigl_canvas *canvas, long frame_no, long period_frames);
+
+/* Optional comparison: fewer inner levels, heavier outer strokes, same ground,
+ * folds, and loop. Not a replacement for scene_draw_avatar_squares. */
+int scene_draw_avatar_squares_legible(sigl_canvas *canvas, long frame_no,
+                                      long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */

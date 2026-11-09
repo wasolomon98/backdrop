@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -33,6 +33,13 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m rings -s 48 -n 12 -d 5 -o "$work/paper.gif"
 "$pfp" -m depth -s 48 -n 12 -d 5 -o "$work/depth.gif"
 "$pfp" -m depth -s 16 -o "$work/depth-default.gif"
+"$pfp" -m squares -s 48 -n 12 -d 5 -o "$work/squares.gif"
+"$pfp" -m squares -s 16 -o "$work/squares-default.gif"
+"$pfp" -m squares-legible -s 48 -n 12 -d 5 -o "$work/legible.gif"
+"$pfp" -m squares-legible -s 16 -o "$work/legible-default.gif"
+"$pfp" -m squares -s 32 -n 1 -o "$work/sq32.gif"
+"$pfp" -m squares -s 64 -n 1 -o "$work/sq64.gif"
+"$pfp" -m squares -s 40 -n 1 -o "$work/sq40.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -121,6 +128,39 @@ assert 0<wd[0]<statistics.median(wd)*3
 assert 0<dd[0]<statistics.median(dd)*3
 depth_default=Image.open(p/'depth-default.gif')
 assert depth_default.n_frames==120 and depth_default.info['duration']==50 and depth_default.info['loop']==0
+squares=Image.open(p/'squares.gif')
+assert squares.n_frames==12 and squares.size==(48,48) and squares.info['loop']==0
+pal=squares.getpalette()
+assert pal is not None and any(pal[i:i+3]==[255,255,255] for i in range(0,len(pal),3))
+sf=[]
+for i in range(12):
+    squares.seek(i); squares.load(); assert squares.info['duration']==50
+    sf.append(squares.convert('RGB'))
+assert sf[0].getpixel((0,0))==(255,255,255)
+assert sf[0].tobytes()!=df[0].tobytes()
+sd=[diff(sf[i-1],sf[i]) for i in range(12)]
+assert 0<sd[0]<statistics.median(sd)*3
+squares_default=Image.open(p/'squares-default.gif')
+assert squares_default.n_frames==120 and squares_default.info['duration']==50 and squares_default.info['loop']==0
+leg=Image.open(p/'legible.gif')
+assert leg.n_frames==12 and leg.size==(48,48) and leg.info['loop']==0
+lf=[]
+for i in range(12):
+    leg.seek(i); leg.load(); assert leg.info['duration']==50
+    lf.append(leg.convert('RGB'))
+assert lf[0].getpixel((0,0))==(255,255,255)
+assert lf[0].tobytes()!=sf[0].tobytes()
+ld=[diff(lf[i-1],lf[i]) for i in range(12)]
+assert 0<ld[0]<statistics.median(ld)*3
+leg_default=Image.open(p/'legible-default.gif')
+assert leg_default.n_frames==120 and leg_default.info['duration']==50 and leg_default.info['loop']==0
+native32=Image.open(p/'sq32.gif').convert('RGB')
+native40=Image.open(p/'sq40.gif').convert('RGB')
+native64=Image.open(p/'sq64.gif').convert('RGB')
+assert native32.getpixel((0,0))==(255,255,255)
+assert native40.getpixel((0,0))==(255,255,255)
+down=native64.resize((32,32), Image.Resampling.BOX)
+assert down.tobytes()!=native32.tobytes()
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')
