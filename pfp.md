@@ -450,3 +450,39 @@ Floors are 20, 13, 9 px at 512. Alphas are 0.98, 0.86, 0.72. The fixed
 square is 0.48 of the level alpha. It is heavier at 32 px and still has the
 outer wheel when opened near 100 px. Same ground, folds, orientations, and
 loop.
+
+## Optional heart
+
+`-m heart` starts from that three-circle picture and changes four things.
+The moving squares on the outer two depths are gone. Only the innermost
+square folds, one turn per loop, about the vertical axis, opposite the outer
+circle. Quiet fixed squares remain on all three depths, at 0.40 of the level
+alpha. Circle strokes at a 512 master are 9, 6.5 and 5 px. Polygon strokes
+are 6, 4.5 and 4 px. The figure is pulled in so those strokes end inside the
+circular crop.
+
+The crop is a disc of radius `width/2 - 4`. On the legible picture the outer
+square's vertex sits near radius 247 and the 20 px stroke reaches about 257,
+five pixels past the crop, so the corners are erased after they are drawn.
+The mask box is large enough; it is clamped to the canvas, not to that disc.
+Deleting the moving outer squares does not move that crop. The heart picture
+fits the strokes inside it instead.
+
+The loop stays 120 frames at 5 centiseconds, 6 seconds, the same angular
+speed. One full turn already brings every circle back to the same angle.
+A second turn would pass through the same flat pose and would not close the
+picture any better. The seam on the legible file is that flat pose. At frame
+0 every sample has depth 0 and the old rule paints the whole ring in front.
+Frame 119, one step before the repeat, still has one half in front and the
+other half behind the polygons. A whole-picture average of those two frames
+looks like ordinary motion (about the same size as the step from frame 0 to
+frame 1). The upper and lower thirds do not: on the legible file the lower
+third jumps about twice as hard as the upper third across the repeat. Along
+the inner circle the missing green is other ink, red, blue or dark, not
+white, so that break is coverage by the shapes, not the GIF palette opening
+holes. Heart keeps the half that was already in front when the ring arrives
+at the flat pose, so frame 119 and frame 0 show the same half. The swap is
+the next step, when the ring actually leaves the plane. Design note,
+unreviewed. The back of a folded circle is still the round outline, and
+shapes in front of it still cover it. Thinning the strokes makes those
+crossings smaller. It does not remove them.

@@ -53,6 +53,11 @@ int scene_draw_avatar_squares(sigl_canvas *canvas, long frame_no, long period_fr
 int scene_draw_avatar_squares_legible(sigl_canvas *canvas, long frame_no,
                                       long period_frames);
 
+/* Optional picture after the legible comparison. Three circles, quiet squares,
+ * and only the innermost square folds. The flat pose keeps the incoming half
+ * of each circle in front. Same ground and loop length. Not a replacement. */
+int scene_draw_avatar_heart(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */
