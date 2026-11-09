@@ -553,3 +553,19 @@ defined. The front half stays `#18FF18` at 0.94. Inner circles, squares,
 pentagrams, strokes, and the flat-pose rule are unchanged. Which half is
 behind follows the fold, not the top or bottom of the picture. Design note,
 unreviewed.
+
+## Optional heart-gem
+
+`-m heart-gem` keeps heart-back and adds a second diamond on the inner
+ring. The first diamond folds about the vertical axis, one turn per loop.
+The second uses the same four compass vertices and the same speed, but
+folds about the horizontal axis and leads by a quarter turn, so its plane
+stays square to the first. At the start the first diamond is flat to the
+picture and the second is edge-on, a horizontal line. An in-plane turn of
+90 degrees would have drawn the same diamond; this one does not.
+
+Four unit lines at alpha 0.22 join each vertex of the first diamond to the
+same vertex of the second. They stay inside the inner ring. A short L sits
+on the centre: red along +X, green along +Y, each 0.22 of the inner radius,
+unit width, alpha 0.45. Blue +Z points toward the viewer and is not drawn.
+Design note, unreviewed.

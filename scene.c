@@ -529,7 +529,8 @@ static void draw_depth_guides(const struct view *v, double outer, double inner)
 }
 
 static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
-                            int level, double angle, double width, int flat_incoming);
+                            int level, double angle, double width, int flat_incoming,
+                            int axis_x);
 
 /* heart 4 only. Level 0 keeps the full ink. Level 1 is 30% of #A0A0A0.
  * Level 2 is 45% of #B4B4B4. Order is circle, triangle, square, pentagon. */
@@ -560,6 +561,19 @@ static void heart_plane_square(const struct view *v, int level, double loop_pos,
     } else {
         square_plane(v, level, square_pose(level), sx, sy);
         outline(v->canvas, sx, sy, 4, sw, c, 0.40 * ink[level]);
+    }
+}
+
+/* Diamond, vertex up. axis_x 0 folds about Y; axis_x 1 folds about X. */
+static void heart_diamond_points(int axis_x, double radius, double angle,
+                                 struct avatar_ring_point *pts)
+{
+    double c = cos(angle), s = sin(angle);
+    for (int i = 0; i < 4; i++) {
+        double th = SCENE_PI / 2.0 + SCENE_TAU * i / 4.0;
+        double x = radius * cos(th), y = radius * sin(th);
+        pts[i] = axis_x ? (struct avatar_ring_point){ x, y * c, -y * s }
+                        : (struct avatar_ring_point){ x * c, y, x * s };
     }
 }
 
@@ -607,6 +621,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
     double loop_pos = loop_position(frame_no, period_frames);
     struct avatar_ring_mask masks[SCENE_LEVELS]={{0}};
     struct avatar_ring_mask square_masks[SCENE_LEVELS]={{0}};
+    struct avatar_ring_mask gem = {0};
     for(int level=0;level<SCENE_LEVELS;level++) {
         double radius=level ? level_radius(&v,level) : frame_radius;
         double ring_width=fmax(1.0,v.unit*(1.5-0.1*level))*1.4;
@@ -637,7 +652,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             double sw = cap_stroke(depth_shape_width(&v, level),
                                    squares_stroke_floor(&v, level, legible),
                                    level_radius(&v, level));
-            if (square_fold_mask(&square_masks[level], &v, level, fold, sw, 0) < 0) {
+            if (square_fold_mask(&square_masks[level], &v, level, fold, sw, 0, 0) < 0) {
                 int saved = errno;
                 for (int i = 0; i < SCENE_LEVELS; i++) {
                     avatar_ring_mask_free(&masks[i]);
@@ -650,7 +665,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
         if (heart && level == 2) {
             double sw = 4.0 * ((double)canvas->w / 512.0);
             double fold = -SCENE_TAU * loop_pos;
-            if (square_fold_mask(&square_masks[level], &v, level, fold, sw, 1) < 0) {
+            if (square_fold_mask(&square_masks[level], &v, level, fold, sw, 1, 0) < 0) {
                 int saved = errno;
                 for (int i = 0; i < SCENE_LEVELS; i++) {
                     avatar_ring_mask_free(&masks[i]);
@@ -658,6 +673,19 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                 }
                 errno = saved;
                 return -1;
+            }
+            if (heart == 6) {
+                double foldx = fold + SCENE_PI / 2.0;
+                if (square_fold_mask(&gem, &v, level, foldx, sw, 1, 1) < 0) {
+                    int saved = errno;
+                    for (int i = 0; i < SCENE_LEVELS; i++) {
+                        avatar_ring_mask_free(&masks[i]);
+                        avatar_ring_mask_free(&square_masks[i]);
+                    }
+                    avatar_ring_mask_free(&gem);
+                    errno = saved;
+                    return -1;
+                }
             }
         }
     }
@@ -688,7 +716,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             uint32_t ink = heart_rgb(4, level, SHAPE_CIRCLE);
             /* Rear half of the outer forward ring only. No separate rear
              * green exists, so this reuses the middle ring's #41E341. */
-            if (heart == 5 && level == 0)
+            if (heart >= 5 && level == 0)
                 ink = heart_rgb(4, 1, SHAPE_CIRCLE);
             avatar_mask_composite(canvas, &masks[level], ink, ring_alpha, 0);
         }
@@ -697,10 +725,12 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
         if (squares)
             avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
                                   squares_ink_alpha(level, legible), 0);
-        if (heart && level == 2)
-            avatar_mask_composite(canvas, &square_masks[level],
-                                  heart >= 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
-                                  0.68, 0);
+        if (heart && level == 2) {
+            uint32_t fold_rgb = heart >= 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE];
+            avatar_mask_composite(canvas, &square_masks[level], fold_rgb, 0.68, 0);
+            if (heart == 6)
+                avatar_mask_composite(canvas, &gem, fold_rgb, 0.68, 0);
+        }
     }
     if (depth && !legible && !heart)
         draw_depth_guides(&v, frame_radius, level_radius(&v, SCENE_LEVELS - 1));
@@ -756,6 +786,21 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             }
         } else if (depth) draw_depth_level(&v, level, loop_pos, &p, legible ? 2 : squares ? 1 : 0);
         else draw_level_parts(&v, level, loop_pos, &p, 0);
+        if (heart == 6 && level == 2) {
+            struct avatar_ring_point ya[4], xa[4];
+            double r = level_radius(&v, 2);
+            double fold = -SCENE_TAU * loop_pos;
+            uint32_t col = heart_rgb(4, 2, SHAPE_SQUARE);
+            double len = 0.22 * r;
+            heart_diamond_points(0, r, fold, ya);
+            heart_diamond_points(1, r, fold + SCENE_PI / 2.0, xa);
+            for (int i = 0; i < 4; i++)
+                sigl_line_aa(canvas, v.cx + ya[i].x, v.cy - ya[i].y,
+                             v.cx + xa[i].x, v.cy - xa[i].y, v.unit, col, 0.22);
+            /* Small L: +X red, +Y green. +Z is toward the viewer and is not drawn. */
+            sigl_line_aa(canvas, v.cx, v.cy, v.cx + len, v.cy, v.unit, 0xFF3030, 0.45);
+            sigl_line_aa(canvas, v.cx, v.cy, v.cx, v.cy - len, v.unit, 0x18FF18, 0.45);
+        }
     }
     if (squares && !legible) {
         double u = v.unit, dot = 4.5 * u;
@@ -791,10 +836,12 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
         if (squares)
             avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
                                   squares_ink_alpha(level, legible), 1);
-        if (heart && level == 2)
-            avatar_mask_composite(canvas, &square_masks[level],
-                                  heart >= 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
-                                  0.68, 1);
+        if (heart && level == 2) {
+            uint32_t fold_rgb = heart >= 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE];
+            avatar_mask_composite(canvas, &square_masks[level], fold_rgb, 0.68, 1);
+            if (heart == 6)
+                avatar_mask_composite(canvas, &gem, fold_rgb, 0.68, 1);
+        }
         if (heart >= 4)
             avatar_mask_composite(canvas, &masks[level], heart_rgb(4, level, SHAPE_CIRCLE),
                                   ring_alpha, 1);
@@ -803,6 +850,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
         avatar_ring_mask_free(&masks[level]);
         avatar_ring_mask_free(&square_masks[level]);
     }
+    avatar_ring_mask_free(&gem);
     for (int y = 0; y < canvas->h; y++)
         for (int x = 0; x < canvas->w; x++)
             if (hypot(x + 0.5 - v.cx, y + 0.5 - v.cy) > safe)
@@ -862,6 +910,11 @@ int scene_draw_avatar_heart_tone(sigl_canvas *canvas, long frame_no, long period
 int scene_draw_avatar_heart_back(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 5);
+}
+
+int scene_draw_avatar_heart_gem(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 6);
 }
 
 
@@ -932,10 +985,12 @@ static int layers_edge(struct avatar_ring_mask *mask, sigl_canvas *scratch,
     return 0;
 }
 
-/* Square folded about vertical Y: x' = x cos, z' = x sin, y unchanged.
- * Left/right, not a diagonal axis. Front and back share one colour later. */
+/* axis_x 0 folds about Y: x' = x cos, z' = x sin, y unchanged.
+ * axis_x 1 folds about X: y' = y cos, z' = -y sin, x unchanged.
+ * The X form matches the circle fold's depth sign. */
 static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
-                            int level, double angle, double width, int flat_incoming)
+                            int level, double angle, double width, int flat_incoming,
+                            int axis_x)
 {
     double radius = level_radius(v, level);
     double extent = radius + width + 2;
@@ -962,7 +1017,8 @@ static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
     for (int i = 0; i < 4; i++) {
         double th = SCENE_PI / 2.0 + orient + SCENE_TAU * i / 4.0;
         double x = radius * cos(th), y = radius * sin(th);
-        pts[i] = (struct avatar_ring_point){ x * c, y, x * s };
+        pts[i] = axis_x ? (struct avatar_ring_point){ x, y * c, -y * s }
+                        : (struct avatar_ring_point){ x * c, y, x * s };
     }
     for (int i = 0; i < 4; i++) {
         struct avatar_ring_point a = pts[i], b = pts[(i + 1) % 4];
@@ -970,7 +1026,9 @@ static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
         if (flat_incoming && a.z == 0.0 && b.z == 0.0) {
             /* Negative fold, the heart square: the side that was in front
              * on the way into the flat pose stays in front. */
-            if (layers_edge(mask, scratch, a, b, cx, cy, width, 0.5 * (a.x + b.x) >= 0.0) < 0)
+            int front = axis_x ? 0.5 * (a.y + b.y) <= 0.0
+                               : 0.5 * (a.x + b.x) >= 0.0;
+            if (layers_edge(mask, scratch, a, b, cx, cy, width, front) < 0)
                 goto failure;
         } else if ((a.z < 0) != (b.z < 0)) {
             double t = a.z / (a.z - b.z);
@@ -2620,6 +2678,30 @@ int main(void)
             sigl_canvas_free(a);
             sigl_canvas_free(b);
             sigl_canvas_free(tone);
+        }
+        {
+            struct avatar_ring_point ypt[4], xpt[4];
+            sigl_canvas *g0 = sigl_canvas_alloc(160, 160);
+            sigl_canvas *g30 = sigl_canvas_alloc(160, 160);
+            sigl_canvas *g120 = sigl_canvas_alloc(160, 160);
+            sigl_canvas *back = sigl_canvas_alloc(160, 160);
+            heart_diamond_points(0, 10, 0, ypt);
+            heart_diamond_points(1, 10, SCENE_PI / 2.0, xpt);
+            CHECK(fabs(ypt[0].z) < 1e-9 && fabs(ypt[0].y - 10) < 1e-9);
+            CHECK(fabs(xpt[0].z + 10) < 1e-9 && fabs(xpt[0].y) < 1e-9);
+            CHECK(g0 && g30 && g120 && back);
+            CHECK(scene_draw_avatar_heart_gem(g0, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_gem(g120, 120, 120) == 0);
+            CHECK(same(g0, g120));
+            CHECK(scene_draw_avatar_heart_back(back, 0, 120) == 0);
+            CHECK(!same(g0, back));
+            CHECK(scene_draw_avatar_heart_gem(g30, 30, 120) == 0);
+            CHECK(!same(g0, g30));
+            CHECK(*sigl_px(g0, 0, 0) == SCENE_SQUARES_BG);
+            sigl_canvas_free(g0);
+            sigl_canvas_free(g30);
+            sigl_canvas_free(g120);
+            sigl_canvas_free(back);
         }
         {
             int blended = 0;
