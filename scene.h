@@ -77,6 +77,9 @@ int scene_draw_avatar_heart_back(sigl_canvas *canvas, long frame_no, long period
  * ahead, four light vertex links, and a short red-green L at the centre. */
 int scene_draw_avatar_heart_gem(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* heart-gem, except the middle circle folds about the upward axis. */
+int scene_draw_avatar_heart_midy(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */

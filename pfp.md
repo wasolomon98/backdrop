@@ -567,5 +567,17 @@ picture and the second is edge-on, a horizontal line. An in-plane turn of
 Four unit lines at alpha 0.22 join each vertex of the first diamond to the
 same vertex of the second. They stay inside the inner ring. A short L sits
 on the centre: red along +X, green along +Y, each 0.22 of the inner radius,
-unit width, alpha 0.45. Blue +Z points toward the viewer and is not drawn.
+unit width, alpha 0.45. Blue +Z is the local marker direction away from the viewer and is not drawn.
 Design note, unreviewed.
+
+## Optional heart-midy
+
+`-m heart-midy` keeps heart-gem, except the middle circle folds about the
+upward axis instead of the horizontal one. It still makes two full turns
+per loop, and the round outline stays. Positive angle is the right-hand
+rule with the thumb pointing up: counterclockwise when that axis points at
+the eye. From the flat pose, the right side of the ring goes behind the
+shapes and the left side comes in front. At the exact flat frame the half
+that was in front on the way in stays in front, so the loop does not pop.
+The outer and inner circles still fold about the horizontal axis. Design
+note, unreviewed.

@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem' '-g white -m heart-midy'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -52,6 +52,8 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m heart-back -s 16 -o "$work/back-default.gif"
 "$pfp" -m heart-gem -s 48 -n 12 -d 5 -o "$work/gem.gif"
 "$pfp" -m heart-gem -s 16 -o "$work/gem-default.gif"
+"$pfp" -m heart-midy -s 48 -n 12 -d 5 -o "$work/midy.gif"
+"$pfp" -m heart-midy -s 16 -o "$work/midy-default.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -250,6 +252,19 @@ gd=[diff(gf[i-1],gf[i]) for i in range(12)]
 assert 0<gd[0]<statistics.median(gd)*3
 gem_default=Image.open(p/'gem-default.gif')
 assert gem_default.n_frames==120 and gem_default.info['duration']==50 and gem_default.info['loop']==0
+midy=Image.open(p/'midy.gif')
+assert midy.n_frames==12 and midy.size==(48,48) and midy.info['loop']==0
+mfy=[]
+for i in range(12):
+    midy.seek(i); midy.load(); assert midy.info['duration']==50
+    mfy.append(midy.convert('RGB'))
+assert mfy[0].getpixel((0,0))==(255,255,255)
+assert mfy[0].tobytes()!=gf[0].tobytes()
+assert mfy[3].tobytes()!=gf[3].tobytes()
+myd=[diff(mfy[i-1],mfy[i]) for i in range(12)]
+assert 0<myd[0]<statistics.median(myd)*3
+midy_default=Image.open(p/'midy-default.gif')
+assert midy_default.n_frames==120 and midy_default.info['duration']==50 and midy_default.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')
