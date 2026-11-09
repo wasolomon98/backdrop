@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -46,6 +46,8 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m heart-z -s 16 -o "$work/heartz-default.gif"
 "$pfp" -m heart-soft -s 48 -n 12 -d 5 -o "$work/soft.gif"
 "$pfp" -m heart-soft -s 16 -o "$work/soft-default.gif"
+"$pfp" -m heart-tone -s 48 -n 12 -d 5 -o "$work/tone.gif"
+"$pfp" -m heart-tone -s 16 -o "$work/tone-default.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -205,6 +207,19 @@ sdz=[diff(sfz[i-1],sfz[i]) for i in range(12)]
 assert 0<sdz[0]<statistics.median(sdz)*3
 soft_default=Image.open(p/'soft-default.gif')
 assert soft_default.n_frames==120 and soft_default.info['duration']==50 and soft_default.info['loop']==0
+tone=Image.open(p/'tone.gif')
+assert tone.n_frames==12 and tone.size==(48,48) and tone.info['loop']==0
+tn=[]
+for i in range(12):
+    tone.seek(i); tone.load(); assert tone.info['duration']==50
+    tn.append(tone.convert('RGB'))
+assert tn[0].getpixel((0,0))==(255,255,255)
+assert tn[0].tobytes()!=sfz[0].tobytes() and tn[0].tobytes()!=hzf[0].tobytes()
+assert tn[0].tobytes()!=tn[3].tobytes()
+tnd=[diff(tn[i-1],tn[i]) for i in range(12)]
+assert 0<tnd[0]<statistics.median(tnd)*3
+tone_default=Image.open(p/'tone-default.gif')
+assert tone_default.n_frames==120 and tone_default.info['duration']==50 and tone_default.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')

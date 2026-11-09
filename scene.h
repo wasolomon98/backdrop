@@ -66,6 +66,10 @@ int scene_draw_avatar_heart_z(sigl_canvas *canvas, long frame_no, long period_fr
  * construction pentagram in each of the two outer pentagons. */
 int scene_draw_avatar_heart_soft(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* heart-soft with softer inner inks. The outer two fixed squares are unit
+ * lines at alpha 0.22. The innermost quiet diamond stays the shape stroke. */
+int scene_draw_avatar_heart_tone(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */

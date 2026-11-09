@@ -19,10 +19,10 @@
 static void usage(FILE *out)
 {
     fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-g white]\n"
-          "          [-m rings|layers|phases|motifs|depth|squares|squares-legible|heart|heart-z|heart-soft]\n"
+          "          [-m rings|...|heart|heart-z|heart-soft|heart-tone]\n"
           "          -o OUTPUT.gif\n"
           "  -s 16..16384 (default 128); -n 1..10000\n"
-          "  default frames: rings/depth/squares/squares-legible/heart/heart-z/heart-soft 120,\n"
+          "  default frames: rings/depth/squares and the heart modes 120,\n"
           "                  layers/phases/motifs 240\n"
           "  -d 1..65535 centiseconds (default 5); infinite loop, no breathing\n"
           "  -m rings (default, offwhite), layers, phases, motifs,\n"
@@ -31,7 +31,8 @@ static void usage(FILE *out)
           "     squares-legible (optional heavier comparison),\n"
           "     heart (three circles, inner square folds, white),\n"
           "     heart-z (heart, outer squares turn in the plane),\n"
-          "     heart-soft (heart-z plus quiet squares and pentagrams)\n"
+          "     heart-soft (heart-z plus quiet squares and pentagrams),\n"
+          "     heart-tone (softer inner inks, hairline fixed squares)\n"
           "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
@@ -152,6 +153,37 @@ static void palette_squares(unsigned char rgb[PALETTE_SIZE][3])
         rgb[n][0] = (unsigned char)bg[0];
         rgb[n][1] = (unsigned char)bg[1];
         rgb[n][2] = (unsigned char)bg[2];
+        n++;
+    }
+}
+
+/* heart-tone only. Ramps from white to the full inks and to the two softened
+ * sets, so a paler inner green is not pulled back onto the neon ramp. */
+static void palette_tone(unsigned char rgb[PALETTE_SIZE][3])
+{
+    static const int ink[][3] = {
+        { 0x18, 0xff, 0x18 }, { 0x38, 0x38, 0xd6 }, { 0xff, 0x30, 0x30 }, { 0x30, 0x30, 0x30 },
+        { 0x41, 0xe3, 0x41 }, { 0x57, 0x57, 0xc6 }, { 0xe3, 0x52, 0x52 }, { 0x57, 0x57, 0x57 },
+        { 0x5e, 0xdd, 0x5e }, { 0x70, 0x70, 0xc7 }, { 0xdd, 0x6b, 0x6b }, { 0x6b, 0x6b, 0x6b }
+    };
+    static const int steps[] = { 20, 18, 16, 14, 14, 14, 12, 12, 12, 12, 10, 10 };
+    int n = 0;
+    rgb[0][0] = rgb[0][1] = rgb[0][2] = 255;
+    n = 1;
+    for (int k = 0; k < 12; k++)
+        for (int i = 1; i <= steps[k]; i++) {
+            for (int c = 0; c < 3; c++)
+                rgb[n][c] = (unsigned char)((255 * (steps[k] - i) + ink[k][c] * i) / steps[k]);
+            n++;
+        }
+    for (int i = 0; i < 24 && n < PALETTE_SIZE; i++) {
+        int v = 250 - i * 8;
+        if (v < 0) v = 0;
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = (unsigned char)v;
+        n++;
+    }
+    while (n < PALETTE_SIZE) {
+        rgb[n][0] = rgb[n][1] = rgb[n][2] = 255;
         n++;
     }
 }
@@ -336,6 +368,7 @@ int main(int argc, char **argv)
             else if (!strcmp(argv[i], "heart")) mode = 7;
             else if (!strcmp(argv[i], "heart-z")) mode = 8;
             else if (!strcmp(argv[i], "heart-soft")) mode = 9;
+            else if (!strcmp(argv[i], "heart-tone")) mode = 10;
             else goto misuse;
         } else if (!strcmp(flag, "-g")) {
             if (!strcmp(argv[i], "white")) white = 1;
@@ -355,7 +388,8 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    if (mode >= 5 && mode <= 9) palette_squares(rgb);
+    if (mode == 10) palette_tone(rgb);
+    else if (mode >= 5 && mode <= 9) palette_squares(rgb);
     else if (mode == 4) palette_depth(rgb);
     else palette(rgb);
     fwrite("GIF89a", 1, 6, out);
@@ -364,8 +398,9 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int kind = (mode >= 5 && mode <= 9) ? 2 : mode == 4 ? 1 : 0;
-        int rc = mode == 9 ? scene_draw_avatar_heart_soft(canvas, frame, frames)
+        int kind = (mode >= 5 && mode <= 10) ? 2 : mode == 4 ? 1 : 0;
+        int rc = mode == 10 ? scene_draw_avatar_heart_tone(canvas, frame, frames)
+               : mode == 9 ? scene_draw_avatar_heart_soft(canvas, frame, frames)
                : mode == 8 ? scene_draw_avatar_heart_z(canvas, frame, frames)
                : mode == 7 ? scene_draw_avatar_heart(canvas, frame, frames)
                : mode == 6 ? scene_draw_avatar_squares_legible(canvas, frame, frames)

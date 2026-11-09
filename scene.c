@@ -531,22 +531,35 @@ static void draw_depth_guides(const struct view *v, double outer, double inner)
 static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
                             int level, double angle, double width, int flat_incoming);
 
+/* heart 4 only. Level 0 keeps the full ink. Level 1 is 30% of #A0A0A0.
+ * Level 2 is 45% of #B4B4B4. Order is circle, triangle, square, pentagon. */
+static uint32_t heart_rgb(int variant, int level, int shape)
+{
+    static const uint32_t tone[2][4] = {
+        { 0x41E341u, 0x575757u, 0x5757C6u, 0xE35252u },
+        { 0x5EDD5Eu, 0x6B6B6Bu, 0x7070C7u, 0xDD6B6Bu }
+    };
+    if (variant != 4 || level <= 0) return colour[shape];
+    return tone[level > 1 ? 1 : 0][shape];
+}
+
 /* In-plane square of one heart depth. spinning draws the outer two at full
  * strength, turned by the usual square rate. Otherwise the square is the
- * quiet fixed outline. */
+ * quiet fixed outline. rgb 0 uses the square blue. */
 static void heart_plane_square(const struct view *v, int level, double loop_pos,
-                               const struct phases *p, int spinning)
+                               const struct phases *p, int spinning, uint32_t rgb)
 {
     static const double shape512[3] = { 6.0, 4.5, 4.0 };
     static const double ink[3] = { 0.94, 0.80, 0.68 };
     double sw = shape512[level] * ((double)v->canvas->w / 512.0);
     double sx[4], sy[4];
+    uint32_t c = rgb ? rgb : colour[SHAPE_SQUARE];
     if (spinning && level < 2) {
         figure_vertices(v, level, SHAPE_SQUARE, loop_pos, p, 1, square_pose(level), sx, sy);
-        outline(v->canvas, sx, sy, 4, sw, colour[SHAPE_SQUARE], ink[level]);
+        outline(v->canvas, sx, sy, 4, sw, c, ink[level]);
     } else {
         square_plane(v, level, square_pose(level), sx, sy);
-        outline(v->canvas, sx, sy, 4, sw, colour[SHAPE_SQUARE], 0.40 * ink[level]);
+        outline(v->canvas, sx, sy, 4, sw, c, 0.40 * ink[level]);
     }
 }
 
@@ -657,18 +670,32 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
         /* heart 2: this depth's square is behind its own circle, and still
          * in front of the deeper circles already drawn. */
         if (heart >= 2) {
-            /* Soft fixed square first, then the turning square, then the circle.
-             * Level 2 already has one quiet square inside the turning call. */
+            /* Fixed square, then the turning square, then this depth's circle.
+             * heart 3 uses the quiet stroke. heart 4 uses the pentagram's
+             * unit line at alpha 0.22, and only on the outer two depths.
+             * Level 2 already has one quiet diamond inside the turning call. */
             if (heart == 3 && level < 2)
-                heart_plane_square(&v, level, loop_pos, &p, 0);
-            heart_plane_square(&v, level, loop_pos, &p, 1);
+                heart_plane_square(&v, level, loop_pos, &p, 0, 0);
+            if (heart == 4 && level < 2) {
+                double sx[4], sy[4];
+                square_plane(&v, level, square_pose(level), sx, sy);
+                outline(canvas, sx, sy, 4, v.unit, heart_rgb(4, level, SHAPE_SQUARE), 0.22);
+            }
+            heart_plane_square(&v, level, loop_pos, &p, 1,
+                               heart == 4 ? heart_rgb(4, level, SHAPE_SQUARE) : 0);
         }
-        avatar_ring_composite(canvas,&masks[level],ring_alpha,0);
+        if (heart == 4)
+            avatar_mask_composite(canvas, &masks[level], heart_rgb(4, level, SHAPE_CIRCLE),
+                                  ring_alpha, 0);
+        else
+            avatar_ring_composite(canvas,&masks[level],ring_alpha,0);
         if (squares)
             avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
                                   squares_ink_alpha(level, legible), 0);
         if (heart && level == 2)
-            avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE], 0.68, 0);
+            avatar_mask_composite(canvas, &square_masks[level],
+                                  heart == 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
+                                  0.68, 0);
     }
     if (depth && !legible && !heart)
         draw_depth_guides(&v, frame_radius, level_radius(&v, SCENE_LEVELS - 1));
@@ -692,7 +719,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             static const double ink[3] = { 0.94, 0.80, 0.68 };
             double sw = shape512[level] * ((double)canvas->w / 512.0);
             double x[5], y[5];
-            heart_plane_square(&v, level, loop_pos, &p, 0);
+            heart_plane_square(&v, level, loop_pos, &p, 0, 0);
             if (level < 2) {
                 static const enum shape order[2] = { SHAPE_PENTAGON, SHAPE_TRIANGLE };
                 for (int o = 0; o < 2; o++) {
@@ -700,23 +727,26 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                     outline(canvas, x, y, sides[order[o]], sw, colour[order[o]], ink[level]);
                 }
             }
-        } else if (heart == 2 || heart == 3) {
+        } else if (heart >= 2) {
             if (level < 2) {
                 static const double shape512[2] = { 6.0, 4.5 };
                 static const double ink[2] = { 0.94, 0.80 };
                 double sw = shape512[level] * ((double)canvas->w / 512.0);
                 double x[5], y[5];
                 static const enum shape order[2] = { SHAPE_PENTAGON, SHAPE_TRIANGLE };
-                if (heart == 3) {
+                if (heart >= 3) {
                     /* The construction pentagram: every second vertex, unit weight, 0.22. */
+                    uint32_t pc = heart == 4 ? heart_rgb(4, level, SHAPE_PENTAGON)
+                                             : colour[SHAPE_PENTAGON];
                     figure_vertices(&v, level, SHAPE_PENTAGON, loop_pos, &p, 1, 0, x, y);
                     for (int j = 0; j < 5; j++)
                         sigl_line_aa(canvas, x[j], y[j], x[(j + 2) % 5], y[(j + 2) % 5],
-                                     v.unit, colour[SHAPE_PENTAGON], 0.22);
+                                     v.unit, pc, 0.22);
                 }
                 for (int o = 0; o < 2; o++) {
+                    uint32_t pc = heart == 4 ? heart_rgb(4, level, order[o]) : colour[order[o]];
                     figure_vertices(&v, level, order[o], loop_pos, &p, 1, 0, x, y);
-                    outline(canvas, x, y, sides[order[o]], sw, colour[order[o]], ink[level]);
+                    outline(canvas, x, y, sides[order[o]], sw, pc, ink[level]);
                 }
             }
         } else if (depth) draw_depth_level(&v, level, loop_pos, &p, legible ? 2 : squares ? 1 : 0);
@@ -757,8 +787,14 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE],
                                   squares_ink_alpha(level, legible), 1);
         if (heart && level == 2)
-            avatar_mask_composite(canvas, &square_masks[level], colour[SHAPE_SQUARE], 0.68, 1);
-        avatar_ring_composite(canvas,&masks[level],ring_alpha,1);
+            avatar_mask_composite(canvas, &square_masks[level],
+                                  heart == 4 ? heart_rgb(4, 2, SHAPE_SQUARE) : colour[SHAPE_SQUARE],
+                                  0.68, 1);
+        if (heart == 4)
+            avatar_mask_composite(canvas, &masks[level], heart_rgb(4, level, SHAPE_CIRCLE),
+                                  ring_alpha, 1);
+        else
+            avatar_ring_composite(canvas,&masks[level],ring_alpha,1);
         avatar_ring_mask_free(&masks[level]);
         avatar_ring_mask_free(&square_masks[level]);
     }
@@ -811,6 +847,11 @@ int scene_draw_avatar_heart_z(sigl_canvas *canvas, long frame_no, long period_fr
 int scene_draw_avatar_heart_soft(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 3);
+}
+
+int scene_draw_avatar_heart_tone(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 4);
 }
 
 
@@ -2490,6 +2531,42 @@ int main(void)
             sigl_canvas_free(z60);
             sigl_canvas_free(z120);
             sigl_canvas_free(plain);
+        }
+        {
+            sigl_canvas *tone = sigl_canvas_alloc(128, 128);
+            sigl_canvas *tone2 = sigl_canvas_alloc(128, 128);
+            sigl_canvas *hz = sigl_canvas_alloc(128, 128);
+            sigl_canvas *hs = sigl_canvas_alloc(128, 128);
+            int neon_t = 0, neon_z = 0, outside = 0;
+            CHECK(tone && tone2 && hz && hs);
+            CHECK(scene_draw_avatar_heart_tone(tone, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_z(hz, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_soft(hs, 0, 120) == 0);
+            CHECK(!same(tone, hz) && !same(tone, hs));
+            CHECK(*sigl_px(tone, 0, 0) == SCENE_SQUARES_BG);
+            CHECK(scene_draw_avatar_heart_tone(tone2, 120, 120) == 0);
+            CHECK(same(tone, tone2));
+            CHECK(scene_draw_avatar_heart_tone(tone2, 30, 120) == 0);
+            CHECK(!same(tone, tone2));
+            for (int y = 0; y < tone->h; y++)
+                for (int x = 0; x < tone->w; x++) {
+                    uint32_t pt = *sigl_px(tone, x, y), pz = *sigl_px(hz, x, y);
+                    int rt = (int)((pt >> 16) & 255), gt = (int)((pt >> 8) & 255), bt = (int)(pt & 255);
+                    int rz = (int)((pz >> 16) & 255), gz = (int)((pz >> 8) & 255), bz = (int)(pz & 255);
+                    double rr = hypot(x + 0.5 - tone->w / 2.0, y + 0.5 - tone->h / 2.0);
+                    if (rr > tone->w / 2.0 - 4.0 && (rt != 255 || gt != 255 || bt != 255)) outside++;
+                    if (gt > 245 && rt < 70 && bt < 70) neon_t++;
+                    if (gz > 245 && rz < 70 && bz < 70) neon_z++;
+                }
+            CHECK(neon_t > 0 && neon_t < neon_z);
+            CHECK(outside == 0);
+            CHECK(scene_draw_avatar_heart_tone(tone, 7, 120) == 0);
+            CHECK(scene_draw_avatar_heart_tone(tone2, 14, 240) == 0);
+            CHECK(same(tone, tone2));
+            sigl_canvas_free(tone);
+            sigl_canvas_free(tone2);
+            sigl_canvas_free(hz);
+            sigl_canvas_free(hs);
         }
         {
             int blended = 0;

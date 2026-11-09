@@ -525,3 +525,21 @@ second vertex, the unit line, alpha 0.22, the same mark as the desktop
 construction. It is drawn just before that pentagon's strong outline. The
 circles, the folding inner square, the white ground, and the flat-pose rule
 are unchanged. Design note, unreviewed.
+
+## Optional heart-tone
+
+`-m heart-tone` keeps heart-soft's motion and adds a quieter inner colour.
+The fixed outer diamond and the fixed middle square stay, but they are drawn
+like the pentagram: the unit line at alpha 0.22, not the 0.40 shape stroke.
+They are painted before the turning square of the same depth, and before
+that depth's circle. The innermost ring keeps its one quiet diamond, the
+shape stroke at 0.40 of 0.68, in the level-2 blue. It is not drawn again.
+The pentagram stays at alpha 0.22.
+
+Depth is a change of ink, not of width. Level 0 keeps the full colours.
+Level 1 is 30% `#A0A0A0`: green `#41E341`, blue `#5757C6`, red `#E35252`,
+dark `#575757`. Level 2 is 45% `#B4B4B4`: green `#5EDD5E`, blue `#7070C7`,
+red `#DD6B6B`, dark `#6B6B6B`. Circle and strong-shape alphas stay 0.94,
+0.80 and 0.68. The GIF palette for this mode has a ramp from white to each
+of those inks, so the paler green is not pulled back to the neon green.
+Design note, unreviewed.
