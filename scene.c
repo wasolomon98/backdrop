@@ -578,7 +578,7 @@ static int heart_nested_paint(sigl_canvas *canvas, struct view *v, double loop_p
                               struct avatar_ring_mask *y_plane,
                               struct avatar_ring_mask *x_plane,
                               struct avatar_ring_mask *trifold, double frame_radius,
-                              double safe, uint32_t ground);
+                              double safe, uint32_t ground, int pyramid_dark);
 
 /* heart-tri and heart-pyramid. Apex up, no turn. The side sits 4 px outside the inner
  * circle's 5 px stroke (both numbers are the 512 size, then scaled).
@@ -747,7 +747,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             }
         }
         if (heart && level == 2) {
-            double sw = heart == 14 ? nested_shape_stroke(canvas->w, 2)
+            double sw = (heart == 14 || heart == 15) ? nested_shape_stroke(canvas->w, 2)
                                     : 4.0 * ((double)canvas->w / 512.0);
             double fold = -SCENE_TAU * loop_pos;
             if (square_fold_mask(&square_masks[level], &v, level, fold, sw, 1, 0) < 0) {
@@ -779,11 +779,11 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             }
         }
     }
-    if (heart == 13 || heart == 14) {
+    if (heart == 13 || heart == 14 || heart == 15) {
         /* First half-loop is one full turn about Y, second half-loop one full
          * turn about X. The sign matches the centre diamonds, so each handoff
          * is the flat upright triangle. */
-        double sw = heart == 14 ? nested_shape_stroke(canvas->w, 1)
+        double sw = (heart == 14 || heart == 15) ? nested_shape_stroke(canvas->w, 1)
                                 : 4.5 * ((double)canvas->w / 512.0);
         int axis_x = loop_pos <= 0.5 ? 0 : 1;
         double span = loop_pos <= 0.5 ? loop_pos * 2.0 : (loop_pos - 0.5) * 2.0;
@@ -801,9 +801,10 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             return -1;
         }
     }
-    if (heart == 14) {
+    if (heart == 14 || heart == 15) {
         if (heart_nested_paint(canvas, &v, loop_pos, &p, masks, &square_masks[2],
-                               &gem, &trifold, frame_radius, safe, ground) < 0) {
+                               &gem, &trifold, frame_radius, safe, ground,
+                               heart == 15) < 0) {
             int saved = errno;
             for (int i = 0; i < SCENE_LEVELS; i++) {
                 avatar_ring_mask_free(&masks[i]);
@@ -1137,6 +1138,11 @@ int scene_draw_avatar_heart_nested(sigl_canvas *canvas, long frame_no, long peri
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 14);
 }
 
+int scene_draw_avatar_heart_final(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 15);
+}
+
 
 /* Four depths remain optional; the committed rings mode stays unchanged.
  * Design note (unreviewed by Solomon): N is the non-folding Z category, not a
@@ -1465,7 +1471,7 @@ static int heart_nested_paint(sigl_canvas *canvas, struct view *v, double loop_p
                               struct avatar_ring_mask *y_plane,
                               struct avatar_ring_mask *x_plane,
                               struct avatar_ring_mask *trifold, double frame_radius,
-                              double safe, uint32_t ground)
+                              double safe, uint32_t ground, int pyramid_dark)
 {
     double w0 = nested_circle_stroke(canvas->w, 0);
     double w1 = nested_circle_stroke(canvas->w, 1);
@@ -1510,7 +1516,10 @@ static int heart_nested_paint(sigl_canvas *canvas, struct view *v, double loop_p
     {
         double x[3], y[3];
         for (int j = 0; j < 3; j++) vertex(v, r1, 3, 0, j, &x[j], &y[j]);
-        outline(canvas, x, y, 3, nested_shape_stroke(canvas->w, 1), 0x6B6B6Bu, nested_alpha(2));
+        /* heart-final: one ink step darker than the rotating triangle, same alpha. */
+        uint32_t pyramid = pyramid_dark ? 0x303030u : 0x6B6B6Bu;
+        double pyramid_a = pyramid_dark ? 0.75 : nested_alpha(2);
+        outline(canvas, x, y, 3, nested_shape_stroke(canvas->w, 1), pyramid, pyramid_a);
     }
     if (nested_ring(canvas, v, r1, tilt1, w1, 1, 0, mid_g, mid_g, nested_alpha(1)) < 0)
         return -1;
@@ -3448,6 +3457,33 @@ int main(void)
             sigl_canvas_free(nest);
             sigl_canvas_free(nest2);
             sigl_canvas_free(body);
+        }
+        {
+            sigl_canvas *fin = sigl_canvas_alloc(256, 256);
+            sigl_canvas *fin2 = sigl_canvas_alloc(256, 256);
+            sigl_canvas *nest = sigl_canvas_alloc(256, 256);
+            int darker = 0;
+            CHECK(fin && fin2 && nest);
+            CHECK(scene_draw_avatar_heart_final(fin, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_final(fin2, 120, 120) == 0);
+            CHECK(same(fin, fin2));
+            CHECK(scene_draw_avatar_heart_nested(nest, 15, 120) == 0);
+            CHECK(scene_draw_avatar_heart_final(fin2, 15, 120) == 0);
+            CHECK(!same(fin2, nest));
+            for (int y = 0; y < fin2->h && !darker; y++)
+                for (int x = 0; x < fin2->w; x++) {
+                    uint32_t a = *sigl_px(nest, x, y);
+                    uint32_t b = *sigl_px(fin2, x, y);
+                    int sa, sb;
+                    if (a == b) continue;
+                    sa = (int)((a >> 16) & 255) + (int)((a >> 8) & 255) + (int)(a & 255);
+                    sb = (int)((b >> 16) & 255) + (int)((b >> 8) & 255) + (int)(b & 255);
+                    if (sb + 12 < sa) darker = 1;
+                }
+            CHECK(darker);
+            sigl_canvas_free(fin);
+            sigl_canvas_free(fin2);
+            sigl_canvas_free(nest);
         }
         {
             int blended = 0;

@@ -102,6 +102,9 @@ int scene_draw_avatar_heart_body(sigl_canvas *canvas, long frame_no, long period
 /* heart-body with a fixed near-to-far nesting and one stroke scale. */
 int scene_draw_avatar_heart_nested(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* heart-nested, except the still pyramid is one ink step darker. */
+int scene_draw_avatar_heart_final(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */

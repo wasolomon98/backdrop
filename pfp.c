@@ -1,7 +1,10 @@
-/* pfp.c -- offline backdrop canvas to an infinitely looping GIF89a.
+/* pfp.c -- arbitrary canvas write to an infinitely looping GIF89a.
+ * This is not the backdrop program. It draws one panel onto a sigl canvas
+ * and encodes it. A later move can take this file out on its own.
  * Provides: a small C99 CLI and bounded, fixed-nine-bit GIF LZW encoder.
  * Units: size in pixels, delay in centiseconds, frames per symmetry period.
  * Owns one sigl canvas, no display/surface/processes, no external runtime codecs.
+ * The panel is requested with --pfp MODE. -m MODE is the same switch.
  * Design note (unreviewed by Solomon): palette and encoder stay private here.
  */
 #include "scene.h"
@@ -18,9 +21,9 @@
 
 static void usage(FILE *out)
 {
-    fputs("usage: pfp [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-g white]\n"
-          "          [-m rings|...|heart|heart-z|heart-soft|heart-tone]\n"
+    fputs("usage: pfp --pfp MODE [-s SIZE] [-n FRAMES] [-d DELAY_CS] [-g white]\n"
           "          -o OUTPUT.gif\n"
+          "       pfp -m MODE ...   (same switch as --pfp)\n"
           "  -s 16..16384 (default 128); -n 1..10000\n"
           "  default frames: rings/depth/squares and the heart modes 120,\n"
           "                  layers/phases/motifs 240\n"
@@ -42,7 +45,8 @@ static void usage(FILE *out)
           "     heart-tri (heart-eye, lighter inner triangle, static upright one),\n"
           "     heart-pyramid (heart-tri, darker still triangle and eye),\n"
           "     heart-body (fitted still triangle behind, inner triangle folds),\n"
-          "     heart-nested (hemisphere stack, one stroke scale)\n"
+          "     heart-nested (hemisphere stack, one stroke scale),\n"
+          "     heart-final (heart-nested, pyramid one ink step darker)\n"
           "  -g white  rings output on #FFFFFF; refused for other modes\n"
           "  OUTPUT is created or overwritten; parent directory must exist.\n", out);
 }
@@ -56,6 +60,33 @@ static void complaint(const char *value)
         else fputc(*p, stderr);
     }
     fputc('\n', stderr);
+}
+
+static int mode_code(const char *name)
+{
+    if (!strcmp(name, "rings")) return 0;
+    if (!strcmp(name, "layers")) return 1;
+    if (!strcmp(name, "phases")) return 2;
+    if (!strcmp(name, "motifs")) return 3;
+    if (!strcmp(name, "depth")) return 4;
+    if (!strcmp(name, "squares")) return 5;
+    if (!strcmp(name, "squares-legible")) return 6;
+    if (!strcmp(name, "heart")) return 7;
+    if (!strcmp(name, "heart-z")) return 8;
+    if (!strcmp(name, "heart-soft")) return 9;
+    if (!strcmp(name, "heart-tone")) return 10;
+    if (!strcmp(name, "heart-back")) return 11;
+    if (!strcmp(name, "heart-gem")) return 12;
+    if (!strcmp(name, "heart-midy")) return 13;
+    if (!strcmp(name, "heart-sphere")) return 14;
+    if (!strcmp(name, "heart-hoop")) return 15;
+    if (!strcmp(name, "heart-eye")) return 16;
+    if (!strcmp(name, "heart-tri")) return 17;
+    if (!strcmp(name, "heart-pyramid")) return 18;
+    if (!strcmp(name, "heart-body")) return 19;
+    if (!strcmp(name, "heart-nested")) return 20;
+    if (!strcmp(name, "heart-final")) return 21;
+    return -1;
 }
 
 static long number(const char *s, long lo, long hi)
@@ -359,7 +390,8 @@ int main(int argc, char **argv)
         if (!strcmp(flag, "-s")) { target = &size; lo = 16; hi = SIGL_SIDE_MAX; }
         else if (!strcmp(flag, "-n")) { target = &frames; hi = 10000; }
         else if (!strcmp(flag, "-d")) { target = &delay; hi = 65535; }
-        else if (strcmp(flag, "-o") && strcmp(flag, "-m") && strcmp(flag, "-g")) goto misuse;
+        else if (strcmp(flag, "-o") && strcmp(flag, "-m") && strcmp(flag, "--pfp")
+                 && strcmp(flag, "-g")) goto misuse;
         if (++i == argc) goto misuse;
         bad = argv[i];
         if (target) {
@@ -367,29 +399,10 @@ int main(int argc, char **argv)
             if (value < 0) goto misuse;
             *target = value;
             if (target == &frames) frames_explicit = 1;
-        } else if (!strcmp(flag, "-m")) {
-            if (!strcmp(argv[i], "rings")) mode = 0;
-            else if (!strcmp(argv[i], "layers")) mode = 1;
-            else if (!strcmp(argv[i], "phases")) mode = 2;
-            else if (!strcmp(argv[i], "motifs")) mode = 3;
-            else if (!strcmp(argv[i], "depth")) mode = 4;
-            else if (!strcmp(argv[i], "squares")) mode = 5;
-            else if (!strcmp(argv[i], "squares-legible")) mode = 6;
-            else if (!strcmp(argv[i], "heart")) mode = 7;
-            else if (!strcmp(argv[i], "heart-z")) mode = 8;
-            else if (!strcmp(argv[i], "heart-soft")) mode = 9;
-            else if (!strcmp(argv[i], "heart-tone")) mode = 10;
-            else if (!strcmp(argv[i], "heart-back")) mode = 11;
-            else if (!strcmp(argv[i], "heart-gem")) mode = 12;
-            else if (!strcmp(argv[i], "heart-midy")) mode = 13;
-            else if (!strcmp(argv[i], "heart-sphere")) mode = 14;
-            else if (!strcmp(argv[i], "heart-hoop")) mode = 15;
-            else if (!strcmp(argv[i], "heart-eye")) mode = 16;
-            else if (!strcmp(argv[i], "heart-tri")) mode = 17;
-            else if (!strcmp(argv[i], "heart-pyramid")) mode = 18;
-            else if (!strcmp(argv[i], "heart-body")) mode = 19;
-            else if (!strcmp(argv[i], "heart-nested")) mode = 20;
-            else goto misuse;
+        } else if (!strcmp(flag, "-m") || !strcmp(flag, "--pfp")) {
+            int code = mode_code(argv[i]);
+            if (code < 0) goto misuse;
+            mode = code;
         } else if (!strcmp(flag, "-g")) {
             if (!strcmp(argv[i], "white")) white = 1;
             else goto misuse;
@@ -408,7 +421,7 @@ int main(int argc, char **argv)
         fputs("pfp: cannot open output\n", stderr);
         sigl_canvas_free(canvas); return 1;
     }
-    if (mode >= 10 && mode <= 20) palette_tone(rgb);
+    if (mode >= 10 && mode <= 21) palette_tone(rgb);
     else if (mode >= 5 && mode <= 9) palette_squares(rgb);
     else if (mode == 4) palette_depth(rgb);
     else palette(rgb);
@@ -418,8 +431,9 @@ int main(int argc, char **argv)
     fwrite(rgb, 1, sizeof rgb, out);
     fwrite("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", 1, 19, out);
     for (long frame = 0; frame < frames && !ferror(out); frame++) {
-        int kind = (mode >= 5 && mode <= 20) ? 2 : mode == 4 ? 1 : 0;
-        int rc = mode == 20 ? scene_draw_avatar_heart_nested(canvas, frame, frames)
+        int kind = (mode >= 5 && mode <= 21) ? 2 : mode == 4 ? 1 : 0;
+        int rc = mode == 21 ? scene_draw_avatar_heart_final(canvas, frame, frames)
+               : mode == 20 ? scene_draw_avatar_heart_nested(canvas, frame, frames)
                : mode == 19 ? scene_draw_avatar_heart_body(canvas, frame, frames)
                : mode == 18 ? scene_draw_avatar_heart_pyramid(canvas, frame, frames)
                : mode == 17 ? scene_draw_avatar_heart_tri(canvas, frame, frames)
