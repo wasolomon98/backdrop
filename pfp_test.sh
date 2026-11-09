@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem' '-g white -m heart-midy'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem' '-g white -m heart-midy' '-g white -m heart-sphere' '-g white -m heart-hoop' '-g white -m heart-eye' '-g white -m heart-tri'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -54,6 +54,13 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m heart-gem -s 16 -o "$work/gem-default.gif"
 "$pfp" -m heart-midy -s 48 -n 12 -d 5 -o "$work/midy.gif"
 "$pfp" -m heart-midy -s 16 -o "$work/midy-default.gif"
+"$pfp" -m heart-sphere -s 48 -n 12 -d 5 -o "$work/sphere.gif"
+"$pfp" -m heart-sphere -s 16 -o "$work/sphere-default.gif"
+"$pfp" -m heart-hoop -s 48 -n 12 -d 5 -o "$work/hoop.gif"
+"$pfp" -m heart-eye -s 48 -n 12 -d 5 -o "$work/eye.gif"
+"$pfp" -m heart-eye -s 16 -o "$work/eye-default.gif"
+"$pfp" -m heart-tri -s 48 -n 12 -d 5 -o "$work/tri.gif"
+"$pfp" -m heart-tri -s 16 -o "$work/tri-default.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -265,6 +272,39 @@ myd=[diff(mfy[i-1],mfy[i]) for i in range(12)]
 assert 0<myd[0]<statistics.median(myd)*3
 midy_default=Image.open(p/'midy-default.gif')
 assert midy_default.n_frames==120 and midy_default.info['duration']==50 and midy_default.info['loop']==0
+sphere=Image.open(p/'sphere.gif')
+assert sphere.n_frames==12 and sphere.size==(48,48) and sphere.info['loop']==0
+spf=[]
+for i in range(12):
+    sphere.seek(i); sphere.load(); assert sphere.info['duration']==50
+    spf.append(sphere.convert('RGB'))
+assert spf[0].getpixel((0,0))==(255,255,255)
+assert spf[0].tobytes()!=mfy[0].tobytes()
+hoop=Image.open(p/'hoop.gif')
+hoop.seek(0); hoop.load()
+assert hoop.convert('RGB').tobytes()!=spf[0].tobytes()
+sphere_default=Image.open(p/'sphere-default.gif')
+assert sphere_default.n_frames==120 and sphere_default.info['duration']==50 and sphere_default.info['loop']==0
+eye=Image.open(p/'eye.gif')
+assert eye.n_frames==12 and eye.size==(48,48) and eye.info['loop']==0
+ey=[]
+for i in range(12):
+    eye.seek(i); eye.load(); assert eye.info['duration']==50
+    ey.append(eye.convert('RGB'))
+assert ey[0].getpixel((0,0))==(255,255,255)
+assert ey[0].tobytes()!=mfy[0].tobytes()
+eye_default=Image.open(p/'eye-default.gif')
+assert eye_default.n_frames==120 and eye_default.info['duration']==50 and eye_default.info['loop']==0
+tri=Image.open(p/'tri.gif')
+assert tri.n_frames==12 and tri.size==(48,48) and tri.info['loop']==0
+tr=[]
+for i in range(12):
+    tri.seek(i); tri.load(); assert tri.info['duration']==50
+    tr.append(tri.convert('RGB'))
+assert tr[0].getpixel((0,0))==(255,255,255)
+assert tr[0].tobytes()!=ey[0].tobytes()
+tri_default=Image.open(p/'tri-default.gif')
+assert tri_default.n_frames==120 and tri_default.info['duration']==50 and tri_default.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')

@@ -80,6 +80,18 @@ int scene_draw_avatar_heart_gem(sigl_canvas *canvas, long frame_no, long period_
 /* heart-gem, except the middle circle folds about the upward axis. */
 int scene_draw_avatar_heart_midy(sigl_canvas *canvas, long frame_no, long period_frames);
 
+/* heart-midy without the outer ring's fixed circle in the back layer. */
+int scene_draw_avatar_heart_sphere(sigl_canvas *canvas, long frame_no, long period_frames);
+
+/* heart-sphere plus one companion outer ring about the upward axis. */
+int scene_draw_avatar_heart_hoop(sigl_canvas *canvas, long frame_no, long period_frames);
+
+/* heart-midy with a 3.5 px centre L and a faint half-height diamond behind it. */
+int scene_draw_avatar_heart_eye(sigl_canvas *canvas, long frame_no, long period_frames);
+
+/* heart-eye, plus a lighter inner triangle and one static upright triangle. */
+int scene_draw_avatar_heart_tri(sigl_canvas *canvas, long frame_no, long period_frames);
+
 /* Optional four depths with per-shape X/Y/Z/non-folding-Z categories.
  * Per-shape integer rates form a shuffled 4x4 Latin square (circle/triangle/square/pentagon).
  * Same ownership, size, frame/period and failure contract as scene_draw_avatar. */

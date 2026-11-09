@@ -581,3 +581,56 @@ shapes and the left side comes in front. At the exact flat frame the half
 that was in front on the way in stays in front, so the loop does not pop.
 The outer and inner circles still fold about the horizontal axis. Design
 note, unreviewed.
+
+## Optional heart-sphere
+
+The outer ring was two drawings. A fixed circle was stored in the back
+plane, and the folded arc was split by depth. Once the fold peels inward,
+the ellipse no longer covers that fixed circle, so the round silhouette
+stays behind the shapes and only an inner arc comes forward. That is why
+the outer ring reads as part of the back layer.
+
+`-m heart-sphere` is heart-midy without that fixed outer circle. The folded
+ring alone is drawn. Its near half is composited in front of the nested
+shapes and its far half behind them, using the same front green `#18FF18`
+and rear green `#41E341` as heart-back. Inner lightness, the diamond pair,
+the links, and the red-green L are unchanged. At edge-on the outer ring is
+a line. That is the fold, not a missing circle.
+
+`-m heart-hoop` is a separate candidate, not a replacement. It adds one
+companion outer ring of the same radius and stroke, folded about the upward
+axis, a quarter turn ahead, also without a fixed outline. Whether that
+second ring earns its place is a design choice, not a measured requirement.
+Design note, unreviewed.
+
+## Optional heart-eye
+
+`-m heart-eye` is the reviewed heart-midy picture with two additions.
+The centre L was a unit line, about 0.53 px on a 512 canvas, which
+disappears at profile size. It is now 3.5 px wide on that canvas, still
+0.22 of the inner radius long, alpha 0.45, red along +X and green along +Y.
++Z points away from the viewer and is not drawn.
+
+Behind that L is one stationary diamond on the inner ring: the east and
+west vertices keep the inner radius, and the north and south vertices are
+at half that radius. Stroke 1.5 px on a 512 canvas, colour `#7070C7`, alpha
+0.16. It does not fold and does not replace the two folding diamonds.
+
+Both are drawn after the inner fronts. At the flat pose the second diamond
+is a horizontal line through the centre, and that line was covering the
+unit-width L. The eye is drawn first and the L second, so the marker stays
+on top and the eye stays outside the short arms. Design note, unreviewed.
+
+## Optional heart-tri
+
+`-m heart-tri` is heart-eye with two further changes. The inner of the two
+turning triangles, the one on the middle ring, changes from `#575757` to
+`#909090`. Its 4.5 px stroke and alpha 0.80 stay. The outer triangle stays
+`#303030`.
+
+A second triangle stands still, apex up. Its sides are 6.5 px outside the
+inner circle's centreline on a 512 canvas: half of that circle's 5 px
+stroke, plus 4 px of air. The vertices of an equilateral triangle are twice
+that far, so the tips pass the middle ring. The triangle is drawn before
+the middle ring, and the ring covers the overlap. Stroke 2.0 px, colour
+`#B4B4B4`, alpha 0.28. It does not turn. Design note, unreviewed.
