@@ -550,17 +550,17 @@ static int square_fold_mask(struct avatar_ring_mask *mask, const struct view *v,
                             int level, double angle, double width, int flat_incoming,
                             int axis_x);
 
-/* heart-tri only. Apex up, no turn. The side sits 4 px outside the inner
+/* heart-tri and heart-pyramid. Apex up, no turn. The side sits 4 px outside the inner
  * circle's 5 px stroke (both numbers are the 512 size, then scaled).
  * An equilateral triangle's vertices are twice as far out as its sides, so
  * the tips pass the middle ring. The middle ring is painted afterwards. */
-static void heart_enclose_triangle(const struct view *v)
+static void heart_enclose_triangle(const struct view *v, uint32_t rgb, double alpha)
 {
     double scale = (double)v->canvas->w / 512.0;
     double in_r = level_radius(v, 2) + 6.5 * scale;
     double x[3], y[3];
     for (int j = 0; j < 3; j++) vertex(v, in_r * 2.0, 3, 0.0, j, &x[j], &y[j]);
-    outline(v->canvas, x, y, 3, 2.0 * scale, 0xB4B4B4, 0.28);
+    outline(v->canvas, x, y, 3, 2.0 * scale, rgb, alpha);
 }
 
 /* heart 4 only. Level 0 keeps the full ink. Level 1 is 30% of #A0A0A0.
@@ -837,7 +837,7 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
                 for (int o = 0; o < 2; o++) {
                     uint32_t pc = heart >= 4 ? heart_rgb(4, level, order[o]) : colour[order[o]];
                     /* The inner of the two triangles, one step lighter. Stroke and alpha stay. */
-                    if (heart == 11 && level == 1 && order[o] == SHAPE_TRIANGLE)
+                    if ((heart == 11 || heart == 12) && level == 1 && order[o] == SHAPE_TRIANGLE)
                         pc = 0x909090u;
                     figure_vertices(&v, level, order[o], loop_pos, &p, 1, 0, x, y);
                     outline(canvas, x, y, sides[order[o]], sw, pc, ink[level]);
@@ -913,23 +913,26 @@ static int avatar_draw(sigl_canvas *canvas, long frame_no, long period_frames,
             avatar_mask_composite(canvas, &hoop, heart_rgb(4, 0, SHAPE_CIRCLE),
                                   ring_alpha, 1);
         /* Before the middle ring. Its stroke covers the tips that pass it. */
-        if (heart == 11 && level == 2) heart_enclose_triangle(&v);
+        if (heart == 11 && level == 2) heart_enclose_triangle(&v, 0xB4B4B4u, 0.28);
+        if (heart == 12 && level == 2) heart_enclose_triangle(&v, 0x747474u, 0.80);
         avatar_ring_mask_free(&masks[level]);
         avatar_ring_mask_free(&square_masks[level]);
     }
     avatar_ring_mask_free(&gem);
     avatar_ring_mask_free(&hoop);
-    if (heart == 10 || heart == 11) {
+    if (heart == 10 || heart == 11 || heart == 12) {
         /* Stationary eye, then the L on top of it. Both sit in front of the
          * inner fronts: at the flat pose the second diamond is a horizontal
-         * line through the centre and would otherwise hide the marker. */
+         * line through the centre and would otherwise hide the marker.
+         * heart-pyramid keeps the same blue and raises it from 0.16 to 0.34. */
         double r = level_radius(&v, 2);
         double len = 0.22 * r;
         double eye_w = 1.5 * ((double)canvas->w / 512.0);
         double mark = 3.5 * ((double)canvas->w / 512.0);
+        double eye_a = heart == 12 ? 0.34 : 0.16;
         double ex[4] = { v.cx + r, v.cx, v.cx - r, v.cx };
         double ey[4] = { v.cy, v.cy - r * 0.5, v.cy, v.cy + r * 0.5 };
-        outline(canvas, ex, ey, 4, eye_w, heart_rgb(4, 2, SHAPE_SQUARE), 0.16);
+        outline(canvas, ex, ey, 4, eye_w, heart_rgb(4, 2, SHAPE_SQUARE), eye_a);
         sigl_line_aa(canvas, v.cx, v.cy, v.cx + len, v.cy, mark, 0xFF3030, 0.45);
         sigl_line_aa(canvas, v.cx, v.cy, v.cx, v.cy - len, mark, 0x18FF18, 0.45);
     }
@@ -1022,6 +1025,11 @@ int scene_draw_avatar_heart_eye(sigl_canvas *canvas, long frame_no, long period_
 int scene_draw_avatar_heart_tri(sigl_canvas *canvas, long frame_no, long period_frames)
 {
     return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 11);
+}
+
+int scene_draw_avatar_heart_pyramid(sigl_canvas *canvas, long frame_no, long period_frames)
+{
+    return avatar_draw(canvas, frame_no, period_frames, SCENE_SQUARES_BG, 0, 0, 0, 12);
 }
 
 
@@ -2944,6 +2952,57 @@ int main(void)
             sigl_canvas_free(eye);
             sigl_canvas_free(tri);
             sigl_canvas_free(tri2);
+        }
+        {
+            sigl_canvas *tri = sigl_canvas_alloc(256, 256);
+            sigl_canvas *py = sigl_canvas_alloc(256, 256);
+            sigl_canvas *py2 = sigl_canvas_alloc(256, 256);
+            int cx, cy, y0, static_sum, turn_sum, eye_sum, tri_eye;
+            CHECK(tri && py && py2);
+            CHECK(scene_draw_avatar_heart_tri(tri, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_pyramid(py, 0, 120) == 0);
+            CHECK(scene_draw_avatar_heart_pyramid(py2, 120, 120) == 0);
+            CHECK(same(py, py2));
+            CHECK(!same(py, tri));
+            cx = py->w / 2;
+            cy = py->h / 2;
+            y0 = -1;
+            static_sum = 0;
+            turn_sum = 0;
+            for (int y = 0; y < cy; y++) {
+                uint32_t s = *sigl_px(py, cx, y);
+                uint32_t t = *sigl_px(tri, cx, y);
+                int ss = (int)((s >> 16) & 255) + (int)((s >> 8) & 255) + (int)(s & 255);
+                int ts = (int)((t >> 16) & 255) + (int)((t >> 8) & 255) + (int)(t & 255);
+                if (ts > ss + 40) { y0 = y; static_sum = ss; turn_sum = ts; break; }
+            }
+            CHECK(y0 > 0 && y0 < cy - 8);
+            CHECK(static_sum + 40 < turn_sum);
+            eye_sum = 0;
+            tri_eye = 0;
+            for (int y = cy - 4; y > cy / 2; y--) {
+                uint32_t a = *sigl_px(tri, cx, y);
+                uint32_t b = *sigl_px(py, cx, y);
+                int ba, bb;
+                if (a == b) continue;
+                ba = (int)((a >> 16) & 255);
+                bb = (int)((b >> 16) & 255);
+                if (ba > 180 && bb > 140 && ba > bb + 8) {
+                    tri_eye = ba;
+                    eye_sum = bb;
+                    break;
+                }
+            }
+            CHECK(tri_eye > eye_sum + 8);
+            {
+                uint32_t up = *sigl_px(py, cx, cy - 4);
+                int ur = (int)((up >> 16) & 255);
+                int ug = (int)((up >> 8) & 255);
+                CHECK(ug > ur + 30);
+            }
+            sigl_canvas_free(tri);
+            sigl_canvas_free(py);
+            sigl_canvas_free(py2);
         }
         {
             int blended = 0;

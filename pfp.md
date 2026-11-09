@@ -634,3 +634,19 @@ stroke, plus 4 px of air. The vertices of an equilateral triangle are twice
 that far, so the tips pass the middle ring. The triangle is drawn before
 the middle ring, and the ring covers the overlap. Stroke 2.0 px, colour
 `#B4B4B4`, alpha 0.28. It does not turn. Design note, unreviewed.
+
+## Optional heart-pyramid
+
+`-m heart-pyramid` keeps heart-tri's geometry and motion. The inner
+triangle, on the middle ring, is the one that turns clockwise: an odd
+level negates the triangle's positive turn, so the apex leaves the top
+toward the right. It still travels two sides of itself per loop. That
+ink stays `#909090` at alpha 0.80, the lightened tone, on the 4.5 px
+stroke.
+
+The still triangle uses the same 2.0 px stroke and moves to `#747474`
+at alpha 0.80, so its ink is a step darker than the clockwise triangle.
+On white that is about grey 144 against the clockwise triangle's grey
+166. The half-height eye stays `#7070C7` and rises from alpha 0.16 to
+0.34. The L is unchanged and is still drawn after the eye. Design note,
+unreviewed.

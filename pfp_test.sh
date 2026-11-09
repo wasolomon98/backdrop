@@ -6,7 +6,7 @@ pfp=${PFP:-./pfp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$pfp" --help > "$work/help"
-for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem' '-g white -m heart-midy' '-g white -m heart-sphere' '-g white -m heart-hoop' '-g white -m heart-eye' '-g white -m heart-tri'; do
+for args in '-s 0' '-s 16385' '-s 12x' '-s 999999999999999999999999999' '-s NaN' '-s inf' '-n 0' '-n 1e3' '-d 0' '-d 65536' '--bogus' '-m unknown' '-m' '-o' 'operand' '-g paper' '-g white -m layers' '-g white -m depth' '-g white -m squares' '-g white -m squares-legible' '-g white -m heart' '-g white -m heart-z' '-g white -m heart-soft' '-g white -m heart-tone' '-g white -m heart-back' '-g white -m heart-gem' '-g white -m heart-midy' '-g white -m heart-sphere' '-g white -m heart-hoop' '-g white -m heart-eye' '-g white -m heart-tri' '-g white -m heart-pyramid'; do
     if "$pfp" $args > "$work/out" 2> "$work/err"; then
         echo "FAIL accepted $args"; exit 1
     fi
@@ -61,6 +61,8 @@ cmp "$work/a.gif" "$work/explicit-rings.gif"
 "$pfp" -m heart-eye -s 16 -o "$work/eye-default.gif"
 "$pfp" -m heart-tri -s 48 -n 12 -d 5 -o "$work/tri.gif"
 "$pfp" -m heart-tri -s 16 -o "$work/tri-default.gif"
+"$pfp" -m heart-pyramid -s 48 -n 12 -d 5 -o "$work/pyramid.gif"
+"$pfp" -m heart-pyramid -s 16 -o "$work/pyramid-default.gif"
 "$pfp" -s 17 -n 1 -d 65535 -o "$work/odd.gif"
 python3 - "$work" <<'PYTEST'
 from PIL import Image, ImageChops, ImageStat
@@ -305,6 +307,16 @@ assert tr[0].getpixel((0,0))==(255,255,255)
 assert tr[0].tobytes()!=ey[0].tobytes()
 tri_default=Image.open(p/'tri-default.gif')
 assert tri_default.n_frames==120 and tri_default.info['duration']==50 and tri_default.info['loop']==0
+pyramid=Image.open(p/'pyramid.gif')
+assert pyramid.n_frames==12 and pyramid.size==(48,48) and pyramid.info['loop']==0
+py=[]
+for i in range(12):
+    pyramid.seek(i); pyramid.load(); assert pyramid.info['duration']==50
+    py.append(pyramid.convert('RGB'))
+assert py[0].getpixel((0,0))==(255,255,255)
+assert py[0].tobytes()!=tr[0].tobytes()
+pyramid_default=Image.open(p/'pyramid-default.gif')
+assert pyramid_default.n_frames==120 and pyramid_default.info['duration']==50 and pyramid_default.info['loop']==0
 odd=Image.open(p/'odd.gif'); odd.load()
 assert odd.size==(17,17) and odd.n_frames==1 and odd.info['duration']==655350
 print('pfp: CLI, GIF decode, rings, layers, phases, motifs, seam, odd stride PASS')
