@@ -26,8 +26,10 @@ p6png.o:    p6png.c
 %.o: %.c | $(SIGL)/libsigl.a
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-backdrop: backdrop.o scene.o
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+# PRIMS_HOOK_OBJS stays empty unless BACKDROP_PRIMS=1. The default link is
+# backdrop.o and scene.o, same as before.
+backdrop: backdrop.o scene.o $(PRIMS_HOOK_OBJS)
+	$(CC) $(CFLAGS) -o $@ backdrop.o scene.o $(PRIMS_HOOK_OBJS) $(LDLIBS)
 
 p6png: p6png.o
 	$(CC) $(CFLAGS) -o $@ $^ -lz
@@ -54,6 +56,18 @@ sanitize:
 
 clean:
 	rm -f $(OBJS) $(TESTS) $(PROGRAMS) $(TOOLS) backdrop.o p6png.o canvas_sample.o pfp pfp_sanitize_test
+
+# Optional prims overlay. Default desktop build does not set BACKDROP_PRIMS,
+# so backdrop does not link prims and its frame bytes stay the backdrop frame.
+#   make BACKDROP_PRIMS=1
+# prims/ is an arbitrary canvas write meant to be lifted out later.
+PRIMS_HOOK_OBJS =
+ifdef BACKDROP_PRIMS
+CFLAGS += -DBACKDROP_PRIMS -Iprims/include
+PRIMS_HOOK_OBJS = prims/src/prims.o prims/src/grid.o
+prims/src/prims.o: prims/src/prims.c prims/include/prims.h
+prims/src/grid.o: prims/src/grid.c prims/include/prims.h
+endif
 
 # Offline export only; not installed or run by the desktop driver.
 pfp: pfp.c scene.o $(SIGL)/libsigl.a scene.h

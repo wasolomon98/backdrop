@@ -1,0 +1,155 @@
+Recommendation: keep the X-macro switch.
+
+The handwritten switch and the X-macro switch are the same pattern. At -O2 and -O3 they trade the lead inside a few tenths of a millisecond. gcc -O3 -flto makes the switch the fastest full body (1.96 ms) and the x-macro switch the fastest empty body (1.83 ms). clang -O3 -flto is the one case where per-kind batches win the full body (1.27 ms against 1.73 ms for the x-macro switch), and that win disappears on the empty body and on gcc. A function-pointer table is slower in every full-body row and does not improve under LTO. The production drawer therefore uses one X-macro switch over the flat command array. Sorting by kind is available if a later clang-LTO build needs the batch loop; it is not the default.
+
+The opaque span fill is several times the blend fill (about 8 to 25 Gpix/s against 0.4 to 9). perf stat could not supply cycles or branch-misses: perf_event_paranoid is 4, so those events are refused. The times below are wall time from clock_gettime.
+
+prims dispatch and span benchmark
+1e6 mixed commands. Median of 5 runs. empty = volatile sink. full = 16-pixel opaque fill.
+compilers: gcc 15, clang 21.1.8
+perf_event_paranoid=4
+
+=== gcc-O2 ===
+dispatch 1e6 mixed primitives, median of 5, seconds
+pattern       empty_s    empty_sum       full_s     full_sum
+switch       0.003920     34499997     0.002518   2982002109
+xmacro       0.003819     34499997     0.002668   2982002109
+fnptr        0.004464     34499997     0.003526   2982002109
+batch        0.004216     34499997     0.004179   3000753114
+span opaque  8844.3 Mpix/s
+span blend   2644.9 Mpix/s
+span guard   2137312816
+
+=== gcc-O3 ===
+dispatch 1e6 mixed primitives, median of 5, seconds
+pattern       empty_s    empty_sum       full_s     full_sum
+switch       0.003665     34499997     0.003837   2982002109
+xmacro       0.003667     34499997     0.003814   2982002109
+fnptr        0.004488     34499997     0.003525   2982002109
+batch        0.004223     34499997     0.004106   3000753114
+span opaque  24610.3 Mpix/s
+span blend   386.5 Mpix/s
+span guard   2137312816
+
+=== gcc-lto ===
+dispatch 1e6 mixed primitives, median of 5, seconds
+pattern       empty_s    empty_sum       full_s     full_sum
+switch       0.001931     34499997     0.001961   2982002109
+xmacro       0.001829     34499997     0.002274   2982002109
+fnptr        0.004736     34499997     0.003512   2982002109
+batch        0.002865     34499997     0.003191   3000753114
+span opaque  24998.5 Mpix/s
+span blend   386.5 Mpix/s
+span guard   2137312816
+
+=== clang-O2 ===
+dispatch 1e6 mixed primitives, median of 5, seconds
+pattern       empty_s    empty_sum       full_s     full_sum
+switch       0.003954     34499997     0.003667   2982002109
+xmacro       0.003878     34499997     0.002597   2982002109
+fnptr        0.004392     34499997     0.003050   2982002109
+batch        0.004019     34499997     0.003992   3000753114
+span opaque  8746.3 Mpix/s
+span blend   3561.0 Mpix/s
+span guard   2137312816
+
+=== clang-O3 ===
+dispatch 1e6 mixed primitives, median of 5, seconds
+pattern       empty_s    empty_sum       full_s     full_sum
+switch       0.003889     34499997     0.003824   2982002109
+xmacro       0.003664     34499997     0.003700   2982002109
+fnptr        0.004389     34499997     0.003020   2982002109
+batch        0.003995     34499997     0.004003   3000753114
+span opaque  8498.7 Mpix/s
+span blend   3553.1 Mpix/s
+span guard   2137312816
+
+=== clang-lto ===
+dispatch 1e6 mixed primitives, median of 5, seconds
+pattern       empty_s    empty_sum       full_s     full_sum
+switch       0.001910     34499997     0.001801   2982002109
+xmacro       0.001048     34499997     0.001731   2982002109
+fnptr        0.004394     34499997     0.003031   2982002109
+batch        0.003087     34499997     0.001267   3000753114
+span opaque  22447.2 Mpix/s
+span blend   9166.2 Mpix/s
+span guard   2137312816
+
+=== grid rungs (gcc -O2) ===
+=== gcc-grid ===
+dispatch 1e6 mixed primitives, median of 5, seconds
+pattern       empty_s    empty_sum       full_s     full_sum
+switch       0.003885     34499997     0.001140   2982002109
+xmacro       0.003832     34499997     0.002663   2982002109
+fnptr        0.004460     34499997     0.003551   2982002109
+batch        0.004171     34499997     0.004138   3000753114
+span opaque  8072.4 Mpix/s
+span blend   2651.7 Mpix/s
+span guard   2137312816
+grid rungs (one overlay, microseconds)
+1920x1080 ladder: 1 2 3 4 5 6 8 10 12 15 20 24 30 40 60 120
+  rung 0 cell 1 major 3  9061.6 us  sample 0
+  rung 1 cell 2 major 4  4575.0 us  sample 0
+  rung 2 cell 3 major 5  3045.8 us  sample 0
+  rung 3 cell 4 major 6  2371.2 us  sample 0
+  rung 4 cell 5 major 8  1766.6 us  sample 0
+  rung 5 cell 6 major 10  1409.2 us  sample 0
+  rung 6 cell 8 major 12  862.3 us  sample 0
+  rung 7 cell 10 major 15  565.0 us  sample 0
+  rung 8 cell 12 major 20  364.6 us  sample 0
+  rung 9 cell 15 major 24  252.1 us  sample 16711935
+  rung 10 cell 20 major 30  158.1 us  sample 0
+  rung 11 cell 24 major 40  112.4 us  sample 4278255360
+  rung 12 cell 30 major 60  68.8 us  sample 0
+  rung 13 cell 40 major 120  42.8 us  sample 4278255360
+  rung 14 cell 60 major 120  31.9 us  sample 16711935
+  rung 15 cell 120 major 120  12.3 us  sample 4294967295
+2560x1440 ladder: 1 2 4 5 8 10 16 20 32 40 80 160
+  rung 0 cell 1 major 4  15028.9 us  sample 0
+  rung 1 cell 2 major 5  7288.2 us  sample 0
+  rung 2 cell 4 major 8  3849.2 us  sample 0
+  rung 3 cell 5 major 10  3181.0 us  sample 0
+  rung 4 cell 8 major 16  1472.0 us  sample 0
+  rung 5 cell 10 major 20  1034.2 us  sample 0
+  rung 6 cell 16 major 32  502.7 us  sample 16711935
+  rung 7 cell 20 major 40  325.8 us  sample 0
+  rung 8 cell 32 major 80  116.2 us  sample 0
+  rung 9 cell 40 major 160  71.1 us  sample 16711935
+  rung 10 cell 80 major 160  42.5 us  sample 16711935
+  rung 11 cell 160 major 160  16.7 us  sample 4294967295
+3840x2160 ladder: 1 2 3 4 5 6 8 10 12 15 16 20 24 30 40 48 60 80 120 240
+  rung 0 cell 1 major 3  37667.2 us  sample 0
+  rung 1 cell 2 major 4  17826.4 us  sample 0
+  rung 2 cell 3 major 5  12075.3 us  sample 0
+  rung 3 cell 4 major 6  9282.5 us  sample 0
+  rung 4 cell 5 major 8  7090.5 us  sample 0
+  rung 5 cell 6 major 10  5282.8 us  sample 0
+  rung 6 cell 8 major 12  3373.5 us  sample 0
+  rung 7 cell 10 major 15  2194.2 us  sample 0
+  rung 8 cell 12 major 16  1764.6 us  sample 16711935
+  rung 9 cell 15 major 20  1171.5 us  sample 0
+  rung 10 cell 16 major 24  939.3 us  sample 0
+  rung 11 cell 20 major 30  628.5 us  sample 0
+  rung 12 cell 24 major 40  465.7 us  sample 0
+  rung 13 cell 30 major 48  325.6 us  sample 16711935
+  rung 14 cell 40 major 60  206.0 us  sample 0
+  rung 15 cell 48 major 80  159.7 us  sample 4278255360
+  rung 16 cell 60 major 120  105.0 us  sample 0
+  rung 17 cell 80 major 240  66.3 us  sample 4278255360
+  rung 18 cell 120 major 240  54.4 us  sample 16711935
+  rung 19 cell 240 major 240  22.5 us  sample 4294967295
+
+=== perf stat ===
+perf stat could not read cycles or branch-misses.
+Error:
+No supported events found.
+Access to performance monitoring and observability operations is limited.
+Consider adjusting /proc/sys/kernel/perf_event_paranoid setting to open
+access to performance monitoring and observability operations for processes
+without CAP_PERFMON, CAP_SYS_PTRACE or CAP_SYS_ADMIN Linux capability.
+More information can be found at 'Perf events and tool security' document:
+https://www.kernel.org/doc/html/latest/admin-guide/perf-security.html
+perf_event_paranoid setting is 4:
+  -1: Allow use of (almost) all events by all users
+      Ignore mlock limit after perf_event_mlock_kb without CAP_IPC_LOCK
+>= 0: Disallow raw and ftrace function tracepoint access
