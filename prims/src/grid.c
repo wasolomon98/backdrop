@@ -439,6 +439,173 @@ static void plus_rows_thick(uint32_t *px, int stride, int canvas_w, int canvas_h
     }
 }
 
+/* Round (cell * num) / den. A tie lands on the even quotient. */
+static int round_ratio(int cell, int num, int den)
+{
+    long prod, q, r;
+    if (cell < 1 || den < 1 || num < 0) return 0;
+    prod = (long)cell * (long)num;
+    q = prod / den;
+    r = prod % den;
+    if (r * 2 < den) return (int)q;
+    if (r * 2 > den) return (int)q + 1;
+    if ((q & 1L) == 0) return (int)q;
+    return (int)q + 1;
+}
+
+static int lattice_draw(int i, int cell, int size)
+{
+    int c = i * cell;
+    if (c >= size) return size > 0 ? size - 1 : 0;
+    return c;
+}
+
+int prims_ruler_stroke(int cell)
+{
+    int s = round_ratio(cell, 1, 20);
+    if (s < 1) s = 1;
+    return s;
+}
+
+int prims_ruler_arm(int cell, int rank)
+{
+    if (rank >= PRIMS_RULER_LARGE) return round_ratio(cell, 3, 10);
+    if (rank == PRIMS_RULER_MEDIUM) return round_ratio(cell, 1, 4);
+    return round_ratio(cell, 3, 20);
+}
+
+int prims_ruler_dot(int cell, int rank)
+{
+    int stroke, arm;
+    if (rank != PRIMS_RULER_SMALL) return 0;
+    stroke = prims_ruler_stroke(cell);
+    arm = prims_ruler_arm(cell, rank);
+    return arm < 3 * stroke;
+}
+
+int prims_ruler_rank(int i, int j)
+{
+    if (i < 0) i = -i;
+    if (j < 0) j = -j;
+    if ((i % 4) == 0 && (j % 4) == 0) return PRIMS_RULER_LARGE;
+    if ((i % 2) == 0 && (j % 2) == 0) return PRIMS_RULER_MEDIUM;
+    return PRIMS_RULER_SMALL;
+}
+
+int prims_ruler_reach(int cell, int i, int j)
+{
+    int rank = prims_ruler_rank(i, j);
+    int stroke;
+    if (prims_ruler_dot(cell, rank)) {
+        stroke = prims_ruler_stroke(cell);
+        return (stroke - 1) / 2;
+    }
+    return prims_ruler_arm(cell, rank);
+}
+
+int prims_ruler_gap_ok(int cell)
+{
+    int i, j;
+    if (cell < 1) return 0;
+    for (j = 0; j < 8; ++j) {
+        for (i = 0; i < 8; ++i) {
+            int a = prims_ruler_reach(cell, i, j);
+            int right = prims_ruler_reach(cell, i + 1, j);
+            int below = prims_ruler_reach(cell, i, j + 1);
+            if (2L * (cell - a - right) < cell) return 0;
+            if (2L * (cell - a - below) < cell) return 0;
+        }
+    }
+    return 1;
+}
+
+static void ruler_mark_row(uint32_t *row, int canvas_w, int box0, int box1,
+                           int rel, int cx, int cy, int wlim, int hlim,
+                           int arm, int stroke, int dot, uint32_t ink)
+{
+    int ya, yb, d;
+    thick_span(cy, stroke, hlim, &ya, &yb);
+    if (dot) {
+        int xa, xb;
+        if (rel < ya || rel >= yb) return;
+        thick_span(cx, stroke, wlim, &xa, &xb);
+        run(row, canvas_w, box0, box1, box0 + xa, box0 + xb, ink, 255u);
+        return;
+    }
+    d = rel - cy;
+    if (d < 0) d = -d;
+    if (rel >= ya && rel < yb)
+        run(row, canvas_w, box0, box1, box0 + cx - arm, box0 + cx + arm + 1, ink, 255u);
+    else if (d > 0 && d <= arm) {
+        int xa, xb;
+        thick_span(cx, stroke, wlim, &xa, &xb);
+        run(row, canvas_w, box0, box1, box0 + xa, box0 + xb, ink, 255u);
+    }
+}
+
+static void ruler_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                       int x, int y, int w, int h, int cell, int drop_small,
+                       uint32_t strong, uint32_t weak)
+{
+    int py, nx, ny, stroke, max_arm;
+    int y1 = y + h;
+    int x1 = x + w;
+    if (!px || cell < 1 || w < 1 || h < 1) return;
+    nx = w / cell;
+    ny = h / cell;
+    stroke = prims_ruler_stroke(cell);
+    max_arm = prims_ruler_arm(cell, PRIMS_RULER_LARGE);
+    if (max_arm < stroke) max_arm = stroke;
+    for (py = y; py < y1; ++py) {
+        int rel, j0, j1, j, i, touch;
+        uint32_t *row;
+        if ((unsigned)py >= (unsigned)canvas_h) continue;
+        rel = py - y;
+        j0 = floor_div(rel - max_arm - stroke, cell);
+        j1 = floor_div(rel + max_arm + stroke, cell);
+        if (j0 < 0) j0 = 0;
+        if (j1 > ny) j1 = ny;
+        touch = 0;
+        for (j = j0; j <= j1 && !touch; ++j) {
+            int raw = j * cell;
+            int cy = raw >= h ? h - 1 : raw;
+            int d;
+            if (raw > h || cy < 0 || cy >= h) continue;
+            d = rel - cy;
+            if (d < 0) d = -d;
+            if (d <= max_arm || d < stroke) touch = 1;
+        }
+        if (!touch) continue;
+        row = px + (size_t)py * (size_t)stride;
+        for (j = j0; j <= j1; ++j) {
+            int raw = j * cell;
+            int cy = raw >= h ? h - 1 : raw;
+            if (raw > h || cy < 0 || cy >= h) continue;
+            for (i = 0; i <= nx; ++i) {
+                int rank = prims_ruler_rank(i, j);
+                int arm, dot, cx;
+                uint32_t ink;
+                if (drop_small && rank == PRIMS_RULER_SMALL) continue;
+                arm = prims_ruler_arm(cell, rank);
+                dot = prims_ruler_dot(cell, rank);
+                cx = lattice_draw(i, cell, w);
+                ink = rank == PRIMS_RULER_SMALL ? weak : strong;
+                ruler_mark_row(row, canvas_w, x, x1, rel, cx, cy, w, h,
+                               arm, stroke, dot, ink);
+            }
+        }
+    }
+}
+
+void prims_grid_ruler(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                      int x, int y, int w, int h, int cell, int drop_small,
+                      uint32_t strong, uint32_t weak)
+{
+    if (!px || w < 1 || h < 1 || stride < 1 || canvas_w < 1 || canvas_h < 1) return;
+    if (cell < 1) return;
+    ruler_rows(px, stride, canvas_w, canvas_h, x, y, w, h, cell, drop_small, strong, weak);
+}
+
 void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,
                         int x, int y, int w, int h, int minor, int major,
                         uint32_t minor_argb, uint32_t major_argb)

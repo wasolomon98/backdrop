@@ -204,6 +204,25 @@ void prims_grid_overlay_ex(uint32_t *px, int stride, int canvas_w, int canvas_h,
                            int minor_arm, int major_arm,
                            int minor_thick, int major_thick);
 
+/* Hierarchy 4:2:1 on one lattice of `cell`. Large where both indices are
+ * multiples of 4, medium where both are multiples of 2, small elsewhere.
+ * Arms are 0.30, 0.25 and 0.15 of the cell, half to even. Stroke is
+ * max(1, round(cell/20)). A small whose arm is under 3 strokes is a dot.
+ * Large and medium stay crosses. drop_small skips the small marks.
+ * Lattice i = 0 .. size/cell, and a point on the far edge sits at size-1
+ * with the stroke slid inward. */
+enum { PRIMS_RULER_SMALL = 0, PRIMS_RULER_MEDIUM = 1, PRIMS_RULER_LARGE = 2 };
+
+int prims_ruler_stroke(int cell);
+int prims_ruler_arm(int cell, int rank);
+int prims_ruler_dot(int cell, int rank);
+int prims_ruler_rank(int i, int j);
+int prims_ruler_reach(int cell, int i, int j);
+int prims_ruler_gap_ok(int cell);
+void prims_grid_ruler(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                      int x, int y, int w, int h, int cell, int drop_small,
+                      uint32_t strong, uint32_t weak);
+
 /* Default no-op unless PRIMS_GRID is set to a non-zero cell target. */
 void prims_hook(uint32_t *px, int w, int h, int stride);
 

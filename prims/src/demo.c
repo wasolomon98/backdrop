@@ -208,8 +208,43 @@ static int dark_demo(void)
     return 0;
 }
 
+static int write_ruler(void)
+{
+    const int w = 1920, h = 1080, cell = 60;
+    uint32_t *px = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    double samples[5];
+    int i, a, b, rc;
+    if (!px) return 1;
+    for (i = 0; i < 5; ++i) {
+        double t0 = now_s();
+        int y;
+        for (y = 0; y < h; ++y)
+            prims_span_fill_opaque(px + (size_t)y * (size_t)w, 0, w, PRIMS_PURE_WHITE);
+        prims_grid_ruler(px, w, w, h, 0, 0, w, h, cell, 0, PRIMS_HOUSE_GRAY, PRIMS_HOUSE_GRAY_LITE);
+        samples[i] = (now_s() - t0) * 1e6;
+    }
+    for (a = 0; a < 5; ++a)
+        for (b = a + 1; b < 5; ++b)
+            if (samples[b] < samples[a]) {
+                double s = samples[a];
+                samples[a] = samples[b];
+                samples[b] = s;
+            }
+    rc = prims_write_png("/tmp/prims-grid-ruler-1080.png", px, w, h);
+    if (rc != 0) fprintf(stderr, "prims-demo: png write failed\n");
+    else printf("prims-demo: /tmp/prims-grid-ruler-1080.png cell %d stroke %d "
+                "arms %d/%d/%d median %.1f us\n",
+                cell, prims_ruler_stroke(cell),
+                prims_ruler_arm(cell, PRIMS_RULER_LARGE),
+                prims_ruler_arm(cell, PRIMS_RULER_MEDIUM),
+                prims_ruler_arm(cell, PRIMS_RULER_SMALL), samples[2]);
+    free(px);
+    return rc != 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--white") == 0) return white_grids();
+    if (argc > 1 && strcmp(argv[1], "--ruler") == 0) return write_ruler();
     return dark_demo();
 }

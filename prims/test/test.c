@@ -308,6 +308,37 @@ static void test_grid_style(void)
     expect(a[55 * 64 + 63] == 0xFF112233u && a[54 * 64 + 63] == 0, "bottom tip of the boundary mark");
 }
 
+static void test_ruler(void)
+{
+    uint32_t px[60 * 60];
+    int i, cells[8] = {8, 10, 15, 16, 20, 30, 40, 60};
+    expect(prims_ruler_stroke(15) == 1, "15 px stroke");
+    expect(prims_ruler_arm(15, PRIMS_RULER_LARGE) == 4, "15 px large arm");
+    expect(prims_ruler_arm(15, PRIMS_RULER_MEDIUM) == 4, "15 px medium arm");
+    expect(prims_ruler_dot(15, PRIMS_RULER_SMALL) == 1, "15 px smalls are dots");
+    expect(prims_ruler_dot(15, PRIMS_RULER_LARGE) == 0, "large stays a cross");
+    expect(prims_ruler_dot(15, PRIMS_RULER_MEDIUM) == 0, "medium stays a cross");
+    expect(prims_ruler_arm(60, PRIMS_RULER_LARGE) == 18, "60 px large arm");
+    expect(prims_ruler_arm(60, PRIMS_RULER_MEDIUM) == 15, "60 px medium arm");
+    expect(prims_ruler_arm(60, PRIMS_RULER_SMALL) == 9, "60 px small arm");
+    expect(prims_ruler_stroke(60) == 3, "60 px stroke");
+    expect(prims_ruler_dot(60, PRIMS_RULER_SMALL) == 0, "60 px smalls stay crosses");
+    for (i = 0; i < 8; ++i) expect(prims_ruler_gap_ok(cells[i]), "open gap");
+    for (i = 0; i < 60 * 60; ++i) px[i] = 0xFFFFFFFFu;
+    prims_grid_ruler(px, 60, 60, 60, 0, 0, 60, 60, 15, 0, 0xFF5F6368u, 0xFF8F9195u);
+    expect(px[0] == 0xFF5F6368u, "origin large");
+    expect(px[4] == 0xFF5F6368u && px[5] == 0xFFFFFFFFu, "large arm is 4");
+    expect(px[15] == 0xFF8F9195u && px[14] == 0xFFFFFFFFu && px[16] == 0xFFFFFFFFu,
+           "small is a 1 px dot");
+    expect(px[60 + 15] == 0xFFFFFFFFu, "dot has no stem");
+    expect(px[30] == 0xFF5F6368u && px[26] == 0xFF5F6368u && px[25] == 0xFFFFFFFFu,
+           "medium every 30 px, arm 4");
+    expect(px[59] == 0xFF5F6368u && px[55] == 0xFF5F6368u && px[54] == 0xFFFFFFFFu,
+           "far edge sits on the last pixel");
+    expect(px[4 * 60 + 59] == 0xFF5F6368u && px[5 * 60 + 59] == 0xFFFFFFFFu,
+           "edge arm goes inward");
+}
+
 static void test_png(void)
 {
     uint32_t px[4] = {0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFFFFu};
@@ -332,6 +363,7 @@ int main(void)
     test_grid();
     test_grid_edges();
     test_grid_style();
+    test_ruler();
     test_png();
     if (fails) {
         fprintf(stderr, "prims: %d failed\n", fails);
