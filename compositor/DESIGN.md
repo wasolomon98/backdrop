@@ -1,0 +1,199 @@
+# Nested compositor
+
+Proprietary. Workstream owned by Pkin, approved by Solomon. This program is a
+client of whatever display is already running. It does not replace GNOME, and
+nothing in this tree activates it on a session.
+
+The core is ISO C99 (`-std=c99 -pedantic`), the garden rule for portable code.
+A backend that must include wlroots or another C11 library is a separate
+translation unit, built only when that backend is selected, and it is reached
+through the C99 header below. This slice does not use wlroots. The host side
+is libwayland-client (we are an xdg-shell client of GNOME). Our own server
+side, when it exists, is libwayland-server. Both libraries are usable from C99.
+Neither is linked in this slice, and no display is opened.
+
+## What it is
+
+sigl and prims turn draw requests into span-based ARGB8888 buffers. Programs
+keep running on their own. The compositor holds one background layer (the
+backdrop) and composites each client's frame into a panel above it. One input
+path delivers events to the focused panel. Presenting that frame, and receiving
+the host's input, is a backend. GNOME/Wayland-host, DRM/KMS, and X11 are each
+one backend of the same core. Headless is the backend the tests use.
+
+```
+programs (independent)
+    |  ARGB spans, via sigl / prims
+    v
+compositor core
+    panels, z-order, damage, composite, input routing
+    |
+    |  present(frame) / input events / buffer import
+    v
+backend:  wayland-host (nested, now) | drm/kms (garden box, later) | x11 | headless
+```
+
+Draws stay batched. Dispatch in the core is an X-macro switch, the same shape
+prims uses for its command kinds, so a new blit or input kind is one list entry.
+
+## Core
+
+Backend-agnostic. It includes no Wayland, DRM, or X11 header.
+
+- Surfaces. A client buffer is ARGB8888, stride in pixels, borrowed by the
+  core until the caller replaces it. The core does not free it.
+- The backdrop. One held layer the size of the output. It is not a panel.
+  Its id is 0. It stays up for the life of the scene.
+- Panels. A rectangle, a z (larger is nearer), and either a solid colour or a
+  borrowed buffer. Slice 1 caps the scene at 8 panels.
+- Z-order. The composite paints the backdrop, then panels from far to near.
+  Equal z paints the lower id first.
+- Damage. One rectangle. `comp_composite` writes only that rectangle and
+  leaves every other destination pixel alone. A full-frame damage is the
+  whole output. A second damage call replaces the first (one rect, not a
+  region, in this slice).
+- Composite. For each damaged row, copy the backdrop span, then each panel's
+  intersection as a horizontal span. A solid panel is `prims_span_fill_opaque`.
+  A buffer panel is a span copy of its pixels. Both go through one X-macro
+  switch (`COMP_BLITS`). Clipping is to the output and to the damage rect.
+- Input. One function, `comp_input`, switches on `COMP_INPUTS`. Motion
+  hit-tests the topmost mapped panel and reports it without changing focus.
+  A button press focuses the hit target, including the backdrop (id 0) when
+  the press misses every panel. A key goes to the focused panel and does not
+  hit-test.
+
+Origin is the top left. Y grows down. Spans are half-open `[x0, x1)`.
+
+## Backend interface
+
+`compositor/include/comp_backend.h`, C99. A backend is a small struct of
+function pointers plus the buffer it presents into:
+
+- `present` copies one finished frame to the host (or, headless, into a
+  caller buffer).
+- `close` releases the backend's own resources and accepts a zeroed struct.
+  It does not free the caller's frame.
+- Buffer import is the same struct's destination today (a CPU pointer, stride,
+  width, height). A later field will carry a dma-buf fd and modifier. The
+  core does not know which.
+
+The core calls `present` after `comp_composite`. It never calls a Wayland or
+DRM function itself.
+
+## Backends
+
+| Backend | When | This slice |
+| --- | --- | --- |
+| headless | tests, PNG dumps | built and used |
+| wayland-host | nested under GNOME, ordinary xdg-shell window | stub: `comp_backend_wayland_open` returns -1, `errno` `ENOTSUP`. It does not connect |
+| drm/kms + libinput | the garden box, later | not built |
+| x11 | only if a host has no Wayland | not built |
+
+wlroots is not a backend of this slice. If a later backend cannot be written
+against libwayland alone, that one file may be C11, and the Makefile must
+build it only when that backend is selected.
+
+### Wayland-host, when it is built
+
+Solomon runs it by hand, nested, against the session he already has. It is a
+client. It does not take the session:
+
+```
+cd compositor && make host
+./comp_host
+```
+
+`make host` will require `libwayland-dev` and `wayland-protocols` (xdg-shell).
+The process connects with `wl_display_connect(NULL)`, creates one xdg-shell
+toplevel, and presents with `wl_shm` (below). Closing the window exits the
+process. GNOME keeps compositing everything else. This slice does not build
+`comp_host` and does not open a socket, even though the Wayland headers are
+present on the machine where this note was written.
+
+### DRM/KMS, later
+
+Same `present` and the same input structs. The backend opens a DRM device and
+a libinput seat on the garden box, a separate Debian machine. Not this
+machine, and not this slice.
+
+## Buffer path
+
+Now: `wl_shm`, CPU spans. The core's frame is ARGB8888. The wayland-host
+backend copies each damaged span into a shared-memory pool and attaches that
+`wl_buffer`. Headless present does the same copy into a caller buffer, with
+no pool.
+
+Later: dma-buf, no extra copy on the present path. sigl already has the
+research notes and the code for a single-plane GBM buffer, with no display
+connection of its own:
+
+- `sigl/include/sigl_gpu.h`
+- `sigl/gpu/egl_gbm.c`
+- `sigl/test/gpu.c`
+
+`export()` there returns a CLOEXEC dma-buf fd. A wayland-host backend would
+import it through `linux-dmabuf` (`zwp_linux_dmabuf_v1`) and attach that
+`wl_buffer`. The host samples the same memory. The core still speaks spans
+when it composites on the CPU. A GPU composite is a later backend choice, not
+a core change.
+
+## Cost of nesting
+
+Under GNOME the frame is composited twice: once here, then once by the host
+when it puts our window on the screen.
+
+Latency is about one frame. We commit, then the host commits. A 60 Hz host
+adds about 16 ms on top of our own composite.
+
+With dma-buf there is no extra copy for the present: the host imports the
+buffer. With `wl_shm` there is one copy into the pool, and the host may upload
+that pool to a texture. Headless present is one span copy into the test buffer.
+
+Nesting does not lock the session. The failure mode of this program is a
+window that does not appear.
+
+## Milestones
+
+Each slice is one branch of work, with a check that does not need the next
+slice.
+
+1. Headless core. Backdrop plus one panel, composited through prims spans into
+   a buffer, PNG, unit tests. Success: the panel pixel, the backdrop pixel,
+   z-order, damage, and input routing match the tests; the process opens no
+   display. This slice.
+2. Wayland-host present. One xdg-shell window, `wl_shm`, the slice-1 scene,
+   no input. Success: Solomon runs `./comp_host` and sees the PNG's picture
+   in an ordinary window. The session compositor is unchanged.
+3. Input. `wl_pointer` and `wl_keyboard` feed `comp_input`. Success: a click
+   focuses the panel, a key reports that panel, a click on the backdrop
+   focuses id 0.
+4. Several panels. Add, raise, and damage more than one client. Success: the
+   tests cover overlap, clipping at the frame edge, and a damage rect that
+   does not touch the rest of the destination.
+5. Clients. A small libwayland-server, private protocol, one `wl_shm` buffer
+   per client. Success: a second process submits a frame and it appears in a
+   panel. Still nested.
+6. dma-buf present. Import the sigl GBM export. Success: present does not copy
+   the frame body; a `wl_shm` fallback remains when the host has no
+   `linux-dmabuf`.
+7. Garden box. DRM/KMS plus libinput, same core. Success: the box shows the
+   same scene with no GNOME underneath. Not this machine.
+
+## This run
+
+Slice 1 only. `comp_backend_wayland_open` is the stub. No wlroots. No DRM.
+No live activation.
+
+## Open questions
+
+- Clients of our server: a private protocol, or ordinary xdg-shell clients
+  that we place as panels?
+- Backdrop: borrow the live sigl shared-memory canvas, or copy one frame into
+  the held layer each tick?
+- Focus: click-to-focus (what slice 1 does) or focus-follows-pointer?
+- Damage: stay on one rectangle, or a region list, once clients are real?
+- The nested window: a normal decorated window (safest), or undecorated and
+  the size of one monitor but still a client?
+- Alpha: a per-panel constant, or the alpha already stored in each pixel?
+- On the garden box, does the DRM backend own the seat from boot, or run
+  beside a getty until the picture is trusted?
