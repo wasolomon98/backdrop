@@ -1,6 +1,8 @@
-/* slice2.c -- scene frame plus the white-style '+' grid, held by reference.
- * A panel buffer is repainted each step. Frame 0 damages the whole output.
- * Later steps damage only the panel. */
+/* slice2.c -- scene frame plus a '+' grid, held by reference.
+ * comp_slice2_open draws the chosen house grid. The older styles stay
+ * available through comp_slice2_open_grid. A panel buffer is repainted
+ * each step. Frame 0 damages the whole output. Later steps damage only
+ * the panel. */
 
 #include "comp_slice2.h"
 
@@ -40,9 +42,43 @@ static void paint_panel(uint32_t *px, int w, int h, int frame)
         prims_span_fill_opaque(px + (size_t)y * (size_t)w, x0, x0 + 16, 0x003838D6u);
 }
 
+int comp_house_spacing(int w, int h)
+{
+    prims_ladder ladder;
+    int tw, th, target, spacing, guard, i, best, best_dist;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    tw = COMP_HOUSE_REF_SPACING * w / COMP_HOUSE_REF_W;
+    th = COMP_HOUSE_REF_SPACING * h / COMP_HOUSE_REF_H;
+    target = tw < th ? tw : th;
+    if (target < 1) target = 1;
+    if (prims_ladder_init(&ladder, w, h) != 0) return target;
+    best = ladder.rungs[0];
+    best_dist = target > best ? target - best : best - target;
+    for (i = 1; i < ladder.n; ++i) {
+        int d = ladder.rungs[i];
+        int dist = d > target ? d - target : target - d;
+        if (dist < best_dist || (dist == best_dist && d > best)) {
+            best = d;
+            best_dist = dist;
+        }
+    }
+    prims_ladder_seek(&ladder, best);
+    spacing = best;
+    guard = prims_ruler_arm(COMP_HOUSE_GEOM, PRIMS_RULER_LARGE)
+          + prims_ruler_arm(COMP_HOUSE_GEOM, PRIMS_RULER_SMALL);
+    while (spacing <= guard) {
+        int next = prims_ladder_step(&ladder, 1);
+        if (next == spacing) break;
+        spacing = next;
+    }
+    prims_ladder_free(&ladder);
+    return spacing;
+}
+
 int comp_slice2_open(comp_slice2 *g)
 {
-    return comp_slice2_open_grid(g, -1);
+    return comp_slice2_open_grid(g, 3);
 }
 
 int comp_slice2_open_grid(comp_slice2 *g, int grid)
@@ -69,6 +105,10 @@ int comp_slice2_open_grid(comp_slice2 *g, int grid)
          * lines: #969698 at 0.26 / 0.22 / 0.16. */
         prims_grid_ruler_cov(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w,
                              canvas->h, 10, 0, 0xFF969698u, 66, 56, 41);
+    } else if (grid == 3) {
+        int spacing = comp_house_spacing(canvas->w, canvas->h);
+        prims_grid_ruler_spaced(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w,
+                                canvas->h, spacing, COMP_HOUSE_GEOM, 0, 0xFF969698u, 66, 56, 41);
     } else {
         prims_grid_ruler(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w, canvas->h,
                          SLICE2_MINOR, grid ? 1 : 0, 0xFF5F6368u, 0xFF8F9195u);

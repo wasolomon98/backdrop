@@ -111,16 +111,40 @@ make host
 
 `libwayland-dev` and `wayland-protocols` are required (xdg-shell and
 xdg-decoration). The window is 480 by 270. The first frame is the full
-scene plus the grid. Later frames copy only the panel rectangle into the
-shm pool and damage that rectangle. Ctrl is not required. Close the window
-to stop. Do not start it from a unit, and do not point it at a different
-seat. GNOME keeps compositing every other window.
+scene plus the house grid. Later frames copy only the panel rectangle
+into the shm pool and damage that rectangle. Ctrl is not required. Close
+the window to stop. Do not start it from a unit, and do not point it at a
+different seat. GNOME keeps compositing every other window.
 
 ### DRM/KMS, later
 
 Same `present` and the same input structs. The backend opens a DRM device and
 a libinput seat on the garden box, a separate Debian machine. Not this
 machine, and not this slice.
+
+## The grid
+
+The preview and `./comp_host` use one grid. Marks are the cell-20 ruler and
+they stay that size in pixels on every frame: stroke 1, arms 6, 5 and 3.
+A small arm of 3 is not under three strokes, so the smalls are crosses.
+The ink is `#969698`, blended at coverages 66, 56 and 41, which are the
+construction alphas 0.26, 0.22 and 0.16. The scene ground is `#FAFAFA`.
+Rank is 4:2:1 on the lattice: large where both indices are multiples of 4,
+medium where both are multiples of 2, small on the rest.
+
+Spacing is separate from the mark. At 960×540 it is 30. On another frame
+the target is `30 * min(w/960, h/540)`. The legal steps are the divisors of
+`gcd(w, h)`, the same ladder the cell picker walks, and the spacing is the
+step nearest that target. A tie takes the wider step. The cell picker's
+preference for a power of two is not applied here: it would pull the
+480×270 preview from 15 down to 2. That preview lands on 15. A 1920×1080
+frame lands on 60. If the nearest step is so small that a large arm and a
+neighbouring small arm would meet, the next larger rung is used.
+`comp_slice2_open` draws this.
+
+The earlier styles stay on `comp_slice2_open_grid`: `-1` the arm-clamped
+overlay, `0` the opaque ruler, `1` that ruler without small marks, `2` the
+cell-10 construction blend.
 
 ## Buffer path
 
@@ -232,6 +256,8 @@ client and is not executed here. No wlroots. No DRM. No live activation.
   damaged-span copy.
 - Click-to-focus.
 - The host window is undecorated and plain. Solomon may revise this.
+- The default grid is the s30 house grid: cell-20 marks in pixels, spacing
+  30 at 960×540, scaled on the gcd ladder for other frames.
 
 ## Still open
 

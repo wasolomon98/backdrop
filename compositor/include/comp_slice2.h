@@ -27,9 +27,21 @@ typedef struct comp_slice2 {
     double us;            /* composite only, not the scene draw */
 } comp_slice2;
 
+/* Marks stay the cell-20 ruler: stroke 1, arms 6/5/3, smalls are crosses.
+ * Spacing 30 is the 960x540 choice. Other frames scale that step by
+ * min(w/960, h/540) and take the nearest divisor of gcd(w, h). */
+enum {
+    COMP_HOUSE_GEOM = 20,
+    COMP_HOUSE_REF_W = 960,
+    COMP_HOUSE_REF_H = 540,
+    COMP_HOUSE_REF_SPACING = 30
+};
+
+int comp_house_spacing(int w, int h);
 int comp_slice2_open(comp_slice2 *g);
 /* grid: -1 the arm-clamped overlay, 0 the opaque ruler, 1 that ruler
- * without small marks, 2 the house construction blend at cell 10. */
+ * without small marks, 2 the house blend at cell 10, 3 the default
+ * (fixed cell-20 marks, spacing from comp_house_spacing). */
 int comp_slice2_open_grid(comp_slice2 *g, int grid);
 int comp_slice2_step(comp_slice2 *g);
 void comp_slice2_close(comp_slice2 *g);

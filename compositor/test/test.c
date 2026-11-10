@@ -153,6 +153,28 @@ static void test_slice2(void)
     const uint32_t *live;
     expect(comp_slice2_open(&g) == 0, "slice2 open");
     expect(g.scene.backdrop == g.canvas->pixels, "backdrop is the live canvas");
+    expect(comp_house_spacing(960, 540) == 30, "960 spacing is 30");
+    expect(comp_house_spacing(COMP_SLICE2_W, COMP_SLICE2_H) == 15, "preview spacing is 15");
+    expect(comp_house_spacing(1920, 1080) == 60, "1080 spacing is 60");
+    {
+        uint32_t paper = 0x00FAFAFAu, large = paper, medium = paper, small = paper;
+        int stride0 = (int)(g.canvas->stride / sizeof(uint32_t));
+        prims_span_fill_blend(&large, 0, 1, 0xFF969698u, 66);
+        prims_span_fill_blend(&medium, 0, 1, 0xFF969698u, 56);
+        prims_span_fill_blend(&small, 0, 1, 0xFF969698u, 41);
+        expect(at(g.canvas->pixels, stride0, 0, 0) == large, "default large blend");
+        expect(at(g.canvas->pixels, stride0, 6, 0) == large, "large arm is 6");
+        expect(at(g.canvas->pixels, stride0, 7, 0) == paper, "large arm stops at 6");
+        expect(at(g.canvas->pixels, stride0, 0, 6) == large &&
+               at(g.canvas->pixels, stride0, 0, 7) == paper, "large stem is 6");
+        expect(at(g.canvas->pixels, stride0, 1, 1) == paper, "stroke is one pixel");
+        expect(at(g.canvas->pixels, stride0, 15, 0) == small, "small cross on the 15 step");
+        expect(at(g.canvas->pixels, stride0, 18, 0) == small &&
+               at(g.canvas->pixels, stride0, 19, 0) == paper, "small arm is 3");
+        expect(at(g.canvas->pixels, stride0, 30, 0) == medium &&
+               at(g.canvas->pixels, stride0, 35, 0) == medium &&
+               at(g.canvas->pixels, stride0, 36, 0) == paper, "medium arm is 5");
+    }
     stride = (int)(g.canvas->stride / sizeof(uint32_t));
     expect(g.scene.backdrop_stride == stride && stride >= COMP_SLICE2_W, "canvas stride borrowed");
     f0 = (uint32_t *)malloc((size_t)COMP_SLICE2_W * (size_t)COMP_SLICE2_H * sizeof(uint32_t));
@@ -184,6 +206,10 @@ static void test_slice2(void)
     (void)us;
     free(f0);
     free(f3);
+    comp_slice2_close(&g);
+    expect(comp_slice2_open_grid(&g, -1) == 0, "overlay still opens");
+    expect(at(g.canvas->pixels, g.scene.backdrop_stride, 0, 0) == 0xFF5F6368u,
+           "overlay keeps the opaque major");
     comp_slice2_close(&g);
 }
 
