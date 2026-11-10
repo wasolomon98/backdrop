@@ -2,8 +2,52 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-int main(void)
+/* Graphite fg_dim, the house gray for axes and rules (VISUAL.md section 3,
+ * palette constant FG_DIM). Backdrop names the paper from that palette as
+ * GRAPHITE_BG (0xFAFAFA) and does not repeat fg_dim. */
+#define PRIMS_HOUSE_GRAY 0xFF5F6368u
+#define PRIMS_PURE_WHITE 0xFFFFFFFFu
+
+/* Minor cell is the top rung of gcd(w, h): 120 and 160. The next coarser
+ * step is twice that. It still clips an edge it lands on. The bottom is not
+ * a multiple of the major cell, so the bottom corners stay minor quarters. */
+static int write_white_grid(const char *path, int w, int h, int minor, int major)
+{
+    uint32_t *px = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    prims_frame f;
+    int rc;
+    if (!px || prims_frame_init(&f, px, w, h) != 0) {
+        free(px);
+        return 1;
+    }
+    prims_clear(&f, PRIMS_PURE_WHITE);
+    f.grid_on = 1;
+    f.grid_cell = minor;
+    f.grid_major = major;
+    f.grid_argb = PRIMS_HOUSE_GRAY;
+    f.grid_major_argb = PRIMS_HOUSE_GRAY;
+    prims_frame_draw(&f);
+    rc = prims_write_png(path, px, w, h);
+    if (rc != 0) fprintf(stderr, "prims-demo: png write failed: %s\n", path);
+    else printf("prims-demo: %s %dx%d minor %d major %d gray #%06X\n",
+                path, w, h, minor, major, (unsigned)(PRIMS_HOUSE_GRAY & 0xFFFFFFu));
+    prims_frame_free(&f);
+    free(px);
+    return rc != 0;
+}
+
+static int white_grids(void)
+{
+    if (write_white_grid("/tmp/prims-grid-white-1080.png", 1920, 1080, 120, 240) != 0)
+        return 1;
+    if (write_white_grid("/tmp/prims-grid-white-1440.png", 2560, 1440, 160, 320) != 0)
+        return 1;
+    return 0;
+}
+
+static int dark_demo(void)
 {
     const int w = 480, h = 270;
     uint32_t *px = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
@@ -45,4 +89,10 @@ int main(void)
     prims_frame_free(&f);
     free(px);
     return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "--white") == 0) return white_grids();
+    return dark_demo();
 }
