@@ -209,13 +209,13 @@ int comp_composite(comp_scene *s, uint32_t *dst, int stride)
     return 0;
 }
 
-static int comp_fill(const comp_scene *s, ctrl_target *items, int *order, ctrl_stack *st)
+static int comp_fill(const comp_scene *s, tiller_target *items, int *order, tiller_stack *st)
 {
     int i;
     memset(st, 0, sizeof *st);
     for (i = 0; i < s->n; ++i) {
         const comp_panel *p = &s->panels[i];
-        ctrl_target *t = &items[i];
+        tiller_target *t = &items[i];
         memset(t, 0, sizeof *t);
         t->id = p->id;
         t->x = p->x;
@@ -234,16 +234,16 @@ static int comp_fill(const comp_scene *s, ctrl_target *items, int *order, ctrl_s
     st->backdrop.w = s->w;
     st->backdrop.h = s->h;
     st->backdrop.mapped = 1;
-    return ctrl_order(st);
+    return tiller_order(st);
 }
 
-int comp_route(comp_scene *s, ctrl_focus *focus, const ctrl_event *ev,
-               ctrl_deliver fn, void *user)
+int comp_route(comp_scene *s, tiller_focus *focus, const tiller_event *ev,
+               tiller_deliver fn, void *user)
 {
-    ctrl_target items[COMP_PANEL_CAP];
+    tiller_target items[COMP_PANEL_CAP];
     int order[COMP_PANEL_CAP];
-    ctrl_stack st;
-    ctrl_focus local;
+    tiller_stack st;
+    tiller_focus local;
     int id;
     if (!s || !ev || !fn) {
         errno = EINVAL;
@@ -254,7 +254,7 @@ int comp_route(comp_scene *s, ctrl_focus *focus, const ctrl_event *ev,
         focus = &local;
     }
     if (comp_fill(s, items, order, &st) != 0) return -1;
-    id = ctrl_dispatch(&st, focus, ev, fn, user);
+    id = tiller_dispatch(&st, focus, ev, fn, user);
     if (id < 0) return -1;
     s->focus = focus->id;
     return id;
@@ -262,47 +262,47 @@ int comp_route(comp_scene *s, ctrl_focus *focus, const ctrl_event *ev,
 
 int comp_hit(const comp_scene *s, int x, int y)
 {
-    ctrl_target items[COMP_PANEL_CAP];
+    tiller_target items[COMP_PANEL_CAP];
     int order[COMP_PANEL_CAP];
-    ctrl_stack st;
+    tiller_stack st;
     int lx, ly;
     if (!s) return COMP_ID_BACKDROP;
     if (comp_fill(s, items, order, &st) != 0) return COMP_ID_BACKDROP;
-    return ctrl_hit(&st, x, y, &lx, &ly);
+    return tiller_hit(&st, x, y, &lx, &ly);
 }
 
-static void comp_route_drop(const ctrl_target *t, const ctrl_event *ev, void *user)
+static void comp_route_drop(const tiller_target *t, const tiller_event *ev, void *user)
 {
     (void)t;
     (void)ev;
     (void)user;
 }
 
-static int map_MOTION(ctrl_event *ev, int x, int y, unsigned code)
+static int map_MOTION(tiller_event *ev, int x, int y, unsigned code)
 {
     (void)code;
-    ctrl_event_motion(ev, x, y);
+    tiller_event_motion(ev, x, y);
     return 0;
 }
 
-static int map_BUTTON(ctrl_event *ev, int x, int y, unsigned code)
+static int map_BUTTON(tiller_event *ev, int x, int y, unsigned code)
 {
-    ctrl_event_button(ev, x, y, code, code > 0);
+    tiller_event_button(ev, x, y, code, code > 0);
     return 0;
 }
 
-static int map_KEY(ctrl_event *ev, int x, int y, unsigned code)
+static int map_KEY(tiller_event *ev, int x, int y, unsigned code)
 {
     (void)x;
     (void)y;
-    ctrl_event_key(ev, code, 1, 0);
+    tiller_event_key(ev, code, 1, 0);
     return 0;
 }
 
 int comp_input(comp_scene *s, int kind, int x, int y, unsigned code, int *target)
 {
-    ctrl_event ev;
-    ctrl_focus focus;
+    tiller_event ev;
+    tiller_focus focus;
     int id;
     if (!s || !target) {
         errno = EINVAL;

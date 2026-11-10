@@ -3,7 +3,7 @@
  * not run by them. One ordinary window. It does not replace GNOME.
  * wl_shm is the present path. --dmabuf asks for the sigl_gpu dma-buf export
  * and, in this build, falls back to wl_shm after saying so.
- * wl_pointer and wl_keyboard feed the ctrl package. The route is the
+ * wl_pointer and wl_keyboard feed the tiller package. The route is the
  * same one the tests drive with a synthetic stream. */
 
 #include "comp_slice2.h"
@@ -51,10 +51,10 @@ struct host {
     struct wl_seat *seat;
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
-    ctrl_queue queue;
-    ctrl_source source;
-    ctrl_seat seat_state;
-    ctrl_focus focus;
+    tiller_queue queue;
+    tiller_source source;
+    tiller_seat seat_state;
+    tiller_focus focus;
 };
 
 static void wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial)
@@ -182,9 +182,9 @@ static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *deco,
 
 static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { deco_configure };
 
-static int host_push(struct host *h, const ctrl_event *ev)
+static int host_push(struct host *h, const tiller_event *ev)
 {
-    if (ctrl_queue_push(&h->queue, ev) == 0) return 0;
+    if (tiller_queue_push(&h->queue, ev) == 0) return 0;
     if (!h->queue_warned) {
         h->queue_warned = 1;
         fprintf(stderr, "comp_host: input queue full\n");
@@ -192,35 +192,35 @@ static int host_push(struct host *h, const ctrl_event *ev)
     return -1;
 }
 
-static void host_deliver(const ctrl_target *t, const ctrl_event *ev, void *user)
+static void host_deliver(const tiller_target *t, const tiller_event *ev, void *user)
 {
     const char *how;
     (void)user;
-    if (ev->kind == CTRL_MOTION) return;
-    if (ev->kind == CTRL_FOCUS) how = ev->state == CTRL_ENTER ? "enter" : "leave";
-    else if (ev->kind == CTRL_AXIS) how = "scroll";
-    else how = ev->state == CTRL_PRESSED ? "press" : "release";
-    if (ev->kind == CTRL_KEY)
+    if (ev->kind == TILLER_MOTION) return;
+    if (ev->kind == TILLER_FOCUS) how = ev->state == TILLER_ENTER ? "enter" : "leave";
+    else if (ev->kind == TILLER_AXIS) how = "scroll";
+    else how = ev->state == TILLER_PRESSED ? "press" : "release";
+    if (ev->kind == TILLER_KEY)
         fprintf(stderr, "comp_host: key %s panel %d code %u mods %u\n",
                 how, t->id, ev->keycode, ev->mods);
-    else if (ev->kind == CTRL_BUTTON)
+    else if (ev->kind == TILLER_BUTTON)
         fprintf(stderr, "comp_host: button %s panel %d local %d,%d code %u\n",
                 how, t->id, ev->x, ev->y, ev->button);
-    else if (ev->kind == CTRL_AXIS)
+    else if (ev->kind == TILLER_AXIS)
         fprintf(stderr, "comp_host: axis %s panel %d local %d,%d axis %u value %d discrete %d\n",
                 how, t->id, ev->x, ev->y, ev->axis, ev->value, ev->discrete);
     else
         fprintf(stderr, "comp_host: focus %s panel %d\n", how, t->id);
 }
 
-static void host_route(struct host *h, const ctrl_event *ev)
+static void host_route(struct host *h, const tiller_event *ev)
 {
     comp_route(&h->view.scene, &h->focus, ev, host_deliver, h);
 }
 
 static void host_drain(struct host *h)
 {
-    ctrl_event ev;
+    tiller_event ev;
     if (!h->source.pull) return;
     while (h->source.pull(&h->source, &ev) == 1)
         host_route(h, &ev);
@@ -230,11 +230,11 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
                           struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
 {
     struct host *h = data;
-    ctrl_event ev;
+    tiller_event ev;
     (void)pointer;
     (void)surface;
     /* Pointer enter of the host window, not a panel focus. */
-    ctrl_seat_motion(&h->seat_state, &ev, wl_fixed_to_int(x), wl_fixed_to_int(y), serial);
+    tiller_seat_motion(&h->seat_state, &ev, wl_fixed_to_int(x), wl_fixed_to_int(y), serial);
     host_push(h, &ev);
 }
 
@@ -251,10 +251,10 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
                            wl_fixed_t x, wl_fixed_t y)
 {
     struct host *h = data;
-    ctrl_event ev;
+    tiller_event ev;
     (void)pointer;
     (void)time;
-    ctrl_seat_motion(&h->seat_state, &ev, wl_fixed_to_int(x), wl_fixed_to_int(y), 0);
+    tiller_seat_motion(&h->seat_state, &ev, wl_fixed_to_int(x), wl_fixed_to_int(y), 0);
     host_push(h, &ev);
 }
 
@@ -262,10 +262,10 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
                            uint32_t time, uint32_t button, uint32_t state)
 {
     struct host *h = data;
-    ctrl_event ev;
+    tiller_event ev;
     (void)pointer;
     (void)time;
-    ctrl_seat_button(&h->seat_state, &ev, button, state == WL_POINTER_BUTTON_STATE_PRESSED, serial);
+    tiller_seat_button(&h->seat_state, &ev, button, state == WL_POINTER_BUTTON_STATE_PRESSED, serial);
     host_push(h, &ev);
 }
 
@@ -273,7 +273,7 @@ static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time,
                          uint32_t axis, wl_fixed_t value)
 {
     struct host *h = data;
-    ctrl_event ev;
+    tiller_event ev;
     int discrete = 0;
     (void)pointer;
     (void)time;
@@ -282,7 +282,7 @@ static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time,
         discrete = h->disc[axis];
         h->disc_set[axis] = 0;
     }
-    ctrl_seat_axis(&h->seat_state, &ev, axis, (int)value, discrete, 0);
+    tiller_seat_axis(&h->seat_state, &ev, axis, (int)value, discrete, 0);
     if (host_push(h, &ev) == 0) h->axis_pushed = 1;
 }
 
@@ -316,7 +316,7 @@ static void pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32
     struct host *h = data;
     (void)pointer;
     if (axis >= 2) return;
-    if (h->axis_pushed && ctrl_queue_note_discrete(&h->queue, axis, (int)discrete)) return;
+    if (h->axis_pushed && tiller_queue_note_discrete(&h->queue, axis, (int)discrete)) return;
     h->disc[axis] = (int)discrete;
     h->disc_set[axis] = 1;
 }
@@ -364,7 +364,7 @@ static const struct wl_pointer_listener pointer_listener = {
 };
 
 /* The fd is an XKB keymap. This build does not compile it. The key
- * event already carries the evdev code, and ctrl_seat tracks modifiers
+ * event already carries the evdev code, and tiller_seat tracks modifiers
  * from those codes. The fd has to be closed or it leaks. */
 static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format,
                             int32_t fd, uint32_t size)
@@ -380,16 +380,16 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t se
                            struct wl_surface *surface, struct wl_array *keys)
 {
     struct host *h = data;
-    ctrl_event ev;
+    tiller_event ev;
     uint32_t *k;
     (void)keyboard;
     (void)surface;
-    ctrl_seat_lift(&h->seat_state);
+    tiller_seat_lift(&h->seat_state);
     if (keys) {
         wl_array_for_each(k, keys)
-            ctrl_seat_note(&h->seat_state, *k, 1);
+            tiller_seat_note(&h->seat_state, *k, 1);
     }
-    ctrl_seat_focus(&h->seat_state, &ev, 1, serial);
+    tiller_seat_focus(&h->seat_state, &ev, 1, serial);
     host_push(h, &ev);
 }
 
@@ -397,11 +397,11 @@ static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t se
                            struct wl_surface *surface)
 {
     struct host *h = data;
-    ctrl_event ev;
+    tiller_event ev;
     (void)keyboard;
     (void)surface;
-    ctrl_seat_lift(&h->seat_state);
-    ctrl_seat_focus(&h->seat_state, &ev, 0, serial);
+    tiller_seat_lift(&h->seat_state);
+    tiller_seat_focus(&h->seat_state, &ev, 0, serial);
     host_push(h, &ev);
 }
 
@@ -409,15 +409,15 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
                          uint32_t time, uint32_t key, uint32_t state)
 {
     struct host *h = data;
-    ctrl_event ev;
+    tiller_event ev;
     (void)keyboard;
     (void)time;
-    ctrl_seat_key(&h->seat_state, &ev, key, state == WL_KEYBOARD_KEY_STATE_PRESSED, serial);
+    tiller_seat_key(&h->seat_state, &ev, key, state == WL_KEYBOARD_KEY_STATE_PRESSED, serial);
     host_push(h, &ev);
 }
 
 /* mods_* are XKB modifier indices. This build does not compile the keymap,
- * so the mask stays the one ctrl_seat built from the evdev codes. */
+ * so the mask stays the one tiller_seat built from the evdev codes. */
 static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
                                uint32_t mods_depressed, uint32_t mods_latched,
                                uint32_t mods_locked, uint32_t group)
@@ -562,9 +562,9 @@ int main(int argc, char **argv)
     int i;
     memset(&h, 0, sizeof h);
     h.fd = -1;
-    ctrl_queue_init(&h.queue);
-    ctrl_source_queue(&h.source, &h.queue, "gnome-host");
-    ctrl_seat_init(&h.seat_state);
+    tiller_queue_init(&h.queue);
+    tiller_source_queue(&h.source, &h.queue, "gnome-host");
+    tiller_seat_init(&h.seat_state);
     for (i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) return usage();
         if (!strcmp(argv[i], "--dmabuf")) {

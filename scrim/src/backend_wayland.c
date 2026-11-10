@@ -3,7 +3,7 @@
  * A later build connects with wl_display_connect(NULL), one xdg-shell
  * toplevel, and wl_shm. Solomon runs that by hand as an ordinary window
  * of the GNOME session. It does not replace the session compositor.
- * See compositor/DESIGN.md. */
+ * See scrim/DESIGN.md. */
 
 #include "comp_backend.h"
 

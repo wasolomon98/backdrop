@@ -1,7 +1,7 @@
 #ifndef COMP_H
 #define COMP_H
 
-/* comp.h -- nested compositor core.
+/* comp.h -- scrim core.
  * Panels over a held backdrop, one damage rectangle, input to the focus.
  * No display is opened here. Buffers are ARGB8888. A borrowed buffer stays
  * valid until the caller replaces it or stops using the scene. The scene
@@ -68,7 +68,7 @@ int comp_composite(comp_scene *s, uint32_t *dst, int stride);
 
 /* *target receives the route (0 is the backdrop). BUTTON with code > 0
  * focuses the hit panel. KEY ignores x,y and reports the focus.
- * The walk is the ctrl package: the same hit, in local coordinates,
+ * The walk is the tiller package: the same hit, in local coordinates,
  * with focus enter and leave. See comp_route.h. */
 int comp_input(comp_scene *s, int kind, int x, int y, unsigned code, int *target);
 int comp_hit(const comp_scene *s, int x, int y);

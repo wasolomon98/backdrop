@@ -1,4 +1,8 @@
-# Nested compositor
+# Scrim
+
+Tiller is the input router (Grounds: control that cannot draw). Scrim is
+this nested compositor (Stage: layered over the backdrop). The registers
+are naming guidance, not binding law.
 
 Proprietary. Workstream owned by Pkin, approved by Solomon. This program is a
 client of whatever display is already running. It does not replace GNOME, and
@@ -15,7 +19,7 @@ Neither is linked in this slice, and no display is opened.
 ## What it is
 
 sigl and prims turn draw requests into span-based ARGB8888 buffers. Programs
-keep running on their own. The compositor holds one background layer (the
+keep running on their own. Scrim holds one background layer (the
 backdrop) and composites each client's frame into a panel above it. One input
 path delivers events to the focused panel. Presenting that frame, and receiving
 the host's input, is a backend. GNOME/Wayland-host, DRM/KMS, and X11 are each
@@ -25,7 +29,7 @@ one backend of the same core. Headless is the backend the tests use.
 programs (independent)
     |  ARGB spans, via sigl / prims
     v
-compositor core
+scrim
     panels, z-order, damage, composite, input routing
     |
     |  present(frame) / input events / buffer import
@@ -56,7 +60,7 @@ Backend-agnostic. It includes no Wayland, DRM, or X11 header.
   intersection as a horizontal span. A solid panel is `prims_span_fill_opaque`.
   A buffer panel is a span copy of its pixels. Both go through one X-macro
   switch (`COMP_BLITS`). Clipping is to the output and to the damage rect.
-- Input. The `ctrl` package walks the panel stack. `comp_input` is that
+- Input. The `tiller` package walks the panel stack. `comp_input` is that
   walk on the scene: motion hit-tests the topmost mapped panel and does not
   change focus; a button press focuses the hit, including the backdrop
   (id 0) when nothing is hit; a key goes to the focused panel. The same
@@ -68,7 +72,7 @@ Origin is the top left. Y grows down. Spans are half-open `[x0, x1)`.
 
 ## Backend interface
 
-`compositor/include/comp_backend.h`, C99. A backend is a small struct of
+`scrim/include/comp_backend.h`, C99. A backend is a small struct of
 function pointers plus the buffer it presents into:
 
 - `present` copies one finished frame to the host (or, headless, into a
@@ -102,12 +106,12 @@ client of the current session (`wl_display_connect(NULL)`), one xdg-shell
 toplevel, `wl_shm` buffers, XRGB8888. `--dmabuf` records the request and this
 build still uses `wl_shm`; the dma-buf source is `sigl/gpu/egl_gbm.c`, not
 linked here. Closing the window exits. Nothing in the test suite runs it.
-`wl_pointer` and `wl_keyboard` are pushed into the ctrl queue; see Input.
+`wl_pointer` and `wl_keyboard` are pushed into the tiller queue; see Input.
 
 Solomon runs it by hand, from a terminal inside the GNOME session:
 
 ```
-cd ~/code/backdrop/compositor
+cd ~/code/backdrop/scrim
 make host
 ./comp_host
 ```
@@ -115,7 +119,7 @@ make host
 `libwayland-dev` and `wayland-protocols` are required (xdg-shell and
 xdg-decoration). The window is 480 by 270. The first frame is the full
 scene plus the house grid. Later frames copy only the panel rectangle
-into the shm pool and damage that rectangle. Ctrl is not required. Close
+into the shm pool and damage that rectangle. No modifier is required. Close
 the window to stop. Do not start it from a unit, and do not point it at a
 different seat. GNOME keeps compositing every other window.
 
@@ -124,7 +128,7 @@ different seat. GNOME keeps compositing every other window.
 Same `present` and the same input structs. The backend opens a DRM device and
 a libinput seat on the garden box, a separate Debian machine. Not this
 machine, and not this slice. The seat side of that source is declared in
-`ctrl/include/ctrl_libinput.h` and returns `ENOTSUP`.
+`tiller/include/tiller_libinput.h` and returns `ENOTSUP`.
 
 ## The grid
 
@@ -217,11 +221,11 @@ drawn by us.
 
 ## Input
 
-`ctrl/` is its own package. The compositor calls it. A later control-routing
-program can replace that package; a panel still receives one `ctrl_event`,
-in its own coordinates, through the same deliver function. Nothing in `ctrl`
+`tiller/` is its own package. Scrim calls it. A later control-routing
+program can replace that package; a panel still receives one `tiller_event`,
+in its own coordinates, through the same deliver function. Nothing in `tiller`
 includes a Wayland, libinput, or DRM header. The header is the contract:
-`ctrl/include/ctrl.h`. Kinds are an X-macro, `CTRL_KINDS`, the same shape as
+`tiller/include/tiller.h`. Kinds are an X-macro, `TILLER_KINDS`, the same shape as
 `COMP_INPUTS`.
 
 Events are host-agnostic.
@@ -230,7 +234,7 @@ Events are host-agnostic.
   the source used. After the walk it is the panel's: origin at the panel's
   top left. Axis value is a signed 24.8 fixed point, 256 per surface pixel,
   the `wl_fixed_t` the host already has. `discrete` is the click count, or 0.
-- Key. The evdev keycode, press or release, and a modifier mask: Shift, Ctrl,
+- Key. The evdev keycode, press or release, and a modifier mask: Shift, Control,
   Alt, Logo. This slice tracks the mask from those eight keys. A repeat does
   not stick, and releasing one Shift leaves the other down. xkbcommon is not
   linked. The keymap file the host receives is closed and discarded.
@@ -244,20 +248,20 @@ A source is a pull function on a fixed queue. Two of them:
   pushes `wl_pointer` and `wl_keyboard` into the queue. The loop pulls it.
   The source is named `gnome-host`. The queue does not allocate. If it fills,
   the newest event is dropped and one line is printed.
-- The garden box, later. `ctrl_libinput.h` is the seat source. The function
+- The garden box, later. `tiller_libinput.h` is the seat source. The function
   returns -1 and `errno` is `ENOTSUP`. It does not open a device. libinput is
-  not included. That source will call the same `ctrl_seat` translators and
+  not included. That source will call the same `tiller_seat` translators and
   the same pull. It is written beside DRM/KMS, on the box, not on this machine.
 
-Routing walks the compositor's panels from the top down. `ctrl_dispatch`
-uses an index from `ctrl_order` and stops at the first hit. The index is
+Routing walks scrim's panels from the top down. `tiller_dispatch`
+uses an index from `tiller_order` and stops at the first hit. The index is
 rebuilt when the stack changes, not inside the walk. `comp_route` copies the
 scene's panels into stack arrays and sorts them on each call, because a
 panel may have moved. That is eight rectangles, and it does not allocate.
 The first mapped panel that contains the pointer takes the event, and the
 walk stops. Equal z: the higher id is nearer, as in the composite.
 Coordinates are then that panel's.
-A panel that holds nested buffers sets `nest` to `ctrl_nest` and `kids` to a
+A panel that holds nested buffers sets `nest` to `tiller_nest` and `kids` to a
 child stack in the panel's local coordinates. The hook runs the same walk.
 The test covers one level. Without the hook the panel keeps the event.
 If nothing is hit, the backdrop (id 0) receives it in output coordinates.
@@ -271,10 +275,10 @@ pointer, not to the focused panel. A key goes to the focused panel and is
 not hit-tested. `comp_input` is these rules on the scene, reporting the id.
 `comp_route` is the same call with the deliver function, so the host and a
 test see the local event. The scene's own panels are a flat stack in this
-slice. Nesting is on the `ctrl_target`.
+slice. Nesting is on the `tiller_target`.
 
 The route does not allocate per event. Targets, the order index, and the
-queue are caller storage. `make -C ctrl test` drives a synthetic stream
+queue are caller storage. `make -C tiller test` drives a synthetic stream
 (hit-testing, z-order, local coordinates, click-to-focus, keys, one nested
 level, the queue, the libinput stub) and prints the cost of one event
 across 64 panels. It does not open a display.
@@ -300,7 +304,7 @@ slice.
    Done in this run. PNGs: `comp-slice2-f0.png`, `comp-slice2-f3.png`.
 3. Wayland-host window. `make host`, `wl_shm`, undecorated xdg-shell, not
    run by the tests. Success: the binary links, and Solomon can run
-   `./comp_host` by hand. The seat is wired through the ctrl package; see
+   `./comp_host` by hand. The seat is wired through the tiller package; see
    Input.
 4. Several panels. Add, raise, and damage more than one client. Success: the
    tests cover overlap, clipping at the frame edge, and a damage rect that
@@ -316,7 +320,7 @@ slice.
 
 ## This run
 
-Slice 2, the host binary, and the ctrl package. `comp_backend_wayland_open`
+Slice 2, the host binary, and the tiller package. `comp_backend_wayland_open`
 is still the stub the tests call, so a test cannot open a socket.
 `comp_host` is the real client and is not executed here. The route tests
 are synthetic and open no display. No wlroots. No DRM. No live activation.
@@ -327,8 +331,8 @@ are synthetic and open no display. No wlroots. No DRM. No live activation.
 - Export the assembled frame as-is: dma-buf when the format and modifier
   match, `wl_shm` otherwise. Handoff cost is fences and, only on shm, a
   damaged-span copy.
-- Click-to-focus. The route is the ctrl package. Panels receive a
-  `ctrl_event` in local coordinates.
+- Click-to-focus. The route is the tiller package. Panels receive a
+  `tiller_event` in local coordinates.
 - The host window is undecorated and plain. Solomon may revise this.
 - The default grid is the s30 house grid: cell-20 marks in pixels, spacing
   30 at 960×540, scaled on the gcd ladder for other frames.

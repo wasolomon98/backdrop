@@ -1,4 +1,4 @@
-/* route.c -- the scene's panels through the ctrl package.
+/* route.c -- the scene's panels through the tiller package.
  * Headless. Does not open a display. The composite tests stay in test.c. */
 
 #include "comp_route.h"
@@ -31,7 +31,7 @@ static void expect(int cond, const char *msg)
     }
 }
 
-static void log_deliver(const ctrl_target *t, const ctrl_event *ev, void *user)
+static void log_deliver(const tiller_target *t, const tiller_event *ev, void *user)
 {
     log *L = user;
     if (L->n >= LOG_CAP) {
@@ -80,8 +80,8 @@ static void test_local(void)
     enum { W = 40, H = 30 };
     uint32_t bg[W * H];
     comp_scene s;
-    ctrl_event ev;
-    ctrl_focus focus;
+    tiller_event ev;
+    tiller_focus focus;
     log L;
     int id;
     memset(bg, 0, sizeof bg);
@@ -89,26 +89,26 @@ static void test_local(void)
     expect(comp_panel_add(&s, 10, 4, 12, 8, 1, 1, 0xFF3838D6u, 0) > 0, "panel");
     focus.id = s.focus;
     memset(&L, 0, sizeof L);
-    ctrl_event_button(&ev, 15, 7, 272, 1);
+    tiller_event_button(&ev, 15, 7, 272, 1);
     ev.serial = 3;
     id = comp_route(&s, &focus, &ev, log_deliver, &L);
     expect(id == focus.id && id == s.focus && id != COMP_ID_BACKDROP, "route focused the panel");
     expect(L.n == 3, "leave, enter, button");
-    expect(L.e[0].kind == CTRL_FOCUS && L.e[0].state == CTRL_LEAVE && L.e[0].id == 0, "leave backdrop");
-    expect(L.e[1].kind == CTRL_FOCUS && L.e[1].state == CTRL_ENTER && L.e[1].id == id, "enter panel");
+    expect(L.e[0].kind == TILLER_FOCUS && L.e[0].state == TILLER_LEAVE && L.e[0].id == 0, "leave backdrop");
+    expect(L.e[1].kind == TILLER_FOCUS && L.e[1].state == TILLER_ENTER && L.e[1].id == id, "enter panel");
     expect(L.e[1].x == 5 && L.e[1].y == 3, "enter local");
-    expect(L.e[2].kind == CTRL_BUTTON && L.e[2].x == 5 && L.e[2].y == 3, "button local");
+    expect(L.e[2].kind == TILLER_BUTTON && L.e[2].x == 5 && L.e[2].y == 3, "button local");
     memset(&L, 0, sizeof L);
-    ctrl_event_key(&ev, 30, 1, CTRL_MOD_SHIFT);
+    tiller_event_key(&ev, 30, 1, TILLER_MOD_SHIFT);
     expect(comp_route(&s, &focus, &ev, log_deliver, &L) == id, "key id");
-    expect(L.n == 1 && L.e[0].kind == CTRL_KEY && L.e[0].id == id, "key to the focused panel");
+    expect(L.n == 1 && L.e[0].kind == TILLER_KEY && L.e[0].id == id, "key to the focused panel");
     memset(&L, 0, sizeof L);
-    ctrl_event_axis(&ev, 11, 4, CTRL_AXIS_VERTICAL, 256, 1);
+    tiller_event_axis(&ev, 11, 4, TILLER_AXIS_VERTICAL, 256, 1);
     expect(comp_route(&s, &focus, &ev, log_deliver, &L) == id, "axis id");
-    expect(L.n == 1 && L.e[0].kind == CTRL_AXIS && L.e[0].x == 1 && L.e[0].y == 0, "axis local");
+    expect(L.n == 1 && L.e[0].kind == TILLER_AXIS && L.e[0].x == 1 && L.e[0].y == 0, "axis local");
     expect(focus.id == id, "axis left focus alone");
     memset(&L, 0, sizeof L);
-    ctrl_event_button(&ev, 0, 0, 272, 1);
+    tiller_event_button(&ev, 0, 0, 272, 1);
     expect(comp_route(&s, &focus, &ev, log_deliver, &L) == COMP_ID_BACKDROP, "backdrop route");
     expect(s.focus == COMP_ID_BACKDROP && focus.id == COMP_ID_BACKDROP, "scene focus followed");
     expect(comp_route(0, &focus, &ev, log_deliver, &L) < 0 && errno == EINVAL, "null scene");
