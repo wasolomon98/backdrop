@@ -42,6 +42,11 @@ static void paint_panel(uint32_t *px, int w, int h, int frame)
 
 int comp_slice2_open(comp_slice2 *g)
 {
+    return comp_slice2_open_grid(g, -1);
+}
+
+int comp_slice2_open_grid(comp_slice2 *g, int grid)
+{
     sigl_canvas *canvas;
     int stride, arm, y;
     if (!g) {
@@ -54,9 +59,15 @@ int comp_slice2_open(comp_slice2 *g)
     if (!canvas) return -1;
     scene_draw_frame(canvas, 0, 0, 120);
     stride = (int)(canvas->stride / sizeof(uint32_t));
-    arm = plus_arm(SLICE2_MINOR);
-    prims_grid_overlay_ex(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w, canvas->h,
-                          SLICE2_MINOR, SLICE2_MAJOR, 0xFF8F9195u, 0xFF5F6368u, arm, arm, 2, 2);
+    if (grid < 0) {
+        arm = plus_arm(SLICE2_MINOR);
+        prims_grid_overlay_ex(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w,
+                              canvas->h, SLICE2_MINOR, SLICE2_MAJOR, 0xFF8F9195u, 0xFF5F6368u,
+                              arm, arm, 2, 2);
+    } else {
+        prims_grid_ruler(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w, canvas->h,
+                         SLICE2_MINOR, grid ? 1 : 0, 0xFF5F6368u, 0xFF8F9195u);
+    }
     g->panel = (uint32_t *)calloc((size_t)COMP_SLICE2_PW * (size_t)COMP_SLICE2_PH, sizeof(uint32_t));
     g->present = (uint32_t *)calloc((size_t)COMP_SLICE2_W * (size_t)COMP_SLICE2_H, sizeof(uint32_t));
     if (!g->panel || !g->present) {

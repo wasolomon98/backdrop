@@ -187,6 +187,41 @@ static void test_slice2(void)
     comp_slice2_close(&g);
 }
 
+static void test_slice2b(void)
+{
+    comp_slice2 g, plain;
+    uint32_t *f0, *f3;
+    int i;
+    expect(comp_slice2_open_grid(&g, 0) == 0, "ruler open");
+    expect(g.scene.backdrop == g.canvas->pixels, "ruler backdrop is the canvas");
+    expect(at(g.canvas->pixels, g.scene.backdrop_stride, 0, 0) == 0xFF5F6368u, "large at the origin");
+    expect(at(g.canvas->pixels, g.scene.backdrop_stride, 15, 15) == 0xFF8F9195u, "small dot");
+    expect(at(g.canvas->pixels, g.scene.backdrop_stride, 14, 15) != 0xFF8F9195u, "dot is one pixel");
+    f0 = (uint32_t *)malloc((size_t)COMP_SLICE2_W * (size_t)COMP_SLICE2_H * sizeof(uint32_t));
+    f3 = (uint32_t *)malloc((size_t)COMP_SLICE2_W * (size_t)COMP_SLICE2_H * sizeof(uint32_t));
+    expect(f0 && f3, "ruler copies");
+    for (i = 0; i < COMP_SLICE2_FRAMES; ++i) {
+        expect(comp_slice2_step(&g) == 0, "ruler step");
+        printf("comp slice2b frame %d: %.1f us, painted %d\n", i, g.us, g.scene.painted);
+        if (i == 0 && f0) memcpy(f0, g.present, (size_t)COMP_SLICE2_W * COMP_SLICE2_H * sizeof(uint32_t));
+        if (i == COMP_SLICE2_FRAMES - 1 && f3)
+            memcpy(f3, g.present, (size_t)COMP_SLICE2_W * COMP_SLICE2_H * sizeof(uint32_t));
+    }
+    if (f0) png_force_opaque("/tmp/comp-slice2b-f0.png", f0, COMP_SLICE2_W, COMP_SLICE2_H);
+    if (f3) png_force_opaque("/tmp/comp-slice2b-f3.png", f3, COMP_SLICE2_W, COMP_SLICE2_H);
+    comp_slice2_close(&g);
+    expect(comp_slice2_open_grid(&plain, 1) == 0, "nosmall open");
+    expect(at(plain.canvas->pixels, plain.scene.backdrop_stride, 15, 15) != 0xFF8F9195u,
+           "smalls dropped");
+    expect(at(plain.canvas->pixels, plain.scene.backdrop_stride, 0, 0) == 0xFF5F6368u,
+           "large remains without smalls");
+    expect(comp_slice2_step(&plain) == 0, "nosmall frame");
+    png_force_opaque("/tmp/comp-slice2b-nosmall-f0.png", plain.present, COMP_SLICE2_W, COMP_SLICE2_H);
+    comp_slice2_close(&plain);
+    free(f0);
+    free(f3);
+}
+
 int main(void)
 {
     test_slice1();
@@ -194,6 +229,7 @@ int main(void)
     test_damage_and_clip();
     test_input();
     test_slice2();
+    test_slice2b();
     if (fails) {
         fprintf(stderr, "comp: %d failed\n", fails);
         return 1;
