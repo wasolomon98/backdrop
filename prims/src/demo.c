@@ -242,9 +242,68 @@ static int write_ruler(void)
     return rc != 0;
 }
 
+static void fill_paper(uint32_t *px, int w, int h)
+{
+    int y;
+    for (y = 0; y < h; ++y)
+        prims_span_fill_opaque(px + (size_t)y * (size_t)w, 0, w, 0xFFFAFAFAu);
+}
+
+static int write_house(void)
+{
+    const int w = 1920, h = 1080, cell = 40;
+    const int sw = 640, sh = 360, scell = 40;
+    uint32_t *px = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    uint32_t *strip;
+    double samples[5];
+    int i, a, b, rc, panel;
+    static const int cov[3] = {41, 56, 66};
+    if (!px) return 1;
+    for (i = 0; i < 5; ++i) {
+        double t0 = now_s();
+        fill_paper(px, w, h);
+        prims_grid_ruler_cov(px, w, w, h, 0, 0, w, h, cell, 0, 0xFF969698u, 66, 56, 41);
+        samples[i] = (now_s() - t0) * 1e6;
+    }
+    for (a = 0; a < 5; ++a)
+        for (b = a + 1; b < 5; ++b)
+            if (samples[b] < samples[a]) {
+                double s = samples[a];
+                samples[a] = samples[b];
+                samples[b] = s;
+            }
+    rc = prims_write_png("/tmp/prims-grid-house-1080.png", px, w, h);
+    free(px);
+    if (rc != 0) {
+        fprintf(stderr, "prims-demo: png write failed\n");
+        return 1;
+    }
+    printf("prims-demo: /tmp/prims-grid-house-1080.png cell %d paper #FAFAFA "
+           "ink #969698 cov %d/%d/%d median %.1f us\n",
+           cell, 66, 56, 41, samples[2]);
+    strip = (uint32_t *)malloc((size_t)sw * 3u * (size_t)sh * sizeof(uint32_t));
+    if (!strip) return 1;
+    for (panel = 0; panel < 3; ++panel) {
+        int x;
+        for (x = 0; x < sw * sh; ++x) {
+            int row = x / sw;
+            int col = x % sw;
+            strip[(size_t)row * (size_t)(sw * 3) + (size_t)(panel * sw + col)] = 0xFFFAFAFAu;
+        }
+        prims_grid_ruler_cov(strip, sw * 3, sw * 3, sh, panel * sw, 0, sw, sh, scell, 0,
+                             0xFF969698u, cov[panel], cov[panel], cov[panel]);
+    }
+    rc = prims_write_png("/tmp/prims-grid-house-strip.png", strip, sw * 3, sh);
+    free(strip);
+    if (rc != 0) fprintf(stderr, "prims-demo: strip write failed\n");
+    else printf("prims-demo: /tmp/prims-grid-house-strip.png alphas 0.16 | 0.22 | 0.26\n");
+    return rc != 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--white") == 0) return white_grids();
     if (argc > 1 && strcmp(argv[1], "--ruler") == 0) return write_ruler();
+    if (argc > 1 && strcmp(argv[1], "--house") == 0) return write_house();
     return dark_demo();
 }

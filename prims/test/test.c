@@ -337,6 +337,18 @@ static void test_ruler(void)
            "far edge sits on the last pixel");
     expect(px[4 * 60 + 59] == 0xFF5F6368u && px[5 * 60 + 59] == 0xFFFFFFFFu,
            "edge arm goes inward");
+    expect(prims_ruler_gap_ok(10) && prims_ruler_gap_ok(40), "finer cells keep the gap");
+    {
+        uint32_t one = 0xFFFAFAFAu;
+        uint32_t house[30 * 30];
+        int n;
+        prims_span_fill_blend(&one, 0, 1, 0xFF969698u, 66);
+        for (n = 0; n < 30 * 30; ++n) house[n] = 0xFFFAFAFAu;
+        prims_grid_ruler_cov(house, 30, 30, 30, 0, 0, 30, 30, 15, 0, 0xFF969698u, 66, 56, 41);
+        expect(house[0] == one, "large mark is the construction blend");
+        expect(house[0] != 0xFF5F6368u && house[0] != 0xFF969698u, "not the opaque inks");
+        expect(((house[15] >> 16) & 255) > ((house[0] >> 16) & 255), "small coverage is lighter");
+    }
 }
 
 static void test_png(void)

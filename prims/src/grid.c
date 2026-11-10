@@ -521,7 +521,7 @@ int prims_ruler_gap_ok(int cell)
 
 static void ruler_mark_row(uint32_t *row, int canvas_w, int box0, int box1,
                            int rel, int cx, int cy, int wlim, int hlim,
-                           int arm, int stroke, int dot, uint32_t ink)
+                           int arm, int stroke, int dot, uint32_t ink, unsigned cov)
 {
     int ya, yb, d;
     thick_span(cy, stroke, hlim, &ya, &yb);
@@ -529,23 +529,23 @@ static void ruler_mark_row(uint32_t *row, int canvas_w, int box0, int box1,
         int xa, xb;
         if (rel < ya || rel >= yb) return;
         thick_span(cx, stroke, wlim, &xa, &xb);
-        run(row, canvas_w, box0, box1, box0 + xa, box0 + xb, ink, 255u);
+        run(row, canvas_w, box0, box1, box0 + xa, box0 + xb, ink, cov);
         return;
     }
     d = rel - cy;
     if (d < 0) d = -d;
     if (rel >= ya && rel < yb)
-        run(row, canvas_w, box0, box1, box0 + cx - arm, box0 + cx + arm + 1, ink, 255u);
+        run(row, canvas_w, box0, box1, box0 + cx - arm, box0 + cx + arm + 1, ink, cov);
     else if (d > 0 && d <= arm) {
         int xa, xb;
         thick_span(cx, stroke, wlim, &xa, &xb);
-        run(row, canvas_w, box0, box1, box0 + xa, box0 + xb, ink, 255u);
+        run(row, canvas_w, box0, box1, box0 + xa, box0 + xb, ink, cov);
     }
 }
 
 static void ruler_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
                        int x, int y, int w, int h, int cell, int drop_small,
-                       uint32_t strong, uint32_t weak)
+                       uint32_t ink, int large_cov, int medium_cov, int small_cov)
 {
     int py, nx, ny, stroke, max_arm;
     int y1 = y + h;
@@ -583,27 +583,44 @@ static void ruler_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
             if (raw > h || cy < 0 || cy >= h) continue;
             for (i = 0; i <= nx; ++i) {
                 int rank = prims_ruler_rank(i, j);
-                int arm, dot, cx;
-                uint32_t ink;
+                int arm, dot, cx, cov;
                 if (drop_small && rank == PRIMS_RULER_SMALL) continue;
                 arm = prims_ruler_arm(cell, rank);
                 dot = prims_ruler_dot(cell, rank);
                 cx = lattice_draw(i, cell, w);
-                ink = rank == PRIMS_RULER_SMALL ? weak : strong;
+                cov = rank == PRIMS_RULER_SMALL ? small_cov
+                    : rank == PRIMS_RULER_MEDIUM ? medium_cov : large_cov;
                 ruler_mark_row(row, canvas_w, x, x1, rel, cx, cy, w, h,
-                               arm, stroke, dot, ink);
+                               arm, stroke, dot, ink, (unsigned)cov);
             }
         }
     }
+}
+
+void prims_grid_ruler_cov(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                          int x, int y, int w, int h, int cell, int drop_small,
+                          uint32_t ink, int large_cov, int medium_cov, int small_cov)
+{
+    if (!px || w < 1 || h < 1 || stride < 1 || canvas_w < 1 || canvas_h < 1) return;
+    if (cell < 1) return;
+    if (large_cov < 0) large_cov = 0;
+    if (medium_cov < 0) medium_cov = 0;
+    if (small_cov < 0) small_cov = 0;
+    ruler_rows(px, stride, canvas_w, canvas_h, x, y, w, h, cell, drop_small, ink,
+               large_cov, medium_cov, small_cov);
 }
 
 void prims_grid_ruler(uint32_t *px, int stride, int canvas_w, int canvas_h,
                       int x, int y, int w, int h, int cell, int drop_small,
                       uint32_t strong, uint32_t weak)
 {
-    if (!px || w < 1 || h < 1 || stride < 1 || canvas_w < 1 || canvas_h < 1) return;
-    if (cell < 1) return;
-    ruler_rows(px, stride, canvas_w, canvas_h, x, y, w, h, cell, drop_small, strong, weak);
+    /* Two opaque inks: smalls use weak, the crosses use strong. The cov
+     * path takes one ink, so paint smalls and crosses as two passes. */
+    prims_grid_ruler_cov(px, stride, canvas_w, canvas_h, x, y, w, h, cell, 1,
+                         strong, 255, 255, 0);
+    if (!drop_small)
+        prims_grid_ruler_cov(px, stride, canvas_w, canvas_h, x, y, w, h, cell, 0,
+                             weak, 0, 0, 255);
 }
 
 void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,

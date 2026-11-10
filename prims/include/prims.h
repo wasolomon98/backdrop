@@ -222,6 +222,12 @@ int prims_ruler_gap_ok(int cell);
 void prims_grid_ruler(uint32_t *px, int stride, int canvas_w, int canvas_h,
                       int x, int y, int w, int h, int cell, int drop_small,
                       uint32_t strong, uint32_t weak);
+/* Same geometry. Coverage is 0..255 per rank and blends through the span
+ * engine, so a low coverage stays faint on whatever is already in the buffer.
+ * 255 is the opaque ruler. */
+void prims_grid_ruler_cov(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                          int x, int y, int w, int h, int cell, int drop_small,
+                          uint32_t ink, int large_cov, int medium_cov, int small_cov);
 
 /* Default no-op unless PRIMS_GRID is set to a non-zero cell target. */
 void prims_hook(uint32_t *px, int w, int h, int stride);
