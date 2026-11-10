@@ -64,6 +64,11 @@ int comp_slice2_open_grid(comp_slice2 *g, int grid)
         prims_grid_overlay_ex(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w,
                               canvas->h, SLICE2_MINOR, SLICE2_MAJOR, 0xFF8F9195u, 0xFF5F6368u,
                               arm, arm, 2, 2);
+    } else if (grid == 2) {
+        /* One rung finer than 15. Ink and coverages are the construction
+         * lines: #969698 at 0.26 / 0.22 / 0.16. */
+        prims_grid_ruler_cov(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w,
+                             canvas->h, 10, 0, 0xFF969698u, 66, 56, 41);
     } else {
         prims_grid_ruler(canvas->pixels, stride, canvas->w, canvas->h, 0, 0, canvas->w, canvas->h,
                          SLICE2_MINOR, grid ? 1 : 0, 0xFF5F6368u, 0xFF8F9195u);

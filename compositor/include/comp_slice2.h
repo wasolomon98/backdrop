@@ -28,8 +28,8 @@ typedef struct comp_slice2 {
 } comp_slice2;
 
 int comp_slice2_open(comp_slice2 *g);
-/* grid: -1 the previous arm-clamped overlay, 0 the ruler, 1 the ruler
- * with small marks omitted. */
+/* grid: -1 the arm-clamped overlay, 0 the opaque ruler, 1 that ruler
+ * without small marks, 2 the house construction blend at cell 10. */
 int comp_slice2_open_grid(comp_slice2 *g, int grid);
 int comp_slice2_step(comp_slice2 *g);
 void comp_slice2_close(comp_slice2 *g);

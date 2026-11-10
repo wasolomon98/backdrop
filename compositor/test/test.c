@@ -187,6 +187,23 @@ static void test_slice2(void)
     comp_slice2_close(&g);
 }
 
+static void test_slice2c(void)
+{
+    comp_slice2 g;
+    uint32_t paper = 0x00FAFAFAu;
+    uint32_t large;
+    expect(comp_slice2_open_grid(&g, 2) == 0, "house grid open");
+    prims_span_fill_blend(&paper, 0, 1, 0xFF969698u, 66);
+    large = paper;
+    expect(at(g.canvas->pixels, g.scene.backdrop_stride, 0, 0) == large,
+           "origin is the faint construction blend");
+    expect(at(g.canvas->pixels, g.scene.backdrop_stride, 0, 0) != 0xFF5F6368u, "not fg_dim");
+    expect(comp_slice2_step(&g) == 0, "house frame");
+    printf("comp slice2c frame 0: %.1f us, painted %d\n", g.us, g.scene.painted);
+    png_force_opaque("/tmp/comp-slice2c-f0.png", g.present, COMP_SLICE2_W, COMP_SLICE2_H);
+    comp_slice2_close(&g);
+}
+
 static void test_slice2b(void)
 {
     comp_slice2 g, plain;
@@ -230,6 +247,7 @@ int main(void)
     test_input();
     test_slice2();
     test_slice2b();
+    test_slice2c();
     if (fails) {
         fprintf(stderr, "comp: %d failed\n", fails);
         return 1;
