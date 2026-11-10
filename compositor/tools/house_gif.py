@@ -4,7 +4,7 @@
 The palette is 256 colours, nearest-colour, no dither. The house paper and
 the three construction-grid blends are reserved entries, so an exact
 #FAFAFA / #E0E0E0 / #E4E4E4 / #E9E9EA pixel stays that colour. GIF delay is
-3 centiseconds (33.3 fps). Usage: house_gif.py <raw> <gif>
+3 centiseconds (33.3 fps). Usage: house_gif.py <raw> <gif> [cell]
 """
 
 import sys
@@ -76,8 +76,8 @@ def force_reserved(im, q):
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: house_gif.py <raw> <gif>")
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("usage: house_gif.py <raw> <gif> [cell]")
     with open(sys.argv[1], "rb") as f:
         w, h, n = read_header(f)
         data_at = f.tell()
@@ -114,10 +114,11 @@ def main():
         disposal=1,
         optimize=False,
     )
-    check(sys.argv[2], w, h, n, pal)
+    cell = int(sys.argv[3]) if len(sys.argv) == 4 else (20 if w >= 960 else 10)
+    check(sys.argv[2], w, h, n, pal, cell)
 
 
-def check(path, w, h, n, pal):
+def check(path, w, h, n, pal, cell):
     g = Image.open(path)
     delays = []
     grays = {c: 0 for c in RESERVED[:4]}
@@ -127,7 +128,6 @@ def check(path, w, h, n, pal):
         rgb = g.convert("RGB")
         if i == 0 or i == n // 2:
             px = rgb.load()
-            cell = 20 if w >= 960 else 10
             samples = {
                 "large": px[0, 0],
                 "paper": px[cell // 2, cell // 2],
