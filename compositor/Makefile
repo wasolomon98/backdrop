@@ -8,7 +8,7 @@ SIGL_A  ?= $(SIGL)/libsigl.a
 SRC = src/comp.c src/backend_headless.c src/backend_wayland.c src/slice1.c src/slice2.c
 DRAW = ../scene.c ../prims/src/prims.c ../prims/src/grid.c ../prims/src/png.c
 
-.PHONY: test sanitize host clean
+.PHONY: test sanitize host clean house-gif
 
 test: test_comp
 	./test_comp
@@ -44,5 +44,12 @@ comp_host: src/host.c $(PROTO) $(SRC) $(DRAW) $(SIGL_A)
 	  -Iinclude -I../prims/include -I$(SIGL)/include -I.. -Igen \
 	  -o $@ src/host.c $(PROTO) $(SRC) $(DRAW) $(SIGL_A) -lm -lz -lwayland-client
 
+# Raw frames, then a 256-colour GIF with the house grays reserved. Not part of test.
+HOUSE_DRAW = src/comp.c ../scene.c ../prims/src/prims.c ../prims/src/grid.c
+house-gif: tools/house_gif
+
+tools/house_gif: tools/house_gif.c $(HOUSE_DRAW) $(SIGL_A)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tools/house_gif.c $(HOUSE_DRAW) $(SIGL_A) -lm
+
 clean:
-	rm -f test_comp test_comp_san comp_host
+	rm -f test_comp test_comp_san comp_host tools/house_gif
