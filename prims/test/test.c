@@ -349,6 +349,29 @@ static void test_ruler(void)
         expect(house[0] != 0xFF5F6368u && house[0] != 0xFF969698u, "not the opaque inks");
         expect(((house[15] >> 16) & 255) > ((house[0] >> 16) & 255), "small coverage is lighter");
     }
+    expect(prims_ruler_stroke(20) == 1, "20 px stroke");
+    expect(prims_ruler_arm(20, PRIMS_RULER_LARGE) == 6, "20 px large arm");
+    expect(prims_ruler_arm(20, PRIMS_RULER_MEDIUM) == 5, "20 px medium arm");
+    expect(prims_ruler_arm(20, PRIMS_RULER_SMALL) == 3, "20 px small arm");
+    expect(prims_ruler_dot(20, PRIMS_RULER_SMALL) == 0, "20 px smalls stay crosses");
+    expect(prims_ruler_gap_ok_spaced(30, 20) && prims_ruler_gap_ok_spaced(60, 20),
+           "fixed marks keep the gap at a wider spacing");
+    {
+        uint32_t fit[90 * 90], wide[90 * 90];
+        int n, y, x;
+        for (n = 0; n < 90 * 90; ++n) fit[n] = wide[n] = 0xFFFAFAFAu;
+        prims_grid_ruler_spaced(fit, 90, 90, 90, 0, 0, 90, 90, 20, 20, 0, 0xFF969698u, 66, 56, 41);
+        prims_grid_ruler_spaced(wide, 90, 90, 90, 0, 0, 90, 90, 30, 20, 0, 0xFF969698u, 66, 56, 41);
+        for (y = 0; y <= 6; ++y)
+            for (x = 0; x <= 6; ++x)
+                expect(wide[y * 90 + x] == fit[y * 90 + x], "spacing keeps the reference mark");
+        expect(wide[6] != 0xFFFAFAFAu && wide[7] == 0xFFFAFAFAu, "large arm stays 6");
+        expect(wide[7 * 90] == 0xFFFAFAFAu, "large stem stays 6");
+        expect(wide[30] != wide[0] && wide[30] != 0xFFFAFAFAu, "small sits on the wider lattice");
+        expect(wide[27] == wide[30] && wide[26] == 0xFFFAFAFAu, "small arm stays 3");
+        expect(wide[60] != wide[30] && wide[65] == wide[60] && wide[66] == 0xFFFAFAFAu,
+               "medium arm stays 5");
+    }
 }
 
 static void test_png(void)
