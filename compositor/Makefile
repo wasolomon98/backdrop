@@ -3,17 +3,24 @@
 CC      ?= gcc
 CFLAGS  ?= -std=c99 -pedantic -Wall -Wextra -Werror=implicit-function-declaration -O2 -D_POSIX_C_SOURCE=200809L
 SIGL    ?= ../../sigl
-CPPFLAGS += -Iinclude -I../prims/include -I$(SIGL)/include -I..
+CPPFLAGS += -Iinclude -I../prims/include -I../ctrl/include -I$(SIGL)/include -I..
 SIGL_A  ?= $(SIGL)/libsigl.a
-SRC = src/comp.c src/backend_headless.c src/backend_wayland.c src/slice1.c src/slice2.c
+SRC = src/comp.c src/backend_headless.c src/backend_wayland.c src/slice1.c src/slice2.c ../ctrl/src/ctrl.c
 DRAW = ../scene.c ../prims/src/prims.c ../prims/src/grid.c ../prims/src/png.c
 
 .PHONY: test sanitize host clean house-gif
 
-test: test_comp
+test: test_route test_comp
+	./test_route
 	./test_comp
 
-test_comp: test/test.c $(SRC) $(DRAW) include/comp.h include/comp_slice2.h $(SIGL_A)
+test_route: test/route.c src/comp.c ../ctrl/src/ctrl.c ../prims/src/prims.c ../prims/src/grid.c \
+	include/comp.h include/comp_route.h ../ctrl/include/ctrl.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ test/route.c src/comp.c ../ctrl/src/ctrl.c \
+	  ../prims/src/prims.c ../prims/src/grid.c -lm
+
+test_comp: test/test.c $(SRC) $(DRAW) include/comp.h include/comp_route.h include/comp_slice2.h \
+	../ctrl/include/ctrl.h $(SIGL_A)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ test/test.c $(SRC) $(DRAW) $(SIGL_A) -lm -lz
 
 $(SIGL_A):
@@ -45,11 +52,11 @@ comp_host: src/host.c $(PROTO) $(SRC) $(DRAW) $(SIGL_A)
 	  -o $@ src/host.c $(PROTO) $(SRC) $(DRAW) $(SIGL_A) -lm -lz -lwayland-client
 
 # Raw frames, then a 256-colour GIF with the house grays reserved. Not part of test.
-HOUSE_DRAW = src/comp.c ../scene.c ../prims/src/prims.c ../prims/src/grid.c
+HOUSE_DRAW = src/comp.c ../ctrl/src/ctrl.c ../scene.c ../prims/src/prims.c ../prims/src/grid.c
 house-gif: tools/house_gif
 
 tools/house_gif: tools/house_gif.c $(HOUSE_DRAW) $(SIGL_A)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tools/house_gif.c $(HOUSE_DRAW) $(SIGL_A) -lm
 
 clean:
-	rm -f test_comp test_comp_san comp_host tools/house_gif
+	rm -f test_comp test_comp_san test_route comp_host tools/house_gif

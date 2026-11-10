@@ -2,9 +2,12 @@
  * Built only by `make host`. Not linked into the tests, and this file is
  * not run by them. One ordinary window. It does not replace GNOME.
  * wl_shm is the present path. --dmabuf asks for the sigl_gpu dma-buf export
- * and, in this build, falls back to wl_shm after saying so. */
+ * and, in this build, falls back to wl_shm after saying so.
+ * wl_pointer and wl_keyboard feed the ctrl package. The route is the
+ * same one the tests drive with a synthetic stream. */
 
 #include "comp_slice2.h"
+#include "comp_route.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -14,6 +17,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <wayland-version.h>
 
 #include "xdg-decoration-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -39,7 +43,18 @@ struct host {
     int closed;
     int frame_pending;
     int dmabuf;
+    int queue_warned;
+    int axis_pushed;
+    int disc[2];
+    int disc_set[2];
     comp_slice2 view;
+    struct wl_seat *seat;
+    struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
+    ctrl_queue queue;
+    ctrl_source source;
+    ctrl_seat seat_state;
+    ctrl_focus focus;
 };
 
 static void wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial)
@@ -167,6 +182,304 @@ static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *deco,
 
 static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { deco_configure };
 
+static int host_push(struct host *h, const ctrl_event *ev)
+{
+    if (ctrl_queue_push(&h->queue, ev) == 0) return 0;
+    if (!h->queue_warned) {
+        h->queue_warned = 1;
+        fprintf(stderr, "comp_host: input queue full\n");
+    }
+    return -1;
+}
+
+static void host_deliver(const ctrl_target *t, const ctrl_event *ev, void *user)
+{
+    const char *how;
+    (void)user;
+    if (ev->kind == CTRL_MOTION) return;
+    if (ev->kind == CTRL_FOCUS) how = ev->state == CTRL_ENTER ? "enter" : "leave";
+    else if (ev->kind == CTRL_AXIS) how = "scroll";
+    else how = ev->state == CTRL_PRESSED ? "press" : "release";
+    if (ev->kind == CTRL_KEY)
+        fprintf(stderr, "comp_host: key %s panel %d code %u mods %u\n",
+                how, t->id, ev->keycode, ev->mods);
+    else if (ev->kind == CTRL_BUTTON)
+        fprintf(stderr, "comp_host: button %s panel %d local %d,%d code %u\n",
+                how, t->id, ev->x, ev->y, ev->button);
+    else if (ev->kind == CTRL_AXIS)
+        fprintf(stderr, "comp_host: axis %s panel %d local %d,%d axis %u value %d discrete %d\n",
+                how, t->id, ev->x, ev->y, ev->axis, ev->value, ev->discrete);
+    else
+        fprintf(stderr, "comp_host: focus %s panel %d\n", how, t->id);
+}
+
+static void host_route(struct host *h, const ctrl_event *ev)
+{
+    comp_route(&h->view.scene, &h->focus, ev, host_deliver, h);
+}
+
+static void host_drain(struct host *h)
+{
+    ctrl_event ev;
+    if (!h->source.pull) return;
+    while (h->source.pull(&h->source, &ev) == 1)
+        host_route(h, &ev);
+}
+
+static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
+                          struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+{
+    struct host *h = data;
+    ctrl_event ev;
+    (void)pointer;
+    (void)surface;
+    /* Pointer enter of the host window, not a panel focus. */
+    ctrl_seat_motion(&h->seat_state, &ev, wl_fixed_to_int(x), wl_fixed_to_int(y), serial);
+    host_push(h, &ev);
+}
+
+static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
+                          struct wl_surface *surface)
+{
+    (void)data;
+    (void)pointer;
+    (void)serial;
+    (void)surface;
+}
+
+static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
+                           wl_fixed_t x, wl_fixed_t y)
+{
+    struct host *h = data;
+    ctrl_event ev;
+    (void)pointer;
+    (void)time;
+    ctrl_seat_motion(&h->seat_state, &ev, wl_fixed_to_int(x), wl_fixed_to_int(y), 0);
+    host_push(h, &ev);
+}
+
+static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial,
+                           uint32_t time, uint32_t button, uint32_t state)
+{
+    struct host *h = data;
+    ctrl_event ev;
+    (void)pointer;
+    (void)time;
+    ctrl_seat_button(&h->seat_state, &ev, button, state == WL_POINTER_BUTTON_STATE_PRESSED, serial);
+    host_push(h, &ev);
+}
+
+static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time,
+                         uint32_t axis, wl_fixed_t value)
+{
+    struct host *h = data;
+    ctrl_event ev;
+    int discrete = 0;
+    (void)pointer;
+    (void)time;
+    h->axis_pushed = 0;
+    if (axis < 2 && h->disc_set[axis]) {
+        discrete = h->disc[axis];
+        h->disc_set[axis] = 0;
+    }
+    ctrl_seat_axis(&h->seat_state, &ev, axis, (int)value, discrete, 0);
+    if (host_push(h, &ev) == 0) h->axis_pushed = 1;
+}
+
+static void pointer_frame(void *data, struct wl_pointer *pointer)
+{
+    struct host *h = data;
+    (void)pointer;
+    h->disc_set[0] = 0;
+    h->disc_set[1] = 0;
+    h->axis_pushed = 0;
+}
+
+static void pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t axis_source)
+{
+    (void)data;
+    (void)pointer;
+    (void)axis_source;
+}
+
+static void pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis)
+{
+    (void)data;
+    (void)pointer;
+    (void)time;
+    (void)axis;
+}
+
+static void pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis,
+                                  int32_t discrete)
+{
+    struct host *h = data;
+    (void)pointer;
+    if (axis >= 2) return;
+    if (h->axis_pushed && ctrl_queue_note_discrete(&h->queue, axis, (int)discrete)) return;
+    h->disc[axis] = (int)discrete;
+    h->disc_set[axis] = 1;
+}
+
+#if WAYLAND_VERSION_MAJOR > 1 || WAYLAND_VERSION_MINOR >= 21
+static void pointer_axis_value120(void *data, struct wl_pointer *pointer, uint32_t axis,
+                                  int32_t value120)
+{
+    (void)data;
+    (void)pointer;
+    (void)axis;
+    (void)value120;
+}
+#endif
+
+#if WAYLAND_VERSION_MAJOR > 1 || WAYLAND_VERSION_MINOR >= 22
+static void pointer_axis_direction(void *data, struct wl_pointer *pointer, uint32_t axis,
+                                   uint32_t direction)
+{
+    (void)data;
+    (void)pointer;
+    (void)axis;
+    (void)direction;
+}
+#endif
+
+/* Bound at seat version 7 or lower, so the v8/v9 axis events are not sent.
+ * The slots are filled when this libwayland's header has them. */
+static const struct wl_pointer_listener pointer_listener = {
+    pointer_enter,
+    pointer_leave,
+    pointer_motion,
+    pointer_button,
+    pointer_axis,
+    pointer_frame,
+    pointer_axis_source,
+    pointer_axis_stop,
+    pointer_axis_discrete,
+#if WAYLAND_VERSION_MAJOR > 1 || WAYLAND_VERSION_MINOR >= 21
+    pointer_axis_value120,
+#endif
+#if WAYLAND_VERSION_MAJOR > 1 || WAYLAND_VERSION_MINOR >= 22
+    pointer_axis_direction,
+#endif
+};
+
+/* The fd is an XKB keymap. This build does not compile it. The key
+ * event already carries the evdev code, and ctrl_seat tracks modifiers
+ * from those codes. The fd has to be closed or it leaks. */
+static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format,
+                            int32_t fd, uint32_t size)
+{
+    (void)data;
+    (void)keyboard;
+    (void)format;
+    (void)size;
+    if (fd >= 0) close(fd);
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                           struct wl_surface *surface, struct wl_array *keys)
+{
+    struct host *h = data;
+    ctrl_event ev;
+    uint32_t *k;
+    (void)keyboard;
+    (void)surface;
+    ctrl_seat_lift(&h->seat_state);
+    if (keys) {
+        wl_array_for_each(k, keys)
+            ctrl_seat_note(&h->seat_state, *k, 1);
+    }
+    ctrl_seat_focus(&h->seat_state, &ev, 1, serial);
+    host_push(h, &ev);
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                           struct wl_surface *surface)
+{
+    struct host *h = data;
+    ctrl_event ev;
+    (void)keyboard;
+    (void)surface;
+    ctrl_seat_lift(&h->seat_state);
+    ctrl_seat_focus(&h->seat_state, &ev, 0, serial);
+    host_push(h, &ev);
+}
+
+static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                         uint32_t time, uint32_t key, uint32_t state)
+{
+    struct host *h = data;
+    ctrl_event ev;
+    (void)keyboard;
+    (void)time;
+    ctrl_seat_key(&h->seat_state, &ev, key, state == WL_KEYBOARD_KEY_STATE_PRESSED, serial);
+    host_push(h, &ev);
+}
+
+/* mods_* are XKB modifier indices. This build does not compile the keymap,
+ * so the mask stays the one ctrl_seat built from the evdev codes. */
+static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                               uint32_t mods_depressed, uint32_t mods_latched,
+                               uint32_t mods_locked, uint32_t group)
+{
+    (void)data;
+    (void)keyboard;
+    (void)serial;
+    (void)mods_depressed;
+    (void)mods_latched;
+    (void)mods_locked;
+    (void)group;
+}
+
+static void keyboard_repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
+{
+    (void)data;
+    (void)keyboard;
+    (void)rate;
+    (void)delay;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    keyboard_keymap,
+    keyboard_enter,
+    keyboard_leave,
+    keyboard_key,
+    keyboard_modifiers,
+    keyboard_repeat
+};
+
+static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
+{
+    struct host *h = data;
+    if (caps & WL_SEAT_CAPABILITY_POINTER) {
+        if (!h->pointer) {
+            h->pointer = wl_seat_get_pointer(seat);
+            if (h->pointer) wl_pointer_add_listener(h->pointer, &pointer_listener, h);
+        }
+    } else if (h->pointer) {
+        wl_pointer_destroy(h->pointer);
+        h->pointer = 0;
+    }
+    if (caps & WL_SEAT_CAPABILITY_KEYBOARD) {
+        if (!h->keyboard) {
+            h->keyboard = wl_seat_get_keyboard(seat);
+            if (h->keyboard) wl_keyboard_add_listener(h->keyboard, &keyboard_listener, h);
+        }
+    } else if (h->keyboard) {
+        wl_keyboard_destroy(h->keyboard);
+        h->keyboard = 0;
+    }
+}
+
+static void seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+    (void)data;
+    (void)seat;
+    (void)name;
+}
+
+static const struct wl_seat_listener seat_listener = { seat_capabilities, seat_name };
+
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
                             const char *interface, uint32_t version)
 {
@@ -180,6 +493,13 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         h->wm = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0 && version >= 1)
         h->deco_mgr = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
+    else if (!h->seat && strcmp(interface, wl_seat_interface.name) == 0 && version >= 1) {
+        /* 7 is the newest seat version whose pointer events this file handles.
+         * Version 8 would send axis_value120, and that slot is left NULL. */
+        uint32_t v = version > 7 ? 7 : version;
+        h->seat = wl_registry_bind(registry, name, &wl_seat_interface, v);
+        wl_seat_add_listener(h->seat, &seat_listener, h);
+    }
 }
 
 static void registry_remove(void *data, struct wl_registry *registry, uint32_t name)
@@ -228,6 +548,7 @@ static int usage(void)
     fputs("usage: comp_host [--dmabuf]\n"
           "  ordinary xdg-shell window of the current Wayland session\n"
           "  does not replace GNOME; close the window to exit\n"
+          "  pointer and keyboard go to the panel under the cursor\n"
           "  --dmabuf  ask for a dma-buf present; this build uses wl_shm\n",
           stdout);
     return 0;
@@ -241,6 +562,9 @@ int main(int argc, char **argv)
     int i;
     memset(&h, 0, sizeof h);
     h.fd = -1;
+    ctrl_queue_init(&h.queue);
+    ctrl_source_queue(&h.source, &h.queue, "gnome-host");
+    ctrl_seat_init(&h.seat_state);
     for (i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) return usage();
         if (!strcmp(argv[i], "--dmabuf")) {
@@ -257,6 +581,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "comp_host: cannot build the scene\n");
         return 1;
     }
+    h.focus.id = h.view.scene.focus;
     h.w = COMP_SLICE2_W;
     h.h = COMP_SLICE2_H;
     h.dpy = wl_display_connect(NULL);
@@ -298,8 +623,9 @@ int main(int argc, char **argv)
         zxdg_toplevel_decoration_v1_set_mode(h.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
     }
     wl_surface_commit(h.surface);
-    while (!h.closed && wl_display_dispatch(h.dpy) != -1) {
-    }
+    host_drain(&h);
+    while (!h.closed && wl_display_dispatch(h.dpy) != -1)
+        host_drain(&h);
     comp_slice2_close(&h.view);
     wl_display_disconnect(h.dpy);
     if (h.fd >= 0) close(h.fd);

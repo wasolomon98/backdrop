@@ -1,6 +1,6 @@
 /* comp.c -- panels, damage, span composite, input routing. */
 
-#include "comp.h"
+#include "comp_route.h"
 
 #include "prims.h"
 
@@ -209,64 +209,118 @@ int comp_composite(comp_scene *s, uint32_t *dst, int stride)
     return 0;
 }
 
-int comp_hit(const comp_scene *s, int x, int y)
+static int comp_fill(const comp_scene *s, ctrl_target *items, int *order, ctrl_stack *st)
 {
-    int i, best_z, best_id, found;
-    if (!s) return COMP_ID_BACKDROP;
-    best_z = 0;
-    best_id = COMP_ID_BACKDROP;
-    found = 0;
+    int i;
+    memset(st, 0, sizeof *st);
     for (i = 0; i < s->n; ++i) {
         const comp_panel *p = &s->panels[i];
-        if (!p->mapped) continue;
-        if (x < p->x || y < p->y || x >= p->x + p->w || y >= p->y + p->h) continue;
-        if (!found || p->z > best_z || (p->z == best_z && p->id > best_id)) {
-            best_z = p->z;
-            best_id = p->id;
-            found = 1;
-        }
+        ctrl_target *t = &items[i];
+        memset(t, 0, sizeof *t);
+        t->id = p->id;
+        t->x = p->x;
+        t->y = p->y;
+        t->w = p->w;
+        t->h = p->h;
+        t->z = p->z;
+        t->mapped = p->mapped;
     }
-    return best_id;
+    st->items = items;
+    st->order = order;
+    st->n = s->n;
+    st->w = s->w;
+    st->h = s->h;
+    st->backdrop.id = COMP_ID_BACKDROP;
+    st->backdrop.w = s->w;
+    st->backdrop.h = s->h;
+    st->backdrop.mapped = 1;
+    return ctrl_order(st);
 }
 
-static int on_MOTION(comp_scene *s, int x, int y, unsigned code, int *target)
+int comp_route(comp_scene *s, ctrl_focus *focus, const ctrl_event *ev,
+               ctrl_deliver fn, void *user)
+{
+    ctrl_target items[COMP_PANEL_CAP];
+    int order[COMP_PANEL_CAP];
+    ctrl_stack st;
+    ctrl_focus local;
+    int id;
+    if (!s || !ev || !fn) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!focus) {
+        local.id = s->focus;
+        focus = &local;
+    }
+    if (comp_fill(s, items, order, &st) != 0) return -1;
+    id = ctrl_dispatch(&st, focus, ev, fn, user);
+    if (id < 0) return -1;
+    s->focus = focus->id;
+    return id;
+}
+
+int comp_hit(const comp_scene *s, int x, int y)
+{
+    ctrl_target items[COMP_PANEL_CAP];
+    int order[COMP_PANEL_CAP];
+    ctrl_stack st;
+    int lx, ly;
+    if (!s) return COMP_ID_BACKDROP;
+    if (comp_fill(s, items, order, &st) != 0) return COMP_ID_BACKDROP;
+    return ctrl_hit(&st, x, y, &lx, &ly);
+}
+
+static void comp_route_drop(const ctrl_target *t, const ctrl_event *ev, void *user)
+{
+    (void)t;
+    (void)ev;
+    (void)user;
+}
+
+static int map_MOTION(ctrl_event *ev, int x, int y, unsigned code)
 {
     (void)code;
-    *target = comp_hit(s, x, y);
+    ctrl_event_motion(ev, x, y);
     return 0;
 }
 
-static int on_BUTTON(comp_scene *s, int x, int y, unsigned code, int *target)
+static int map_BUTTON(ctrl_event *ev, int x, int y, unsigned code)
 {
-    int id = comp_hit(s, x, y);
-    *target = id;
-    if (code > 0) s->focus = id;
+    ctrl_event_button(ev, x, y, code, code > 0);
     return 0;
 }
 
-static int on_KEY(comp_scene *s, int x, int y, unsigned code, int *target)
+static int map_KEY(ctrl_event *ev, int x, int y, unsigned code)
 {
     (void)x;
     (void)y;
-    (void)code;
-    *target = s->focus;
+    ctrl_event_key(ev, code, 1, 0);
     return 0;
 }
 
 int comp_input(comp_scene *s, int kind, int x, int y, unsigned code, int *target)
 {
+    ctrl_event ev;
+    ctrl_focus focus;
+    int id;
     if (!s || !target) {
         errno = EINVAL;
         return -1;
     }
     switch (kind) {
-#define COMP_INPUT_X(name) case COMP_INPUT_##name: return on_##name(s, x, y, code, target);
+#define COMP_INPUT_X(name) case COMP_INPUT_##name: map_##name(&ev, x, y, code); break;
         COMP_INPUTS(COMP_INPUT_X)
 #undef COMP_INPUT_X
     default:
         errno = EINVAL;
         return -1;
     }
+    focus.id = s->focus;
+    id = comp_route(s, &focus, &ev, comp_route_drop, 0);
+    if (id < 0) return -1;
+    *target = id;
+    return 0;
 }
 
 const char *comp_input_name(int kind)

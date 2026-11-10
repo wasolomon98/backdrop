@@ -67,7 +67,9 @@ void comp_damage_full(comp_scene *s);
 int comp_composite(comp_scene *s, uint32_t *dst, int stride);
 
 /* *target receives the route (0 is the backdrop). BUTTON with code > 0
- * focuses the hit panel. KEY ignores x,y and reports the focus. */
+ * focuses the hit panel. KEY ignores x,y and reports the focus.
+ * The walk is the ctrl package: the same hit, in local coordinates,
+ * with focus enter and leave. See comp_route.h. */
 int comp_input(comp_scene *s, int kind, int x, int y, unsigned code, int *target);
 int comp_hit(const comp_scene *s, int x, int y);
 const char *comp_input_name(int kind);
