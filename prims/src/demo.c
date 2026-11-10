@@ -154,6 +154,13 @@ static int white_grids(void)
         return 1;
     if (write_preview("/tmp/prims-grid-white-1440-band.png", 2560, 1440, 160, 320, 0) != 0)
         return 1;
+    /* Banner frames. gcd(1360, 480) is 80, so minor 40 and major 80 are rungs:
+     * 34 by 12 cells. 680x240 is that layout at half scale. plus_arm clamps
+     * 20/4 up to 7. Major 40 still divides both sides. */
+    if (write_preview("/tmp/prims-grid-white-banner-1360x480.png", 1360, 480, 40, 80, 0) != 0)
+        return 1;
+    if (write_preview("/tmp/prims-grid-white-banner-680x240.png", 680, 240, 20, 40, 0) != 0)
+        return 1;
     return 0;
 }
 
