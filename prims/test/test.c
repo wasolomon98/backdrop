@@ -288,6 +288,26 @@ static void test_grid_edges(void)
            "box corner is a quarter-plus, outside the box stays clear");
 }
 
+static void test_grid_style(void)
+{
+    uint32_t a[64 * 64], b[64 * 64];
+    int i;
+    for (i = 0; i < 64 * 64; ++i) a[i] = b[i] = 0xFF000000u;
+    prims_grid_overlay(a, 64, 64, 64, 0, 0, 64, 64, 16, 32, 0xFFFFFFFFu, 0xFF00FF00u);
+    prims_grid_overlay_ex(b, 64, 64, 64, 0, 0, 64, 64, 16, 32, 0xFFFFFFFFu, 0xFF00FF00u, 2, 5, 1, 1);
+    expect(memcmp(a, b, sizeof a) == 0, "thick 1 matches the default stroke");
+    for (i = 0; i < 64 * 64; ++i) a[i] = 0;
+    prims_grid_overlay_ex(a, 64, 64, 64, 0, 0, 64, 64, 32, 0, 0xFF112233u, 0, 8, 8, 2, 2);
+    expect(a[32 * 64 + 24] == 0xFF112233u && a[32 * 64 + 23] == 0, "arm reaches a quarter and stops");
+    expect(a[31 * 64 + 32] == 0xFF112233u, "2 px bar includes the row above the centre");
+    expect(a[30 * 64 + 32] == 0xFF112233u && a[30 * 64 + 31] == 0xFF112233u && a[30 * 64 + 30] == 0,
+           "stem is 2 px wide");
+    expect(a[63] == 0xFF112233u && a[55] == 0xFF112233u && a[54] == 0, "right-edge arm");
+    expect(a[64 + 63] == 0xFF112233u && a[62] == 0xFF112233u, "right edge keeps both stroke pixels");
+    expect(a[63 * 64 + 63] == 0xFF112233u && a[62 * 64 + 63] == 0xFF112233u, "bottom-right quarter");
+    expect(a[55 * 64 + 63] == 0xFF112233u && a[54 * 64 + 63] == 0, "bottom tip of the boundary mark");
+}
+
 static void test_png(void)
 {
     uint32_t px[4] = {0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFFFFu};
@@ -311,6 +331,7 @@ int main(void)
     test_ladder();
     test_grid();
     test_grid_edges();
+    test_grid_style();
     test_png();
     if (fails) {
         fprintf(stderr, "prims: %d failed\n", fails);

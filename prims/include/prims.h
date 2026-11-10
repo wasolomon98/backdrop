@@ -194,6 +194,15 @@ void prims_layout(prims_node *n);
 void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,
                         int x, int y, int w, int h, int minor, int major,
                         uint32_t minor_argb, uint32_t major_argb);
+/* Same lattice as prims_grid_overlay. arm is the plus half-length in pixels.
+ * thick is the stroke width: 1 is the single centre pixel, 2 adds the inward
+ * neighbour so an edge mark stays inside the frame. thick <= 1 is the
+ * one-pixel stroke. */
+void prims_grid_overlay_ex(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                           int x, int y, int w, int h, int minor, int major,
+                           uint32_t minor_argb, uint32_t major_argb,
+                           int minor_arm, int major_arm,
+                           int minor_thick, int major_thick);
 
 /* Default no-op unless PRIMS_GRID is set to a non-zero cell target. */
 void prims_hook(uint32_t *px, int w, int h, int stride);

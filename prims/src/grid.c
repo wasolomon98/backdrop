@@ -280,7 +280,6 @@ static void stamp_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
 }
 #endif
 
-#ifndef PRIMS_HAVE_PLUS
 static int floor_div(int a, int b)
 {
     int q = a / b;
@@ -353,7 +352,92 @@ static void plus_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
         }
     }
 }
-#endif
+
+/* Stroke of `thick` pixels around `center`, kept inside [0, limit). Even
+ * widths sit on the centre pixel and the neighbour toward the origin, then
+ * slide inward at an edge so the stroke is not clipped down to one pixel. */
+static void thick_span(int center, int thick, int limit, int *a, int *b)
+{
+    int t = thick;
+    int o;
+    if (t < 1) t = 1;
+    if (t > limit) t = limit;
+    o = -(t / 2);
+    if (center + o < 0) o = -center;
+    if (center + o + t > limit) o = limit - center - t;
+    if (center + o < 0) o = -center;
+    *a = center + o;
+    *b = *a + t;
+}
+
+/* Same lattice as plus_rows. thick == 1 delegates. A thicker stroke is still
+ * one scanline pass: a row either cuts the horizontal bar or only the stem. */
+static void plus_rows_thick(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                            int x, int y, int w, int h, int cell, int arm,
+                            int thick, uint32_t argb)
+{
+    int py;
+    int y1 = y + h;
+    int x1 = x + w;
+    int x_edge, y_edge, y_n;
+    if (thick <= 1) {
+        plus_rows(px, stride, canvas_w, canvas_h, x, y, w, h, cell, arm, argb);
+        return;
+    }
+    if (cell < 1 || arm < 0 || w < 1 || h < 1) return;
+    x_edge = (w % cell) == 0 && cell > 1;
+    y_edge = (h % cell) == 0 && cell > 1;
+    y_n = h / cell;
+    for (py = y; py < y1; ++py) {
+        int rel, j0, j1, j, hit_bar, hit_vert, px0;
+        uint32_t *row;
+        if ((unsigned)py >= (unsigned)canvas_h) continue;
+        rel = py - y;
+        j0 = floor_div(rel - arm - thick, cell);
+        j1 = floor_div(rel + arm + thick, cell);
+        if (j0 < 0) j0 = 0;
+        if (j1 > y_n) j1 = y_n;
+        if (y_edge) {
+            int edge = rel - (h - 1);
+            if (edge < 0) edge = -edge;
+            if (edge <= arm && j1 < y_n) j1 = y_n;
+        }
+        hit_bar = 0;
+        hit_vert = 0;
+        for (j = j0; j <= j1; ++j) {
+            int cy = j * cell;
+            int draw = cy == h ? h - 1 : cy;
+            int ya, yb, d;
+            if (draw < 0 || draw >= h || cy > h) continue;
+            thick_span(draw, thick, h, &ya, &yb);
+            if (rel >= ya && rel < yb) hit_bar = 1;
+            d = rel - draw;
+            if (d < 0) d = -d;
+            if (d > 0 && d <= arm) hit_vert = 1;
+        }
+        if (!hit_bar && !hit_vert) continue;
+        row = px + (size_t)py * (size_t)stride;
+        for (px0 = x; px0 < x1; px0 += cell) {
+            if (hit_bar)
+                run(row, canvas_w, x, x1, px0 - arm, px0 + arm + 1, argb, 255u);
+            else {
+                int xa, xb;
+                thick_span(px0 - x, thick, w, &xa, &xb);
+                run(row, canvas_w, x, x1, x + xa, x + xb, argb, 255u);
+            }
+        }
+        if (x_edge) {
+            int cx = w - 1;
+            if (hit_bar)
+                run(row, canvas_w, x, x1, (x + cx) - arm, (x + cx) + arm + 1, argb, 255u);
+            else {
+                int xa, xb;
+                thick_span(cx, thick, w, &xa, &xb);
+                run(row, canvas_w, x, x1, x + xa, x + xb, argb, 255u);
+            }
+        }
+    }
+}
 
 void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,
                         int x, int y, int w, int h, int minor, int major,
@@ -375,6 +459,25 @@ void prims_grid_overlay(uint32_t *px, int stride, int canvas_w, int canvas_h,
     if (major > minor)
         plus_rows(px, stride, canvas_w, canvas_h, x, y, w, h, major, 5, major_argb);
 #endif
+}
+
+void prims_grid_overlay_ex(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                           int x, int y, int w, int h, int minor, int major,
+                           uint32_t minor_argb, uint32_t major_argb,
+                           int minor_arm, int major_arm,
+                           int minor_thick, int major_thick)
+{
+    if (!px || w < 1 || h < 1 || stride < 1 || canvas_w < 1 || canvas_h < 1) return;
+    if (minor < 1) return;
+    if (minor_arm < 0) minor_arm = 2;
+    if (major_arm < 0) major_arm = 5;
+    if (minor_thick < 1) minor_thick = 1;
+    if (major_thick < 1) major_thick = 1;
+    plus_rows_thick(px, stride, canvas_w, canvas_h, x, y, w, h, minor, minor_arm,
+                    minor_thick, minor_argb);
+    if (major > minor)
+        plus_rows_thick(px, stride, canvas_w, canvas_h, x, y, w, h, major, major_arm,
+                        major_thick, major_argb);
 }
 
 void prims_hook(uint32_t *px, int w, int h, int stride)
