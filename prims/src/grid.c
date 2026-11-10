@@ -503,20 +503,25 @@ int prims_ruler_reach(int cell, int i, int j)
     return prims_ruler_arm(cell, rank);
 }
 
-int prims_ruler_gap_ok(int cell)
+int prims_ruler_gap_ok_spaced(int spacing, int geom)
 {
     int i, j;
-    if (cell < 1) return 0;
+    if (spacing < 1 || geom < 1) return 0;
     for (j = 0; j < 8; ++j) {
         for (i = 0; i < 8; ++i) {
-            int a = prims_ruler_reach(cell, i, j);
-            int right = prims_ruler_reach(cell, i + 1, j);
-            int below = prims_ruler_reach(cell, i, j + 1);
-            if (2L * (cell - a - right) < cell) return 0;
-            if (2L * (cell - a - below) < cell) return 0;
+            int a = prims_ruler_reach(geom, i, j);
+            int right = prims_ruler_reach(geom, i + 1, j);
+            int below = prims_ruler_reach(geom, i, j + 1);
+            if (2L * (spacing - a - right) < spacing) return 0;
+            if (2L * (spacing - a - below) < spacing) return 0;
         }
     }
     return 1;
+}
+
+int prims_ruler_gap_ok(int cell)
+{
+    return prims_ruler_gap_ok_spaced(cell, cell);
 }
 
 static void ruler_mark_row(uint32_t *row, int canvas_w, int box0, int box1,
@@ -544,30 +549,30 @@ static void ruler_mark_row(uint32_t *row, int canvas_w, int box0, int box1,
 }
 
 static void ruler_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
-                       int x, int y, int w, int h, int cell, int drop_small,
+                       int x, int y, int w, int h, int spacing, int geom, int drop_small,
                        uint32_t ink, int large_cov, int medium_cov, int small_cov)
 {
     int py, nx, ny, stroke, max_arm;
     int y1 = y + h;
     int x1 = x + w;
-    if (!px || cell < 1 || w < 1 || h < 1) return;
-    nx = w / cell;
-    ny = h / cell;
-    stroke = prims_ruler_stroke(cell);
-    max_arm = prims_ruler_arm(cell, PRIMS_RULER_LARGE);
+    if (!px || spacing < 1 || geom < 1 || w < 1 || h < 1) return;
+    nx = w / spacing;
+    ny = h / spacing;
+    stroke = prims_ruler_stroke(geom);
+    max_arm = prims_ruler_arm(geom, PRIMS_RULER_LARGE);
     if (max_arm < stroke) max_arm = stroke;
     for (py = y; py < y1; ++py) {
         int rel, j0, j1, j, i, touch;
         uint32_t *row;
         if ((unsigned)py >= (unsigned)canvas_h) continue;
         rel = py - y;
-        j0 = floor_div(rel - max_arm - stroke, cell);
-        j1 = floor_div(rel + max_arm + stroke, cell);
+        j0 = floor_div(rel - max_arm - stroke, spacing);
+        j1 = floor_div(rel + max_arm + stroke, spacing);
         if (j0 < 0) j0 = 0;
         if (j1 > ny) j1 = ny;
         touch = 0;
         for (j = j0; j <= j1 && !touch; ++j) {
-            int raw = j * cell;
+            int raw = j * spacing;
             int cy = raw >= h ? h - 1 : raw;
             int d;
             if (raw > h || cy < 0 || cy >= h) continue;
@@ -578,16 +583,16 @@ static void ruler_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
         if (!touch) continue;
         row = px + (size_t)py * (size_t)stride;
         for (j = j0; j <= j1; ++j) {
-            int raw = j * cell;
+            int raw = j * spacing;
             int cy = raw >= h ? h - 1 : raw;
             if (raw > h || cy < 0 || cy >= h) continue;
             for (i = 0; i <= nx; ++i) {
                 int rank = prims_ruler_rank(i, j);
                 int arm, dot, cx, cov;
                 if (drop_small && rank == PRIMS_RULER_SMALL) continue;
-                arm = prims_ruler_arm(cell, rank);
-                dot = prims_ruler_dot(cell, rank);
-                cx = lattice_draw(i, cell, w);
+                arm = prims_ruler_arm(geom, rank);
+                dot = prims_ruler_dot(geom, rank);
+                cx = lattice_draw(i, spacing, w);
                 cov = rank == PRIMS_RULER_SMALL ? small_cov
                     : rank == PRIMS_RULER_MEDIUM ? medium_cov : large_cov;
                 ruler_mark_row(row, canvas_w, x, x1, rel, cx, cy, w, h,
@@ -597,17 +602,26 @@ static void ruler_rows(uint32_t *px, int stride, int canvas_w, int canvas_h,
     }
 }
 
+void prims_grid_ruler_spaced(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                             int x, int y, int w, int h, int spacing, int geom,
+                             int drop_small, uint32_t ink,
+                             int large_cov, int medium_cov, int small_cov)
+{
+    if (!px || w < 1 || h < 1 || stride < 1 || canvas_w < 1 || canvas_h < 1) return;
+    if (spacing < 1 || geom < 1) return;
+    if (large_cov < 0) large_cov = 0;
+    if (medium_cov < 0) medium_cov = 0;
+    if (small_cov < 0) small_cov = 0;
+    ruler_rows(px, stride, canvas_w, canvas_h, x, y, w, h, spacing, geom, drop_small, ink,
+               large_cov, medium_cov, small_cov);
+}
+
 void prims_grid_ruler_cov(uint32_t *px, int stride, int canvas_w, int canvas_h,
                           int x, int y, int w, int h, int cell, int drop_small,
                           uint32_t ink, int large_cov, int medium_cov, int small_cov)
 {
-    if (!px || w < 1 || h < 1 || stride < 1 || canvas_w < 1 || canvas_h < 1) return;
-    if (cell < 1) return;
-    if (large_cov < 0) large_cov = 0;
-    if (medium_cov < 0) medium_cov = 0;
-    if (small_cov < 0) small_cov = 0;
-    ruler_rows(px, stride, canvas_w, canvas_h, x, y, w, h, cell, drop_small, ink,
-               large_cov, medium_cov, small_cov);
+    prims_grid_ruler_spaced(px, stride, canvas_w, canvas_h, x, y, w, h, cell, cell,
+                            drop_small, ink, large_cov, medium_cov, small_cov);
 }
 
 void prims_grid_ruler(uint32_t *px, int stride, int canvas_w, int canvas_h,

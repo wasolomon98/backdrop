@@ -219,6 +219,8 @@ int prims_ruler_dot(int cell, int rank);
 int prims_ruler_rank(int i, int j);
 int prims_ruler_reach(int cell, int i, int j);
 int prims_ruler_gap_ok(int cell);
+/* Reach is measured from geom. The open gap is measured in spacing. */
+int prims_ruler_gap_ok_spaced(int spacing, int geom);
 void prims_grid_ruler(uint32_t *px, int stride, int canvas_w, int canvas_h,
                       int x, int y, int w, int h, int cell, int drop_small,
                       uint32_t strong, uint32_t weak);
@@ -228,6 +230,12 @@ void prims_grid_ruler(uint32_t *px, int stride, int canvas_w, int canvas_h,
 void prims_grid_ruler_cov(uint32_t *px, int stride, int canvas_w, int canvas_h,
                           int x, int y, int w, int h, int cell, int drop_small,
                           uint32_t ink, int large_cov, int medium_cov, int small_cov);
+/* Arms, stroke, and the dot rule come from geom. The lattice step is spacing.
+ * geom == spacing is prims_grid_ruler_cov. */
+void prims_grid_ruler_spaced(uint32_t *px, int stride, int canvas_w, int canvas_h,
+                             int x, int y, int w, int h, int spacing, int geom,
+                             int drop_small, uint32_t ink,
+                             int large_cov, int medium_cov, int small_cov);
 
 /* Default no-op unless PRIMS_GRID is set to a non-zero cell target. */
 void prims_hook(uint32_t *px, int w, int h, int stride);
