@@ -18,7 +18,7 @@ int comp_slice1_render(uint32_t *dst, int stride)
     for (y = 0; y < COMP_SLICE1_H; ++y)
         prims_span_fill_opaque(bg + (size_t)y * (size_t)COMP_SLICE1_W, 0, COMP_SLICE1_W, 0xFFFAFAFAu);
     prims_span_fill_opaque(bg + 2u * (size_t)COMP_SLICE1_W, 2, 6, 0xFFC8102Eu);
-    if (comp_scene_init(&scene, COMP_SLICE1_W, COMP_SLICE1_H, bg) != 0) {
+    if (comp_scene_init(&scene, COMP_SLICE1_W, COMP_SLICE1_H, bg, COMP_SLICE1_W) != 0) {
         free(bg);
         return -1;
     }

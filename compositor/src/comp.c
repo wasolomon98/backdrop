@@ -14,9 +14,9 @@ enum {
     COMP_BLIT_COUNT
 };
 
-int comp_scene_init(comp_scene *s, int w, int h, const uint32_t *backdrop)
+int comp_scene_init(comp_scene *s, int w, int h, const uint32_t *backdrop, int stride)
 {
-    if (!s || w < 1 || h < 1 || !backdrop) {
+    if (!s || w < 1 || h < 1 || stride < w || !backdrop) {
         errno = EINVAL;
         return -1;
     }
@@ -24,6 +24,7 @@ int comp_scene_init(comp_scene *s, int w, int h, const uint32_t *backdrop)
     s->w = w;
     s->h = h;
     s->backdrop = backdrop;
+    s->backdrop_stride = stride;
     s->next_id = 1;
     s->focus = COMP_ID_BACKDROP;
     s->damage_full = 1;
@@ -159,7 +160,7 @@ static const comp_panel *next_panel(const comp_scene *s, const unsigned char *do
 
 int comp_composite(comp_scene *s, uint32_t *dst, int stride)
 {
-    int dx0, dy0, dx1, dy1, y, i;
+    int dx0, dy0, dx1, dy1, y, i, painted;
     unsigned char done[COMP_PANEL_CAP];
     if (!s || !dst || !s->backdrop || stride < s->w) {
         errno = EINVAL;
@@ -180,12 +181,17 @@ int comp_composite(comp_scene *s, uint32_t *dst, int stride)
         if (dy0 < 0) dy0 = 0;
         if (dx1 > s->w) dx1 = s->w;
         if (dy1 > s->h) dy1 = s->h;
-        if (dx0 >= dx1 || dy0 >= dy1) return 0;
+        if (dx0 >= dx1 || dy0 >= dy1) {
+            s->painted = 0;
+            return 0;
+        }
     }
+    painted = 0;
     for (y = dy0; y < dy1; ++y) {
         uint32_t *row = dst + (size_t)y * (size_t)stride;
-        const uint32_t *src = s->backdrop + (size_t)y * (size_t)s->w + (size_t)dx0;
+        const uint32_t *src = s->backdrop + (size_t)y * (size_t)s->backdrop_stride + (size_t)dx0;
         blit(0, row, dx0, dx1, src, 0);
+        painted += dx1 - dx0;
     }
     memset(done, 0, sizeof done);
     for (i = 0; i < s->n; ++i) {
@@ -197,7 +203,9 @@ int comp_composite(comp_scene *s, uint32_t *dst, int stride)
         if (!overlap(p->x, p->x + p->w, dx0, dx1, &x0, &x1)) continue;
         if (!overlap(p->y, p->y + p->h, dy0, dy1, &y0, &y1)) continue;
         paint_panel(p, dst, stride, x0, y0, x1, y1);
+        painted += (x1 - x0) * (y1 - y0);
     }
+    s->painted = painted;
     return 0;
 }
 

@@ -3,10 +3,12 @@
 #include "comp.h"
 #include "comp_backend.h"
 #include "comp_slice1.h"
+#include "comp_slice2.h"
 #include "prims.h"
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int fails;
@@ -63,7 +65,7 @@ static void test_z_and_buffer(void)
     for (y = 0; y < H; ++y) prims_span_fill_opaque(bg + y * W, 0, W, 0xFFFAFAFAu);
     for (y = 0; y < 4; ++y) prims_span_fill_opaque(client + y * 4, 0, 4, 0xFF18FF18u);
     memset(dst, 0, sizeof dst);
-    expect(comp_scene_init(&s, W, H, bg) == 0, "init");
+    expect(comp_scene_init(&s, W, H, bg, W) == 0, "init");
     id_far = comp_panel_add(&s, 4, 4, 16, 16, 1, 1, 0xFFFF3030u, 0);
     id_near = comp_panel_add(&s, 8, 8, 4, 4, 2, 0, 0, client);
     expect(id_far > 0 && id_near > id_far, "ids");
@@ -85,7 +87,7 @@ static void test_damage_and_clip(void)
     int y;
     for (y = 0; y < H; ++y) prims_span_fill_opaque(bg + y * W, 0, W, 0xFFFAFAFAu);
     for (y = 0; y < H; ++y) prims_span_fill_opaque(dst + y * W, 0, W, 0xFF000001u);
-    expect(comp_scene_init(&s, W, H, bg) == 0, "damage init");
+    expect(comp_scene_init(&s, W, H, bg, W) == 0, "damage init");
     expect(comp_panel_add(&s, -4, -4, 10, 10, 1, 1, 0xFF3838D6u, 0) > 0, "clipped panel");
     comp_damage(&s, 2, 2, 6, 4);
     expect(comp_composite(&s, dst, W) == 0, "damage composite");
@@ -106,7 +108,7 @@ static void test_input(void)
     int far, near, target;
     int y;
     for (y = 0; y < H; ++y) prims_span_fill_opaque(bg + y * W, 0, W, 0xFFFAFAFAu);
-    expect(comp_scene_init(&s, W, H, bg) == 0, "input init");
+    expect(comp_scene_init(&s, W, H, bg, W) == 0, "input init");
     far = comp_panel_add(&s, 0, 0, 40, 40, 1, 1, 0xFFFF3030u, 0);
     near = comp_panel_add(&s, 10, 10, 10, 10, 3, 1, 0xFF3838D6u, 0);
     target = -1;
@@ -128,12 +130,70 @@ static void test_input(void)
     comp_scene_close(&s);
 }
 
+static void png_force_opaque(const char *path, const uint32_t *px, int w, int h)
+{
+    uint32_t *tmp = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    int i, n;
+    if (!tmp) {
+        expect(0, "png buffer");
+        return;
+    }
+    n = w * h;
+    for (i = 0; i < n; ++i) tmp[i] = px[i] | 0xFF000000u;
+    expect(prims_write_png(path, tmp, w, h) == 0, path);
+    free(tmp);
+}
+
+static void test_slice2(void)
+{
+    comp_slice2 g;
+    uint32_t *f0, *f3;
+    double us[COMP_SLICE2_FRAMES];
+    int i, stride, pixels;
+    const uint32_t *live;
+    expect(comp_slice2_open(&g) == 0, "slice2 open");
+    expect(g.scene.backdrop == g.canvas->pixels, "backdrop is the live canvas");
+    stride = (int)(g.canvas->stride / sizeof(uint32_t));
+    expect(g.scene.backdrop_stride == stride && stride >= COMP_SLICE2_W, "canvas stride borrowed");
+    f0 = (uint32_t *)malloc((size_t)COMP_SLICE2_W * (size_t)COMP_SLICE2_H * sizeof(uint32_t));
+    f3 = (uint32_t *)malloc((size_t)COMP_SLICE2_W * (size_t)COMP_SLICE2_H * sizeof(uint32_t));
+    expect(f0 && f3, "frame copies");
+    for (i = 0; i < COMP_SLICE2_FRAMES; ++i) {
+        expect(comp_slice2_step(&g) == 0, "slice2 step");
+        us[i] = g.us;
+        printf("comp slice2 frame %d: %.1f us, painted %d\n", i, g.us, g.scene.painted);
+        if (i == 0 && f0) memcpy(f0, g.present, (size_t)COMP_SLICE2_W * COMP_SLICE2_H * sizeof(uint32_t));
+        if (i == COMP_SLICE2_FRAMES - 1 && f3)
+            memcpy(f3, g.present, (size_t)COMP_SLICE2_W * COMP_SLICE2_H * sizeof(uint32_t));
+    }
+    expect(g.scene.painted == 2 * COMP_SLICE2_PW * COMP_SLICE2_PH, "later frame damages only the panel");
+    expect(f0 && f3 && at(f0, COMP_SLICE2_W, 0, 0) == at(f3, COMP_SLICE2_W, 0, 0),
+           "undamaged origin matches across frames");
+    expect(f0 && at(f0, COMP_SLICE2_W, COMP_SLICE2_PX + 4, COMP_SLICE2_PY + 8) == 0x003838D6u,
+           "frame 0 mark");
+    expect(f3 && at(f3, COMP_SLICE2_W, COMP_SLICE2_PX + 4, COMP_SLICE2_PY + 8) == 0x00E9ECEFu,
+           "mark has left that pixel");
+    expect(f3 && at(f3, COMP_SLICE2_W, COMP_SLICE2_PX + 4 + 3 * 14, COMP_SLICE2_PY + 8) == 0x003838D6u,
+           "frame 3 mark");
+    live = g.canvas->pixels;
+    expect(live == g.scene.backdrop, "still the same allocation");
+    if (f0) png_force_opaque("/tmp/comp-slice2-f0.png", f0, COMP_SLICE2_W, COMP_SLICE2_H);
+    if (f3) png_force_opaque("/tmp/comp-slice2-f3.png", f3, COMP_SLICE2_W, COMP_SLICE2_H);
+    pixels = g.scene.painted;
+    (void)pixels;
+    (void)us;
+    free(f0);
+    free(f3);
+    comp_slice2_close(&g);
+}
+
 int main(void)
 {
     test_slice1();
     test_z_and_buffer();
     test_damage_and_clip();
     test_input();
+    test_slice2();
     if (fails) {
         fprintf(stderr, "comp: %d failed\n", fails);
         return 1;

@@ -39,16 +39,19 @@ typedef struct comp_panel {
 
 typedef struct comp_scene {
     int w, h;
-    const uint32_t *backdrop; /* borrowed, stride w; not a panel */
+    const uint32_t *backdrop; /* borrowed live pixels; not a copy, not a panel */
+    int backdrop_stride;      /* pixels, >= w; sigl row padding is allowed */
     comp_panel panels[COMP_PANEL_CAP];
     int n;
     int next_id;
     int focus; /* panel id, or COMP_ID_BACKDROP */
     int damage_x, damage_y, damage_w, damage_h;
     int damage_full;
+    int painted; /* pixels written by the last composite, backdrop spans plus panels */
 } comp_scene;
 
-int comp_scene_init(comp_scene *s, int w, int h, const uint32_t *backdrop);
+/* backdrop is borrowed. stride is in pixels and may be greater than w. */
+int comp_scene_init(comp_scene *s, int w, int h, const uint32_t *backdrop, int stride);
 void comp_scene_close(comp_scene *s);
 
 /* Returns the new panel id, or -1 with errno. px is borrowed when solid is 0. */

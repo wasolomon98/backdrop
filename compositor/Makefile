@@ -1,23 +1,48 @@
-# Nested compositor core. C99. Does not open a display.
-# Not the backdrop program, and not linked into it.
+# Nested compositor core. C99. `make test` does not open a display.
+# `make host` builds the wayland client. Do not run it from a test.
 CC      ?= gcc
 CFLAGS  ?= -std=c99 -pedantic -Wall -Wextra -Werror=implicit-function-declaration -O2 -D_POSIX_C_SOURCE=200809L
-CPPFLAGS += -Iinclude -I../prims/include
-SRC = src/comp.c src/backend_headless.c src/backend_wayland.c src/slice1.c
+SIGL    ?= ../../sigl
+CPPFLAGS += -Iinclude -I../prims/include -I$(SIGL)/include -I..
+SIGL_A  ?= $(SIGL)/libsigl.a
+SRC = src/comp.c src/backend_headless.c src/backend_wayland.c src/slice1.c src/slice2.c
+DRAW = ../scene.c ../prims/src/prims.c ../prims/src/grid.c ../prims/src/png.c
 
-.PHONY: test sanitize clean
+.PHONY: test sanitize host clean
 
 test: test_comp
 	./test_comp
 
-test_comp: test/test.c $(SRC) include/comp.h include/comp_backend.h include/comp_slice1.h
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ test/test.c $(SRC) ../prims/src/png.c -lz
+test_comp: test/test.c $(SRC) $(DRAW) include/comp.h include/comp_slice2.h $(SIGL_A)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ test/test.c $(SRC) $(DRAW) $(SIGL_A) -lm -lz
+
+$(SIGL_A):
+	$(MAKE) -C $(SIGL) libsigl.a
 
 sanitize:
 	$(CC) -std=c99 -pedantic -Wall -Wextra -Werror=implicit-function-declaration \
 	  -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
-	  -D_POSIX_C_SOURCE=200809L $(CPPFLAGS) -o test_comp_san test/test.c $(SRC) ../prims/src/png.c -lz
+	  -D_POSIX_C_SOURCE=200809L $(CPPFLAGS) -o test_comp_san test/test.c $(SRC) $(DRAW) $(SIGL_A) -lm -lz
 	./test_comp_san
 
+# Explicit only. Never a dependency of `test`.
+PROTO = gen/xdg-shell-protocol.c gen/xdg-decoration-protocol.c
+host: comp_host
+
+gen/xdg-shell-protocol.c gen/xdg-shell-client-protocol.h:
+	mkdir -p gen
+	wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml gen/xdg-shell-client-protocol.h
+	wayland-scanner private-code /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml gen/xdg-shell-protocol.c
+
+gen/xdg-decoration-protocol.c gen/xdg-decoration-client-protocol.h:
+	mkdir -p gen
+	wayland-scanner client-header /usr/share/wayland-protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml gen/xdg-decoration-client-protocol.h
+	wayland-scanner private-code /usr/share/wayland-protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml gen/xdg-decoration-protocol.c
+
+comp_host: src/host.c $(PROTO) $(SRC) $(DRAW) $(SIGL_A)
+	$(CC) -std=c99 -Wall -Wextra -Wno-unused-parameter -O2 -D_POSIX_C_SOURCE=200809L \
+	  -Iinclude -I../prims/include -I$(SIGL)/include -I.. -Igen \
+	  -o $@ src/host.c $(PROTO) $(SRC) $(DRAW) $(SIGL_A) -lm -lz -lwayland-client
+
 clean:
-	rm -f test_comp test_comp_san
+	rm -f test_comp test_comp_san comp_host

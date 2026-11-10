@@ -93,22 +93,28 @@ wlroots is not a backend of this slice. If a later backend cannot be written
 against libwayland alone, that one file may be C11, and the Makefile must
 build it only when that backend is selected.
 
-### Wayland-host, when it is built
+### Wayland-host
 
-Solomon runs it by hand, nested, against the session he already has. It is a
-client. It does not take the session:
+`make host` builds `./comp_host`. `make test` does not. The binary is a
+client of the current session (`wl_display_connect(NULL)`), one xdg-shell
+toplevel, `wl_shm` buffers, XRGB8888. `--dmabuf` records the request and this
+build still uses `wl_shm`; the dma-buf source is `sigl/gpu/egl_gbm.c`, not
+linked here. Closing the window exits. Nothing in the test suite runs it.
+
+Solomon runs it by hand, from a terminal inside the GNOME session:
 
 ```
-cd compositor && make host
+cd ~/code/backdrop/compositor
+make host
 ./comp_host
 ```
 
-`make host` will require `libwayland-dev` and `wayland-protocols` (xdg-shell).
-The process connects with `wl_display_connect(NULL)`, creates one xdg-shell
-toplevel, and presents with `wl_shm` (below). Closing the window exits the
-process. GNOME keeps compositing everything else. This slice does not build
-`comp_host` and does not open a socket, even though the Wayland headers are
-present on the machine where this note was written.
+`libwayland-dev` and `wayland-protocols` are required (xdg-shell and
+xdg-decoration). The window is 480 by 270. The first frame is the full
+scene plus the grid. Later frames copy only the panel rectangle into the
+shm pool and damage that rectangle. Ctrl is not required. Close the window
+to stop. Do not start it from a unit, and do not point it at a different
+seat. GNOME keeps compositing every other window.
 
 ### DRM/KMS, later
 
@@ -137,20 +143,49 @@ import it through `linux-dmabuf` (`zwp_linux_dmabuf_v1`) and attach that
 when it composites on the CPU. A GPU composite is a later backend choice, not
 a core change.
 
-## Cost of nesting
+## The backdrop is the source
 
-Under GNOME the frame is composited twice: once here, then once by the host
-when it puts our window on the screen.
+Settled (Solomon, this slice). The backdrop is the live sigl canvas, not a
+copy kept beside it. GNOME, a Wayland host, and DRM are interpreters that
+the same frame is served to. The core stores the canvas pointer and its
+stride and reads those pixels when it composites. It does not snapshot them
+into a second backdrop buffer.
 
-Latency is about one frame. We commit, then the host commits. A 60 Hz host
-adds about 16 ms on top of our own composite.
+The assembled frame is that result, read as-is:
 
-With dma-buf there is no extra copy for the present: the host imports the
-buffer. With `wl_shm` there is one copy into the pool, and the host may upload
-that pool to a texture. Headless present is one span copy into the test buffer.
+- Preferred export: a GPU buffer handed off by dma-buf. When the window is
+  fullscreen and the format and modifier match, the host can scan that buffer
+  out directly. The handoff is the fd plus a fence (`sigl_gpu` already waits
+  on `EGL_ANDROID_native_fence_sync` when the extension exists, else
+  `EGL_KHR_fence_sync`, else `glFinish`). There is no body copy on this path.
+- Fallback: `wl_shm` and `WL_SHM_FORMAT_XRGB8888`, which matches sigl's
+  `0x00RRGGBB` (the top byte is reserved). A shm pool cannot alias the canvas,
+  so this path copies the damaged spans into the pool. That copy is the
+  fallback's cost. The host may then upload the pool to a texture.
 
-Nesting does not lock the session. The failure mode of this program is a
-window that does not appear.
+Per frame, honestly:
+
+| Step | dma-buf | wl_shm |
+| --- | --- | --- |
+| Read the backdrop | pointer and stride, no copy | same |
+| Composite | damaged spans written into the export buffer | same |
+| Handoff | attach the fd, signal the fence | copy those spans into the pool, attach the wl_buffer |
+| Host | may scan out the same buffer | samples its copy |
+
+The composite's own writes are the frame, not an extra copy of a snapshot.
+Nesting still means the host composites that window onto the desktop, about
+one frame later (we commit, then the host commits; about 16 ms at 60 Hz).
+Nesting does not lock the session. The failure mode is a window that does
+not appear.
+
+## Focus and the host window
+
+Settled as the default, and Solomon may revise it. Focus is click-to-focus:
+a button press focuses the panel under the pointer, or the backdrop (id 0)
+when the press hits no panel. Motion does not move focus. Keys go to the
+focused panel. The host window is undecorated and plain: client-side
+decorations when `zxdg_decoration_manager_v1` is present, and no title bar
+drawn by us.
 
 ## Milestones
 
@@ -160,13 +195,17 @@ slice.
 1. Headless core. Backdrop plus one panel, composited through prims spans into
    a buffer, PNG, unit tests. Success: the panel pixel, the backdrop pixel,
    z-order, damage, and input routing match the tests; the process opens no
-   display. This slice.
-2. Wayland-host present. One xdg-shell window, `wl_shm`, the slice-1 scene,
-   no input. Success: Solomon runs `./comp_host` and sees the PNG's picture
-   in an ordinary window. The session compositor is unchanged.
-3. Input. `wl_pointer` and `wl_keyboard` feed `comp_input`. Success: a click
-   focuses the panel, a key reports that panel, a click on the backdrop
-   focuses id 0.
+   display. Done.
+2. Live canvas. `scene_draw_frame` plus the white-style `+` grid stay in the
+   sigl canvas. The core borrows that pointer. One panel's buffer changes
+   each step. Frame 0 damages the whole output; later frames damage the
+   panel only. Success: the backdrop pointer is the canvas pixels, an
+   undamaged pixel is identical across frames, and the panel mark moves.
+   Done in this run. PNGs: `comp-slice2-f0.png`, `comp-slice2-f3.png`.
+3. Wayland-host window. `make host`, `wl_shm`, undecorated xdg-shell, not
+   run by the tests. Success: the binary links, and Solomon can run
+   `./comp_host` by hand. Input from the host into `comp_input` is not this
+   slice.
 4. Several panels. Add, raise, and damage more than one client. Success: the
    tests cover overlap, clipping at the frame edge, and a damage rect that
    does not touch the rest of the destination.
@@ -181,19 +220,26 @@ slice.
 
 ## This run
 
-Slice 1 only. `comp_backend_wayland_open` is the stub. No wlroots. No DRM.
-No live activation.
+Slice 2 and the host binary. `comp_backend_wayland_open` is still the stub
+the tests call, so a test cannot open a socket. `comp_host` is the real
+client and is not executed here. No wlroots. No DRM. No live activation.
 
-## Open questions
+## Settled
+
+- The backdrop is the live sigl canvas. Backends are interpreters.
+- Export the assembled frame as-is: dma-buf when the format and modifier
+  match, `wl_shm` otherwise. Handoff cost is fences and, only on shm, a
+  damaged-span copy.
+- Click-to-focus.
+- The host window is undecorated and plain. Solomon may revise this.
+
+## Still open
 
 - Clients of our server: a private protocol, or ordinary xdg-shell clients
   that we place as panels?
-- Backdrop: borrow the live sigl shared-memory canvas, or copy one frame into
-  the held layer each tick?
-- Focus: click-to-focus (what slice 1 does) or focus-follows-pointer?
 - Damage: stay on one rectangle, or a region list, once clients are real?
-- The nested window: a normal decorated window (safest), or undecorated and
-  the size of one monitor but still a client?
 - Alpha: a per-panel constant, or the alpha already stored in each pixel?
 - On the garden box, does the DRM backend own the seat from boot, or run
   beside a getty until the picture is trusted?
+- The host does not yet feed `wl_pointer` / `wl_keyboard` into `comp_input`.
+  That is the next slice after this window.
