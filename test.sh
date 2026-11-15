@@ -55,7 +55,8 @@ dies seed-minus   "$BIN" --seed -1
 dies ticks-minus  "$BIN" --ticks -1
 
 # Determinism: two runs, same seed and inputs, byte-identical stdout.
-dir=$(mktemp -d)
+mkdir -p out
+dir=$(mktemp -d out/test.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
 "$BIN" --seed 1 --ticks 20 < /dev/null > "$dir/a" 2>"$dir/a.err"
 rc=$?

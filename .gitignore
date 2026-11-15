@@ -12,6 +12,9 @@
 *.key
 *.secret
 
+# Sheet scratch (STYLE L6: nothing in /tmp)
+out/
+
 # Editor and operating system droppings
 *~
 *.swp
