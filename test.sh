@@ -53,6 +53,8 @@ dies seed-plus    "$BIN" --seed +1
 # --seed -1: minus before a digit is a numeral (CONTRACT 6), out of range.
 dies seed-minus   "$BIN" --seed -1
 dies ticks-minus  "$BIN" --ticks -1
+# N1: --ticks is capped so a huge N cannot overflow a counter.
+dies ticks-cap    "$BIN" --ticks 10000001
 
 # Determinism: two runs, same seed and inputs, byte-identical stdout.
 mkdir -p out
@@ -143,10 +145,9 @@ fi
 
 dies move-without-player  sh -c "echo e | $BIN --seed 1 --ticks 0"
 
-# Live-scene cap: from a created character at the village centre, 6
-# steps east enter (1,0); each later room is 11 steps (west door to
-# east door, then one more). 6+11+11=28 enters (3,0) and evicts (0,0).
-# At most three scenes stay live.
+# Live-scene cap: the village at (0,0) stays live and does not count
+# toward the 3-scene cap (default, open to Solomon's ruling).
+# 6+11+11=28 east enters (3,0) with the village still held.
 {
     echo create
     i=0
@@ -157,21 +158,142 @@ dies move-without-player  sh -c "echo e | $BIN --seed 1 --ticks 0"
 } | "$BIN" --seed 1 --ticks 0 > "$dir/cap" 2>/dev/null
 live=$(awk '/^live /{print; exit}' "$dir/cap")
 view=$(awk '/^view /{print; exit}' "$dir/cap")
-if [ "$live" = "live 3 1,0 2,0 3,0" ] && [ "$view" = "view 3 0" ]; then
+if [ "$live" = "live 4 0,0 1,0 2,0 3,0" ] && [ "$view" = "view 3 0" ]; then
     pass live-cap
 else
-    fail live-cap "want live 3 1,0 2,0 3,0 and view 3 0; got [$live] [$view]"
+    fail live-cap "want live 4 0,0 1,0 2,0 3,0 and view 3 0; got [$live] [$view]"
     cat "$dir/cap"
 fi
 
-# Evict of (0,0) is recorded.
-if awk '/^log$/{p=1;next} p && $1=="evict" && $2==0 && $3==0{
+# One more room evicts the oldest transient (1,0), not the village.
+{
+    echo create
+    i=0
+    while [ "$i" -lt 39 ]; do
+        echo e
+        i=$((i+1))
+    done
+} | "$BIN" --seed 1 --ticks 0 > "$dir/cap4" 2>/dev/null
+live=$(awk '/^live /{print; exit}' "$dir/cap4")
+view=$(awk '/^view /{print; exit}' "$dir/cap4")
+if [ "$live" = "live 4 0,0 2,0 3,0 4,0" ] && [ "$view" = "view 4 0" ] &&
+    awk '/^log$/{p=1;next} p && $1=="evict" && $2==1 && $3==0{
         found=1
-    } END{exit found?0:1}' "$dir/cap"
+    } END{exit found?0:1}' "$dir/cap4"
 then
-    pass evict-log
+    if awk '/^log$/{p=1;next} p && $1=="evict" && $2==0 && $3==0{
+        found=1
+    } END{exit found?0:1}' "$dir/cap4"
+    then
+        fail evict-transient "village (0,0) was evicted"
+    else
+        pass evict-transient
+    fi
 else
-    fail evict-log "no evict 0 0 line"
+    fail evict-transient "want live 4 0,0 2,0 3,0 4,0, view 4 0, evict 1 0; got [$live] [$view]"
+    cat "$dir/cap4"
+fi
+
+# LRU vs FIFO: revisit (1,0), then walk south into a fourth transient
+# room (1,1). LRU evicts (3,0), the least recently visited. FIFO would
+# evict (1,0).
+{
+    echo create
+    i=0
+    while [ "$i" -lt 28 ]; do
+        echo e
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 12 ]; do
+        echo w
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 5 ]; do
+        echo w
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 6 ]; do
+        echo s
+        i=$((i+1))
+    done
+} | "$BIN" --seed 1 --ticks 0 > "$dir/lru" 2>/dev/null
+live=$(awk '/^live /{print; exit}' "$dir/lru")
+view=$(awk '/^view /{print; exit}' "$dir/lru")
+if [ "$view" = "view 1 1" ] && [ "$live" = "live 4 0,0 1,0 1,1 2,0" ] &&
+    awk '/^log$/{p=1;next} p && $1=="evict" && $2==3 && $3==0{
+        found=1
+    } END{exit found?0:1}' "$dir/lru"
+then
+    if awk '/^log$/{p=1;next} p && $1=="evict" && $2==1 && $3==0{
+        found=1
+    } END{exit found?0:1}' "$dir/lru"
+    then
+        fail lru-revisit "evicted (1,0) like FIFO, not (3,0)"
+    else
+        pass lru-revisit
+    fi
+else
+    fail lru-revisit "want view 1 1, live 4 0,0 1,0 1,1 2,0, evict 3 0; got [$view] [$live]"
+    cat "$dir/lru"
+fi
+
+
+# A freshly generated scene is stamped as visited. Walk only through
+# empty rooms: (1,0), (1,1), (0,1), then (0,2). LRU evicts the oldest,
+# (1,0). If new rooms are not stamped, the coordinate tie-break evicts
+# (0,1) instead.
+{
+    echo create
+    i=0
+    while [ "$i" -lt 6 ]; do
+        echo e
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 5 ]; do
+        echo e
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 6 ]; do
+        echo s
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 5 ]; do
+        echo s
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 6 ]; do
+        echo w
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 5 ]; do
+        echo w
+        i=$((i+1))
+    done
+    i=0
+    while [ "$i" -lt 6 ]; do
+        echo s
+        i=$((i+1))
+    done
+} | "$BIN" --seed 1 --ticks 0 > "$dir/fresh" 2>/dev/null
+live=$(awk '/^live /{print; exit}' "$dir/fresh")
+view=$(awk '/^view /{print; exit}' "$dir/fresh")
+if [ "$view" = "view 0 2" ] && [ "$live" = "live 4 0,0 0,1 0,2 1,1" ] &&
+    awk '/^log$/{p=1;next} p && $1=="evict" && $2==1 && $3==0{
+        found=1
+    } END{exit found?0:1}' "$dir/fresh"
+then
+    pass fresh-visit
+else
+    fail fresh-visit "want view 0 2, live 4 0,0 0,1 0,2 1,1, evict 1 0; got [$view] [$live]"
+    cat "$dir/fresh"
 fi
 
 # Edge generation is a function of seed and coordinates: two runs that
@@ -205,7 +327,7 @@ fi
 
 # Terrain of a first visit to (1,0) vs a regenerate after eviction.
 # Path: 6 east into (1,0); 33 more east (3*11) into (4,0) evicts (1,0);
-# 23 west (1+11+11) regenerates (1,0).
+# 23 west (1+11+11) regenerates (1,0). The village stays live.
 {
     echo create
     i=0
@@ -237,6 +359,242 @@ else
     view=$(awk '/^view /{print; exit}' "$dir/regen")
     fail edge-stable-regen "wanted view 1 0 after walking back, got $view"
     cat "$dir/regen"
+fi
+
+# Two different rooms must not share a terrain (the scene seed uses both
+# coordinates). 17 east enters (2,0).
+{
+    echo create
+    i=0
+    while [ "$i" -lt 17 ]; do
+        echo e
+        i=$((i+1))
+    done
+} | "$BIN" --seed 1 --ticks 0 > "$dir/east17" 2>/dev/null
+if grep -q '^view 2 0$' "$dir/east17"; then
+    terrain "$dir/east17" > "$dir/t20"
+    if cmp -s "$dir/t1" "$dir/t20"; then
+        fail rooms-differ "(1,0) and (2,0) had the same terrain"
+    else
+        pass rooms-differ
+    fi
+else
+    fail rooms-differ "17 east did not reach view 2 0"
+    cat "$dir/east17"
+fi
+
+# Same sx, different sy: (1,0) vs (1,1) from the LRU walk. This dies if
+# the scene seed ignores sy.
+if grep -q '^view 1 1$' "$dir/lru"; then
+    terrain "$dir/lru" > "$dir/t11"
+    if cmp -s "$dir/t1" "$dir/t11"; then
+        fail rooms-differ-sy "(1,0) and (1,1) had the same terrain"
+    else
+        pass rooms-differ-sy
+    fi
+else
+    fail rooms-differ-sy "lru walk did not end at view 1 1"
+fi
+
+# Both sides take damage in one clash, and death happens at hp 0
+# (starting hp 6, strength 2).
+"$BIN" --seed 1 --ticks 1 < /dev/null > "$dir/d1" 2>/dev/null
+"$BIN" --seed 1 --ticks 2 < /dev/null > "$dir/d2" 2>/dev/null
+"$BIN" --seed 1 --ticks 3 < /dev/null > "$dir/d3" 2>/dev/null
+hp1=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==1{print $5; exit}' "$dir/d1")
+hp2=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==2{print $5; exit}' "$dir/d1")
+if [ "$hp1" = "4" ] && [ "$hp2" = "4" ]; then
+    pass damage-both
+else
+    fail damage-both "after 1 fight want hp 4 and 4, got $hp1 and $hp2"
+fi
+hp1=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==1{print $5; exit}' "$dir/d2")
+hp2=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==2{print $5; exit}' "$dir/d2")
+if [ "$hp1" = "2" ] && [ "$hp2" = "2" ]; then
+    pass damage-tick2
+else
+    fail damage-tick2 "after 2 fights want hp 2 and 2, got $hp1 and $hp2"
+fi
+if awk '/^log$/{p=1;next} p && $1=="die" && ($2==1 || $2==2){n++} END{exit n==2?0:1}' "$dir/d3" &&
+    ! awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && ($1==1 || $1==2){found=1} END{exit found?0:1}' "$dir/d3"
+then
+    pass death-at-zero
+else
+    fail death-at-zero "after 3 fights (hp lands on 0) both should be dead"
+    cat "$dir/d3"
+fi
+
+# Age and strength: a created character grows at age 10.
+printf 'create\ntick 10\n' | "$BIN" --seed 1 --ticks 0 > "$dir/grow" 2>/dev/null
+age=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==3{print $3; exit}' "$dir/grow")
+str=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==3{print $4; exit}' "$dir/grow")
+if [ "$age" = "10" ] && [ "$str" = "3" ] &&
+    awk '/^log$/{p=1;next} p && $1=="grow" && $2==3{found=1} END{exit found?0:1}' "$dir/grow"
+then
+    pass grow
+else
+    fail grow "want id 3 age 10 str 3 and a grow 3 line; age=$age str=$str"
+    cat "$dir/grow"
+fi
+
+# A spawn appears within 40 ticks.
+"$BIN" --seed 1 --ticks 40 < /dev/null > "$dir/sp" 2>/dev/null
+if awk '/^log$/{p=1;next} p && $1=="spawn"{found=1} END{exit found?0:1}' "$dir/sp"
+then
+    pass spawn
+else
+    fail spawn "no spawn line within 40 ticks"
+    cat "$dir/sp"
+fi
+
+# Same-faction pairs do not fight. Founders are 0 and 1; spawn lines
+# record the faction of later ids.
+if awk '
+    /^log$/{p=1;next}
+    !p{next}
+    $1=="spawn"{fac[$2]=$3}
+    $1=="create"{fac[$2]=0}
+    $1=="fight"{
+        a=$2; b=$3
+        fa=(a==1)?0:(a==2)?1:fac[a]
+        fb=(b==1)?0:(b==2)?1:fac[b]
+        if (fa==fb){bad=1}
+    }
+    END{exit bad?1:0}
+' "$dir/sp"
+then
+    pass hostility
+else
+    fail hostility "a same-faction fight was logged"
+    cat "$dir/sp"
+fi
+
+# NPCs never stand on the door corridors.
+"$BIN" --seed 1 --ticks 200 < /dev/null > "$dir/corr" 2>/dev/null
+if awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && ($6==5 || $7==5){bad=1} END{exit bad?1:0}' "$dir/corr"
+then
+    pass no-corridor
+else
+    fail no-corridor "an NPC stood on a corridor tile"
+    awk '/^chars$/{p=1;next} p&&/^log$/{exit} p' "$dir/corr"
+fi
+
+# Wander is not a fixed direction: some living spawned NPC has moved
+# on x and some (or the same) on y from their spawn tile.
+if awk '
+    /^chars$/{in_ch=1;next}
+    in_ch && /^log$/{in_ch=0; in_log=1; next}
+    in_ch{x[$1]=$6; y[$1]=$7; ok[$1]=1}
+    in_log && $1=="spawn"{sx[$2]=$4; sy[$2]=$5; sp[$2]=1}
+    END{
+        dx=0; dy=0
+        for (id in sp) {
+            if (!ok[id]) continue
+            if (x[id]!=sx[id]) dx=1
+            if (y[id]!=sy[id]) dy=1
+        }
+        exit (dx && dy)?0:1
+    }
+' "$dir/corr"
+then
+    pass wander
+else
+    fail wander "no spawned NPC had moved on both axes"
+fi
+
+# Village spawn cap: at most 16 living characters in (0,0).
+"$BIN" --seed 1 --ticks 3000 < /dev/null > "$dir/vcap" 2>/dev/null
+nv=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $8==0 && $9==0{n++} END{print n+0}' "$dir/vcap")
+if [ "$nv" -le 16 ] && [ "$nv" -gt 0 ]; then
+    pass village-cap
+else
+    fail village-cap "village living count $nv, want 1..16"
+fi
+
+# possess of a character in another live room moves the view.
+{
+    echo create
+    i=0
+    while [ "$i" -lt 6 ]; do
+        echo e
+        i=$((i+1))
+    done
+} | "$BIN" --seed 1 --ticks 0 > "$dir/prepos" 2>/dev/null
+vid=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $8==0 && $9==0{print $1; exit}' "$dir/prepos")
+if [ -z "$vid" ]; then
+    fail possess-view "no living character left in the village"
+else
+    {
+        echo create
+        i=0
+        while [ "$i" -lt 6 ]; do
+            echo e
+            i=$((i+1))
+        done
+        echo "possess $vid"
+    } | "$BIN" --seed 1 --ticks 0 > "$dir/posview" 2>/dev/null
+    if grep -q '^view 0 0$' "$dir/posview" &&
+        grep -q "^player $vid\$" "$dir/posview"
+    then
+        pass possess-view
+    else
+        fail possess-view "possess $vid did not move the view to 0 0"
+        cat "$dir/posview"
+    fi
+fi
+
+# CR at the end of a line is stripped.
+if printf 'possess 1\r\n' | "$BIN" --seed 1 --ticks 0 > "$dir/cr" 2>/dev/null &&
+    grep -q '^player 1$' "$dir/cr"
+then
+    pass cr-strip
+else
+    fail cr-strip "possess 1 with CRLF did not take the character"
+    cat "$dir/cr"
+fi
+
+# A bad command prints a refusal, skips, and still dumps; later
+# commands still run. Exit 1.
+printf 'e\npossess 1\n' | "$BIN" --seed 1 --ticks 0 > "$dir/ref" 2>"$dir/ref.err"
+rc=$?
+if [ "$rc" -eq 1 ] &&
+    grep -q 'not possessing' "$dir/ref.err" &&
+    grep -q '^seed 1$' "$dir/ref" &&
+    grep -q '^map$' "$dir/ref" &&
+    grep -q '^player 1$' "$dir/ref"
+then
+    pass refuse-keeps-dump
+else
+    fail refuse-keeps-dump "rc=$rc, wanted exit 1, a refusal, a dump, and possess 1"
+    cat "$dir/ref.err"
+    cat "$dir/ref"
+fi
+
+# C1: at 1000 ticks the ring is full and dropped events are counted.
+"$BIN" --seed 1 --ticks 1000 < /dev/null > "$dir/t1000" 2>/dev/null
+trunc=$(awk '/^log$/{p=1;next} p{print; exit}' "$dir/t1000")
+nlog=$(awk '/^log$/{p=1;next} p && !seen{seen=1; if ($1=="log" && $2=="truncated") next} p{n++} END{print n+0}' "$dir/t1000")
+ntrunc=$(printf '%s\n' "$trunc" | awk '$1=="log" && $2=="truncated" && $3+0>0{print $3; exit}')
+if [ -n "$ntrunc" ] && [ "$nlog" -eq 256 ]; then
+    pass log-1000
+else
+    fail log-1000 "want 'log truncated N' (N>0) and 256 kept lines; got [$trunc] kept=$nlog"
+    awk '/^log$/{p=1} p' "$dir/t1000" | sed -n '1,8p'
+fi
+
+# Golden dump for seed 1 at 200 ticks, pinned by sha256.
+gold=test/gold/seed1-ticks200.sha256
+"$BIN" --seed 1 --ticks 200 < /dev/null > "$dir/goldrun" 2>/dev/null
+if [ ! -f "$gold" ]; then
+    fail gold-200 "missing $gold"
+else
+    got=$(sha256sum "$dir/goldrun" | awk '{print $1}')
+    exp=$(tr -d ' \t\r\n' < "$gold")
+    if [ "$got" = "$exp" ]; then
+        pass gold-200
+    else
+        fail gold-200 "sha256 $got != $exp"
+    fi
 fi
 
 echo "== $p pass, $f fail"
