@@ -7,13 +7,16 @@ CC     = cc
 CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Wpedantic \
          -Werror=implicit-function-declaration
 
+SRC = hamlet.c hamlet_world.c hamlet_view.c
+HDR = hamlet_world.h hamlet_view.h
+
 all: bin/hamlet
 
 bin:
 	mkdir -p bin
 
-bin/hamlet: hamlet.c | bin
-	$(CC) $(CFLAGS) -o $@ $<
+bin/hamlet: $(SRC) $(HDR) | bin
+	$(CC) $(CFLAGS) -o $@ $(SRC)
 
 test: all
 	sh test.sh
@@ -23,7 +26,7 @@ sanitize: bin
 	$(CC) -std=c99 -D_POSIX_C_SOURCE=200809L -O1 -g -Wall -Wextra -Wpedantic \
 		-Werror=implicit-function-declaration \
 		-fsanitize=address,undefined -fno-omit-frame-pointer \
-		-o bin/hamlet-sanitize hamlet.c
+		-o bin/hamlet-sanitize $(SRC)
 	BIN=bin/hamlet-sanitize sh test.sh
 
 check:

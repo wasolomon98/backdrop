@@ -1,0 +1,1145 @@
+/*
+ * hamlet_world.c -- the seeded village sim (working name).
+ * Provides: init, tick, command dispatch, and the text dump.
+ * Assumptions: ISO C99 and libc only; tiles are integer cells;
+ * the same seed and the same commands yield byte-identical dumps.
+ */
+
+/* Standard Headers */
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Local Headers */
+#include "hamlet_world.h"
+
+#define W           HAMLET_W
+#define H           HAMLET_H
+#define CX          HAMLET_CX
+#define CY          HAMLET_CY
+#define MAX_LIVE    HAMLET_MAX_LIVE
+#define MAX_SCENES  HAMLET_MAX_SCENES
+#define MAX_ACTORS  HAMLET_MAX_ACTORS
+#define MAX_LOG     HAMLET_MAX_LOG
+#define LOG_LEN     HAMLET_LOG_LEN
+#define LINE_CAP    HAMLET_LINE_CAP
+#define HP_START    HAMLET_HP_START
+#define STR_START   HAMLET_STR_START
+#define GROW_EVERY  HAMLET_GROW_EVERY
+#define SPAWN_MOD   HAMLET_SPAWN_MOD
+#define VILLAGE_CAP HAMLET_VILLAGE_CAP
+#define TICKS_MAX   HAMLET_TICKS_MAX
+
+typedef hamlet_actor actor;
+typedef hamlet_scene scene;
+typedef hamlet_world world;
+
+static const char *prog = "hamlet";
+static int g_refused;
+
+/* --------------------------------------------------------------------------- */
+
+static void die(const char *msg)
+{
+    fprintf(stderr, "%s: %s\n", prog, msg);
+    exit(1);
+}
+
+static void die_val(const char *why, const char *val)
+{
+    fprintf(stderr, "%s: %s: %s\n", prog, why, val);
+    exit(1);
+}
+
+static void refuse(const char *msg)
+{
+    fprintf(stderr, "%s: %s\n", prog, msg);
+    g_refused = 1;
+}
+
+static void refuse_val(const char *why, const char *val)
+{
+    fprintf(stderr, "%s: %s: %s\n", prog, why, val);
+    g_refused = 1;
+}
+
+/* Parse a non-negative integer in 0..max. On failure, die (cmd==0) or
+ * refuse (cmd==1). Returns 1 on success. */
+static int parse_u(const char *s, long long max, long long *out, int cmd)
+{
+    long long v;
+    char *end;
+
+    if (s[0] == '\0' || s[0] == '+' || isspace((unsigned char)s[0])) {
+        if (cmd)
+            refuse_val("not a number", s);
+        else
+            die_val("not a number", s);
+        return 0;
+    }
+    errno = 0;
+    v = strtoll(s, &end, 10);
+    if (end == s || *end != '\0') {
+        if (cmd)
+            refuse_val("not a number", s);
+        else
+            die_val("not a number", s);
+        return 0;
+    }
+    if (errno == ERANGE || v < 0 || v > max) {
+        if (cmd)
+            refuse_val("out of range", s);
+        else
+            die_val("out of range", s);
+        return 0;
+    }
+    *out = v;
+    return 1;
+}
+
+static int parse_nonneg(const char *s)
+{
+    long long v;
+
+    if (!parse_u(s, (long long)INT_MAX, &v, 0))
+        return 0;
+    return (int)v;
+}
+
+static int eq(const char *a, const char *b)
+{
+    return strcmp(a, b) == 0;
+}
+
+static uint32_t splitmix32(uint32_t *s)
+{
+    uint32_t z;
+
+    z = (*s += 0x9e3779b9u);
+    z = (z ^ (z >> 16)) * 0x85ebca6bu;
+    z = (z ^ (z >> 13)) * 0xc2b2ae35u;
+    return z ^ (z >> 16);
+}
+
+static uint32_t scene_seed(uint32_t world_seed, int sx, int sy)
+{
+    uint32_t s;
+
+    s = world_seed + 0xA5A5A5A5u;
+    s ^= (uint32_t)sx * 0x9e3779b9u;
+    s ^= (uint32_t)sy * 0x7f4a7c15u;
+    (void)splitmix32(&s);
+    return splitmix32(&s);
+}
+
+static void add_log(world *w, const char *fmt, ...)
+{
+    va_list ap;
+    char buf[LOG_LEN];
+    int n;
+
+    va_start(ap, fmt);
+    n = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= sizeof buf)
+        die("log line too long");
+    memcpy(w->logv[w->log_head], buf, (size_t)n + 1);
+    w->log_head = (w->log_head + 1) % MAX_LOG;
+    if (w->nlog < MAX_LOG)
+        w->nlog++;
+    w->nlog_all++;
+}
+
+/* --------------------------------------------------------------------------- */
+
+static int in_bounds(int x, int y)
+{
+    return x >= 0 && x < W && y >= 0 && y < H;
+}
+
+static int is_door(int x, int y)
+{
+    return (x == CX && y == 0) || (x == CX && y == H - 1) ||
+           (x == 0 && y == CY) || (x == W - 1 && y == CY);
+}
+
+static int is_corridor(int x, int y)
+{
+    return x == CX || y == CY;
+}
+
+static int walkable(const scene *s, int x, int y)
+{
+    return in_bounds(x, y) && s->tile[y][x] == '.';
+}
+
+static const scene *find_scene(const world *w, int sx, int sy)
+{
+    int i;
+
+    for (i = 0; i < MAX_SCENES; i++) {
+        if (w->scenes[i].used &&
+            w->scenes[i].sx == sx && w->scenes[i].sy == sy)
+            return &w->scenes[i];
+    }
+    return NULL;
+}
+
+static scene *find_scene_mut(world *w, int sx, int sy)
+{
+    return (scene *)find_scene(w, sx, sy);
+}
+
+static int is_village(int sx, int sy)
+{
+    return sx == 0 && sy == 0;
+}
+
+static int transient_count(const world *w)
+{
+    int i, n = 0;
+
+    for (i = 0; i < MAX_SCENES; i++) {
+        if (w->scenes[i].used &&
+            !is_village(w->scenes[i].sx, w->scenes[i].sy))
+            n++;
+    }
+    return n;
+}
+
+static actor *find_actor(world *w, int id)
+{
+    int i;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        if (w->actors[i].alive && w->actors[i].id == id)
+            return &w->actors[i];
+    }
+    return NULL;
+}
+
+static const actor *find_actor_c(const world *w, int id)
+{
+    int i;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        if (w->actors[i].alive && w->actors[i].id == id)
+            return &w->actors[i];
+    }
+    return NULL;
+}
+
+static actor *actor_at(world *w, int sx, int sy, int x, int y)
+{
+    int i;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        actor *a = &w->actors[i];
+        if (a->alive && a->sx == sx && a->sy == sy && a->x == x && a->y == y)
+            return a;
+    }
+    return NULL;
+}
+
+static const actor *actor_at_c(const world *w, int sx, int sy, int x, int y)
+{
+    int i;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        const actor *a = &w->actors[i];
+        if (a->alive && a->sx == sx && a->sy == sy && a->x == x && a->y == y)
+            return a;
+    }
+    return NULL;
+}
+
+static actor *alloc_actor(world *w)
+{
+    int i;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        if (!w->actors[i].alive) {
+            memset(&w->actors[i], 0, sizeof w->actors[i]);
+            w->actors[i].alive = 1;
+            w->actors[i].id = w->next_id++;
+            return &w->actors[i];
+        }
+    }
+    return NULL;
+}
+
+static void place_actor(actor *a, int faction, int sx, int sy, int x, int y)
+{
+    a->faction = faction;
+    a->age = 0;
+    a->str = STR_START;
+    a->hp = HP_START;
+    a->sx = sx;
+    a->sy = sy;
+    a->x = x;
+    a->y = y;
+}
+
+static void sort_ints(int *v, int n)
+{
+    int i, j, t;
+
+    for (i = 1; i < n; i++) {
+        t = v[i];
+        j = i;
+        while (j > 0 && v[j - 1] > t) {
+            v[j] = v[j - 1];
+            j--;
+        }
+        v[j] = t;
+    }
+}
+
+static void sort_xy(int *xs, int *ys, int n)
+{
+    int i, j, tx, ty;
+
+    for (i = 1; i < n; i++) {
+        tx = xs[i];
+        ty = ys[i];
+        j = i;
+        while (j > 0 && (xs[j - 1] > tx ||
+                         (xs[j - 1] == tx && ys[j - 1] > ty))) {
+            xs[j] = xs[j - 1];
+            ys[j] = ys[j - 1];
+            j--;
+        }
+        xs[j] = tx;
+        ys[j] = ty;
+    }
+}
+
+static void gather_ids(const world *w, int sx, int sy, int *ids, int *n)
+{
+    int i;
+
+    *n = 0;
+    for (i = 0; i < MAX_ACTORS; i++) {
+        const actor *a = &w->actors[i];
+        if (a->alive && a->sx == sx && a->sy == sy)
+            ids[(*n)++] = a->id;
+    }
+    sort_ints(ids, *n);
+}
+
+/* --------------------------------------------------------------------------- */
+
+static void gen_terrain(scene *s, uint32_t seed)
+{
+    int x, y;
+    uint32_t rng = seed;
+
+    for (y = 0; y < H; y++) {
+        for (x = 0; x < W; x++) {
+            if (x == 0 || y == 0 || x == W - 1 || y == H - 1)
+                s->tile[y][x] = is_door(x, y) ? '.' : '#';
+            else if (is_corridor(x, y))
+                s->tile[y][x] = '.';
+            else
+                s->tile[y][x] = (splitmix32(&rng) % 7u == 0) ? '#' : '.';
+        }
+    }
+    s->rng = rng;
+}
+
+static void gen_scene(world *w, scene *s, int sx, int sy)
+{
+    uint32_t seed;
+    actor *a;
+
+    seed = scene_seed((uint32_t)w->seed, sx, sy);
+    memset(s, 0, sizeof *s);
+    s->used = 1;
+    s->sx = sx;
+    s->sy = sy;
+    gen_terrain(s, seed);
+
+    if (sx == 0 && sy == 0) {
+        s->tile[3][2] = '.';
+        s->tile[3][4] = '.';
+        a = alloc_actor(w);
+        if (a == NULL)
+            die("out of actors");
+        place_actor(a, 0, 0, 0, 2, 3);
+        a = alloc_actor(w);
+        if (a == NULL)
+            die("out of actors");
+        place_actor(a, 1, 0, 0, 4, 3);
+    }
+}
+
+static void evict_actors(world *w, int sx, int sy)
+{
+    int i;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        actor *a = &w->actors[i];
+        if (a->alive && a->sx == sx && a->sy == sy) {
+            if (w->player == a->id)
+                w->player = 0;
+            a->alive = 0;
+        }
+    }
+}
+
+static void evict_lru(world *w)
+{
+    int i, best = -1;
+
+    for (i = 0; i < MAX_SCENES; i++) {
+        scene *s = &w->scenes[i];
+        scene *b;
+        if (!s->used || is_village(s->sx, s->sy))
+            continue;
+        if (best < 0) {
+            best = i;
+            continue;
+        }
+        b = &w->scenes[best];
+        if (s->last_visit < b->last_visit ||
+            (s->last_visit == b->last_visit &&
+             (s->sx < b->sx || (s->sx == b->sx && s->sy < b->sy))))
+            best = i;
+    }
+    if (best < 0)
+        die("no scene to evict");
+    add_log(w, "evict %d %d", w->scenes[best].sx, w->scenes[best].sy);
+    evict_actors(w, w->scenes[best].sx, w->scenes[best].sy);
+    w->scenes[best].used = 0;
+}
+
+static scene *ensure_scene(world *w, int sx, int sy)
+{
+    scene *s;
+    int i;
+
+    s = find_scene_mut(w, sx, sy);
+    if (s != NULL) {
+        w->visit_seq++;
+        s->last_visit = w->visit_seq;
+        return s;
+    }
+    if (!is_village(sx, sy) && transient_count(w) >= MAX_LIVE)
+        evict_lru(w);
+    s = NULL;
+    for (i = 0; i < MAX_SCENES; i++) {
+        if (!w->scenes[i].used) {
+            s = &w->scenes[i];
+            break;
+        }
+    }
+    if (s == NULL)
+        die("no scene slot");
+    gen_scene(w, s, sx, sy);
+    w->visit_seq++;
+    s->last_visit = w->visit_seq;
+    return s;
+}
+
+static void world_init(world *w, int seed)
+{
+    memset(w, 0, sizeof *w);
+    w->seed = seed;
+    w->next_id = 1;
+    ensure_scene(w, 0, 0);
+}
+
+/* --------------------------------------------------------------------------- */
+
+static int dir_delta(int dir, int *dx, int *dy)
+{
+    static const int ddx[4] = {0, 0, 1, -1};
+    static const int ddy[4] = {-1, 1, 0, 0};
+
+    if (dir < 0 || dir > 3)
+        return 0;
+    *dx = ddx[dir];
+    *dy = ddy[dir];
+    return 1;
+}
+
+/* Try to move actor a by (dx, dy). can_cross lets the player walk through
+ * a door into an adjacent scene. Returns 1 if the actor moved. */
+static int try_step(world *w, actor *a, int dx, int dy, int can_cross)
+{
+    scene *s;
+    const scene *dst;
+    int nx, ny, nsx, nsy, ex, ey;
+
+    s = find_scene_mut(w, a->sx, a->sy);
+    if (s == NULL)
+        return 0;
+    nx = a->x + dx;
+    ny = a->y + dy;
+    if (in_bounds(nx, ny)) {
+        if (!walkable(s, nx, ny))
+            return 0;
+        /* NPCs stay off the door cross so travel lanes stay open. */
+        if (!can_cross && is_corridor(nx, ny))
+            return 0;
+        if (actor_at(w, a->sx, a->sy, nx, ny) != NULL)
+            return 0;
+        a->x = nx;
+        a->y = ny;
+        return 1;
+    }
+    if (!can_cross || !is_door(a->x, a->y))
+        return 0;
+    nsx = a->sx + dx;
+    nsy = a->sy + dy;
+    ex = a->x;
+    ey = a->y;
+    if (dx == 1)
+        ex = 0;
+    else if (dx == -1)
+        ex = W - 1;
+    else if (dy == 1)
+        ey = 0;
+    else if (dy == -1)
+        ey = H - 1;
+    dst = find_scene(w, nsx, nsy);
+    if (dst != NULL && actor_at(w, nsx, nsy, ex, ey) != NULL)
+        return 0;
+    (void)ensure_scene(w, nsx, nsy);
+    if (actor_at(w, nsx, nsy, ex, ey) != NULL)
+        return 0;
+    a->sx = nsx;
+    a->sy = nsy;
+    a->x = ex;
+    a->y = ey;
+    if (w->player == a->id) {
+        w->view_sx = nsx;
+        w->view_sy = nsy;
+    }
+    return 1;
+}
+
+static int manhattan(int x0, int y0, int x1, int y1)
+{
+    int dx = x1 - x0;
+    int dy = y1 - y0;
+
+    if (dx < 0)
+        dx = -dx;
+    if (dy < 0)
+        dy = -dy;
+    return dx + dy;
+}
+
+static int adjacent(const actor *a, const actor *b)
+{
+    return a->sx == b->sx && a->sy == b->sy &&
+           manhattan(a->x, a->y, b->x, b->y) == 1;
+}
+
+static int hostile(const actor *a, const actor *b)
+{
+    return a->faction != b->faction;
+}
+
+static actor *nearest_enemy(world *w, const actor *a)
+{
+    int i, best_d = -1;
+    actor *best = NULL;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        actor *b = &w->actors[i];
+        int d;
+        if (!b->alive || b == a || b->sx != a->sx || b->sy != a->sy)
+            continue;
+        if (!hostile(a, b))
+            continue;
+        d = manhattan(a->x, a->y, b->x, b->y);
+        if (best == NULL || d < best_d || (d == best_d && b->id < best->id)) {
+            best = b;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+static int toward(int from, int to)
+{
+    if (to > from)
+        return 1;
+    if (to < from)
+        return -1;
+    return 0;
+}
+
+static void ai_move(world *w, actor *a)
+{
+    scene *s;
+    actor *e;
+    int dx = 0, dy = 0, dir;
+
+    if (w->player == a->id)
+        return;
+    s = find_scene_mut(w, a->sx, a->sy);
+    if (s == NULL)
+        return;
+    e = nearest_enemy(w, a);
+    if (e != NULL) {
+        int adx, ady, ux, uy;
+        if (adjacent(a, e))
+            return;
+        adx = e->x - a->x;
+        ady = e->y - a->y;
+        ux = adx < 0 ? -adx : adx;
+        uy = ady < 0 ? -ady : ady;
+        if (ux >= uy)
+            dx = toward(a->x, e->x);
+        else
+            dy = toward(a->y, e->y);
+        (void)try_step(w, a, dx, dy, 0);
+        return;
+    }
+    dir = (int)(splitmix32(&s->rng) % 4u);
+    if (dir_delta(dir, &dx, &dy))
+        (void)try_step(w, a, dx, dy, 0);
+}
+
+static void grow_scene(world *w, int sx, int sy)
+{
+    int ids[MAX_ACTORS], n, i;
+
+    gather_ids(w, sx, sy, ids, &n);
+    for (i = 0; i < n; i++) {
+        actor *a = find_actor(w, ids[i]);
+        int new_str;
+        if (a == NULL)
+            continue;
+        a->age++;
+        new_str = STR_START + a->age / GROW_EVERY;
+        if (new_str != a->str) {
+            a->str = new_str;
+            add_log(w, "grow %d", a->id);
+        }
+    }
+}
+
+static void fight_scene(world *w, int sx, int sy)
+{
+    int ids[MAX_ACTORS], dmg[MAX_ACTORS], n, i, j;
+
+    gather_ids(w, sx, sy, ids, &n);
+    for (i = 0; i < n; i++)
+        dmg[i] = 0;
+    for (i = 0; i < n; i++) {
+        actor *a = find_actor(w, ids[i]);
+        for (j = i + 1; j < n; j++) {
+            actor *b = find_actor(w, ids[j]);
+            if (a == NULL || b == NULL)
+                continue;
+            if (!adjacent(a, b) || !hostile(a, b))
+                continue;
+            dmg[i] += b->str;
+            dmg[j] += a->str;
+            add_log(w, "fight %d %d", a->id, b->id);
+        }
+    }
+    for (i = 0; i < n; i++) {
+        actor *a = find_actor(w, ids[i]);
+        if (a == NULL)
+            continue;
+        a->hp -= dmg[i];
+        if (a->hp <= 0) {
+            add_log(w, "die %d", a->id);
+            if (w->player == a->id)
+                w->player = 0;
+            a->alive = 0;
+        }
+    }
+}
+
+static int scene_actor_count(const world *w, int sx, int sy)
+{
+    int i, n = 0;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        const actor *a = &w->actors[i];
+        if (a->alive && a->sx == sx && a->sy == sy)
+            n++;
+    }
+    return n;
+}
+
+static void spawn_scene(world *w, scene *s)
+{
+    int x, y, nempty, pick, faction;
+    actor *a;
+
+    if (s->sx != 0 || s->sy != 0)
+        return;
+    if (splitmix32(&s->rng) % (uint32_t)SPAWN_MOD != 0)
+        return;
+    if (scene_actor_count(w, s->sx, s->sy) >= VILLAGE_CAP)
+        return;
+    nempty = 0;
+    for (y = 0; y < H; y++) {
+        for (x = 0; x < W; x++) {
+            if (!walkable(s, x, y) || is_corridor(x, y))
+                continue;
+            if (actor_at(w, s->sx, s->sy, x, y) != NULL)
+                continue;
+            nempty++;
+        }
+    }
+    if (nempty == 0)
+        return;
+    pick = (int)(splitmix32(&s->rng) % (uint32_t)nempty);
+    faction = (int)(splitmix32(&s->rng) % 2u);
+    for (y = 0; y < H; y++) {
+        for (x = 0; x < W; x++) {
+            if (!walkable(s, x, y) || is_corridor(x, y))
+                continue;
+            if (actor_at(w, s->sx, s->sy, x, y) != NULL)
+                continue;
+            if (pick-- > 0)
+                continue;
+            a = alloc_actor(w);
+            if (a == NULL)
+                return;
+            place_actor(a, faction, s->sx, s->sy, x, y);
+            add_log(w, "spawn %d %d %d %d", a->id, faction, x, y);
+            return;
+        }
+    }
+}
+
+static void world_tick(world *w)
+{
+    int i, k, n = 0;
+    int sx[MAX_SCENES], sy[MAX_SCENES];
+
+    w->tick++;
+    for (i = 0; i < MAX_SCENES; i++) {
+        if (w->scenes[i].used) {
+            sx[n] = w->scenes[i].sx;
+            sy[n] = w->scenes[i].sy;
+            n++;
+        }
+    }
+    sort_xy(sx, sy, n);
+    for (i = 0; i < n; i++) {
+        scene *s = find_scene_mut(w, sx[i], sy[i]);
+        int ids[MAX_ACTORS], na;
+        if (s == NULL)
+            continue;
+        grow_scene(w, sx[i], sy[i]);
+        gather_ids(w, sx[i], sy[i], ids, &na);
+        for (k = 0; k < na; k++) {
+            actor *a = find_actor(w, ids[k]);
+            if (a != NULL)
+                ai_move(w, a);
+        }
+        fight_scene(w, sx[i], sy[i]);
+        spawn_scene(w, s);
+    }
+}
+
+/* --------------------------------------------------------------------------- */
+
+static void cmd_create(world *w)
+{
+    scene *s;
+    actor *a;
+    int x, y, px, py, found;
+
+    s = find_scene_mut(w, w->view_sx, w->view_sy);
+    if (s == NULL) {
+        refuse("no current scene");
+        return;
+    }
+    a = alloc_actor(w);
+    if (a == NULL) {
+        refuse("out of actors");
+        return;
+    }
+    found = 0;
+    px = CX;
+    py = CY;
+    if (walkable(s, CX, CY) && actor_at(w, s->sx, s->sy, CX, CY) == NULL) {
+        found = 1;
+    } else {
+        for (y = 0; y < H && !found; y++) {
+            for (x = 0; x < W; x++) {
+                if (walkable(s, x, y) &&
+                    actor_at(w, s->sx, s->sy, x, y) == NULL) {
+                    px = x;
+                    py = y;
+                    found = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (!found) {
+        a->alive = 0;
+        refuse("no space to create");
+        return;
+    }
+    place_actor(a, 0, s->sx, s->sy, px, py);
+    w->player = a->id;
+    add_log(w, "create %d", a->id);
+}
+
+static void cmd_possess(world *w, int id)
+{
+    actor *a;
+    scene *s;
+    char buf[32];
+    int n;
+
+    a = find_actor(w, id);
+    if (a == NULL) {
+        n = snprintf(buf, sizeof buf, "%d", id);
+        if (n < 0 || (size_t)n >= sizeof buf) {
+            refuse("no such character");
+            return;
+        }
+        refuse_val("no such character", buf);
+        return;
+    }
+    w->player = a->id;
+    w->view_sx = a->sx;
+    w->view_sy = a->sy;
+    s = find_scene_mut(w, a->sx, a->sy);
+    if (s != NULL) {
+        w->visit_seq++;
+        s->last_visit = w->visit_seq;
+    }
+}
+
+static void cmd_move(world *w, int dir)
+{
+    actor *a;
+    int dx, dy;
+
+    if (w->player == 0) {
+        refuse("not possessing");
+        return;
+    }
+    a = find_actor(w, w->player);
+    if (a == NULL) {
+        refuse("not possessing");
+        return;
+    }
+    if (!dir_delta(dir, &dx, &dy)) {
+        refuse("bad direction");
+        return;
+    }
+    (void)try_step(w, a, dx, dy, 1);
+    w->view_sx = a->sx;
+    w->view_sy = a->sy;
+    world_tick(w);
+}
+
+/* --------------------------------------------------------------------------- */
+
+static void dump_world(const world *w, FILE *out)
+{
+    const scene *s;
+    const actor *a;
+    int i, n, x, y;
+    int ids[MAX_ACTORS];
+    int xs[MAX_SCENES], ys[MAX_SCENES];
+    int start;
+    char row[W + 1];
+
+    fprintf(out, "seed %d\n", w->seed);
+    fprintf(out, "tick %lld\n", w->tick);
+    fprintf(out, "view %d %d\n", w->view_sx, w->view_sy);
+    fprintf(out, "player %d\n", w->player);
+
+    n = 0;
+    for (i = 0; i < MAX_SCENES; i++) {
+        if (w->scenes[i].used) {
+            xs[n] = w->scenes[i].sx;
+            ys[n] = w->scenes[i].sy;
+            n++;
+        }
+    }
+    sort_xy(xs, ys, n);
+    fprintf(out, "live %d", n);
+    for (i = 0; i < n; i++)
+        fprintf(out, " %d,%d", xs[i], ys[i]);
+    fprintf(out, "\n");
+
+    fprintf(out, "map\n");
+    s = find_scene(w, w->view_sx, w->view_sy);
+    if (s == NULL)
+        die("view scene missing");
+    for (y = 0; y < H; y++) {
+        for (x = 0; x < W; x++) {
+            a = actor_at_c(w, s->sx, s->sy, x, y);
+            if (a != NULL && a->id == w->player)
+                row[x] = '@';
+            else if (a != NULL) {
+                int f = a->faction;
+                if (f < 0)
+                    f = 0;
+                if (f > 25)
+                    f = 25;
+                row[x] = (char)('A' + f);
+            } else {
+                row[x] = s->tile[y][x];
+            }
+        }
+        row[W] = '\0';
+        fprintf(out, "%s\n", row);
+    }
+
+    fprintf(out, "chars\n");
+    n = 0;
+    for (i = 0; i < MAX_ACTORS; i++) {
+        if (w->actors[i].alive)
+            ids[n++] = w->actors[i].id;
+    }
+    sort_ints(ids, n);
+    for (i = 0; i < n; i++) {
+        a = find_actor_c(w, ids[i]);
+        if (a == NULL)
+            continue;
+        fprintf(out, "%d %d %lld %d %d %d %d %d %d\n",
+                a->id, a->faction, a->age, a->str, a->hp,
+                a->x, a->y, a->sx, a->sy);
+    }
+
+    fprintf(out, "log\n");
+    if (w->nlog_all > (long long)w->nlog)
+        fprintf(out, "log truncated %lld\n",
+                w->nlog_all - (long long)w->nlog);
+    start = (w->log_head - w->nlog + MAX_LOG) % MAX_LOG;
+    for (i = 0; i < w->nlog; i++)
+        fprintf(out, "%s\n", w->logv[(start + i) % MAX_LOG]);
+}
+
+/* Padding and command separators are space and tab only. CR is a
+ * line ending and is stripped by read_line. */
+static int is_pad(unsigned char c)
+{
+    return c == ' ' || c == '\t';
+}
+
+static char *trim(char *s)
+{
+    char *e;
+
+    while (*s != '\0' && is_pad((unsigned char)*s))
+        s++;
+    if (*s == '\0')
+        return s;
+    e = s + strlen(s);
+    e--;
+    while (e > s && is_pad((unsigned char)*e))
+        *e-- = '\0';
+    return s;
+}
+
+static void split_cmd(char *s, char **word, char **rest)
+{
+    *word = s;
+    while (*s != '\0' && !is_pad((unsigned char)*s))
+        s++;
+    if (*s == '\0') {
+        *rest = s;
+        return;
+    }
+    *s++ = '\0';
+    while (*s != '\0' && is_pad((unsigned char)*s))
+        s++;
+    *rest = s;
+}
+
+static int parse_dir(const char *wrd)
+{
+    if (eq(wrd, "n") || eq(wrd, "north"))
+        return 0;
+    if (eq(wrd, "s") || eq(wrd, "south"))
+        return 1;
+    if (eq(wrd, "e") || eq(wrd, "east"))
+        return 2;
+    if (eq(wrd, "w") || eq(wrd, "west"))
+        return 3;
+    return -1;
+}
+
+/* Returns 1 to keep looping, 0 to stop (quit). */
+static int do_command(world *w, char *line)
+{
+    char *word, *rest, *tok, *extra;
+    int d, i;
+
+    line = trim(line);
+    if (line[0] == '\0')
+        return 1;
+    split_cmd(line, &word, &rest);
+    d = parse_dir(word);
+    if (d >= 0) {
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
+        cmd_move(w, d);
+        return 1;
+    }
+    if (eq(word, "look")) {
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
+        dump_world(w, stdout);
+        return 1;
+    }
+    if (eq(word, "quit")) {
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
+        return 0;
+    }
+    if (eq(word, "create")) {
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
+        cmd_create(w);
+        return 1;
+    }
+    if (eq(word, "possess")) {
+        long long id;
+
+        if (rest[0] == '\0') {
+            refuse("missing character id");
+            return 1;
+        }
+        split_cmd(rest, &tok, &extra);
+        if (extra[0] != '\0') {
+            refuse_val("unexpected operand", extra);
+            return 1;
+        }
+        if (!parse_u(tok, (long long)INT_MAX, &id, 1))
+            return 1;
+        cmd_possess(w, (int)id);
+        return 1;
+    }
+    if (eq(word, "tick")) {
+        long long nt;
+
+        if (rest[0] == '\0')
+            nt = 1;
+        else {
+            split_cmd(rest, &tok, &extra);
+            if (extra[0] != '\0') {
+                refuse_val("unexpected operand", extra);
+                return 1;
+            }
+            if (!parse_u(tok, (long long)TICKS_MAX, &nt, 1))
+                return 1;
+        }
+        for (i = 0; i < nt; i++)
+            world_tick(w);
+        return 1;
+    }
+    refuse_val("unknown command", word);
+    return 1;
+}
+
+
+/* --------------------------------------------------------------------------- */
+/* Public wrappers (display and the batch CLI).                                 */
+/* --------------------------------------------------------------------------- */
+
+void hamlet_die(const char *msg)
+{
+    die(msg);
+}
+
+int hamlet_eq(const char *a, const char *b)
+{
+    return eq(a, b);
+}
+
+int hamlet_parse_u(const char *s, long long max, long long *out, int cmd)
+{
+    return parse_u(s, max, out, cmd);
+}
+
+int hamlet_parse_nonneg(const char *s)
+{
+    return parse_nonneg(s);
+}
+
+int hamlet_refused(void)
+{
+    return g_refused;
+}
+
+void hamlet_world_init(hamlet_world *w, int seed)
+{
+    world_init(w, seed);
+}
+
+void hamlet_world_tick(hamlet_world *w)
+{
+    world_tick(w);
+}
+
+void hamlet_world_dump(const hamlet_world *w, FILE *out)
+{
+    dump_world(w, out);
+}
+
+int hamlet_world_command(hamlet_world *w, char *line)
+{
+    return do_command(w, line);
+}
+
+int hamlet_village_alive(const hamlet_world *w)
+{
+    int i;
+
+    for (i = 0; i < MAX_ACTORS; i++) {
+        const actor *a = &w->actors[i];
+        if (a->alive && a->sx == 0 && a->sy == 0)
+            return 1;
+    }
+    return 0;
+}
+
+const hamlet_scene *hamlet_find_scene(const hamlet_world *w, int sx, int sy)
+{
+    return find_scene(w, sx, sy);
+}
+
+const hamlet_actor *hamlet_actor_at(const hamlet_world *w,
+                                   int sx, int sy, int x, int y)
+{
+    return actor_at_c(w, sx, sy, x, y);
+}
+
+int hamlet_log_len(const hamlet_world *w)
+{
+    return w->nlog;
+}
+
+const char *hamlet_log_entry(const hamlet_world *w, int i)
+{
+    int start;
+
+    if (i < 0 || i >= w->nlog)
+        return NULL;
+    start = (w->log_head - w->nlog + MAX_LOG) % MAX_LOG;
+    return w->logv[(start + i) % MAX_LOG];
+}

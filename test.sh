@@ -35,7 +35,7 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 
-USAGE="usage: hamlet [--seed N] [--ticks N] [-h | --help]"
+USAGE="usage: hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [-h | --help]"
 want help-stdout "$USAGE" "$BIN" --help
 want help-h      "$USAGE" "$BIN" -h
 
@@ -55,6 +55,11 @@ dies seed-minus   "$BIN" --seed -1
 dies ticks-minus  "$BIN" --ticks -1
 # N1: --ticks is capped so a huge N cannot overflow a counter.
 dies ticks-cap    "$BIN" --ticks 10000001
+dies time-missing "$BIN" --time
+dies time-bad     "$BIN" --time abc
+dies time-minus   "$BIN" --time -1
+dies ppm-missing  "$BIN" --ppm
+dies time-and-ticks sh -c "$BIN --seed 1 --ticks 0 --time 0"
 
 # Determinism: two runs, same seed and inputs, byte-identical stdout.
 mkdir -p out
@@ -595,6 +600,117 @@ else
     else
         fail gold-200 "sha256 $got != $exp"
     fi
+fi
+
+
+# Display clock: --time 0 is cycle 1 of the starting village (seed == base).
+"$BIN" --seed 1 --time 0 > "$dir/t0" 2>/dev/null
+if grep -q '^base 1$' "$dir/t0" &&
+    grep -q '^cycle 1$' "$dir/t0" &&
+    grep -q '^seed 1$' "$dir/t0" &&
+    grep -q '^tick 0$' "$dir/t0" &&
+    grep -q '^time 0.000$' "$dir/t0"
+then
+    pass time-zero
+else
+    fail time-zero "unexpected frame meta"; cat "$dir/t0"
+fi
+
+# Seed 1's first village empties early, so a 25s frame has already rerolled.
+"$BIN" --seed 1 --time 25 > "$dir/t25a" 2>/dev/null
+if grep -q '^base 1$' "$dir/t25a" &&
+    grep -q '^cycle 2$' "$dir/t25a" &&
+    grep -q '^seed 1614480030$' "$dir/t25a" &&
+    grep -q '^tick 97$' "$dir/t25a"
+then
+    pass cycle-reroll
+else
+    fail cycle-reroll "want cycle 2 seed 1614480030 tick 97"; cat "$dir/t25a"
+fi
+
+"$BIN" --seed 1 --time 25 > "$dir/t25b" 2>/dev/null
+if cmp -s "$dir/t25a" "$dir/t25b"; then
+    pass time-determinism
+else
+    fail time-determinism "stdout differed"
+fi
+
+# A later time must not silently stay on the same cycle tick.
+"$BIN" --seed 1 --time 50 > "$dir/t50" 2>/dev/null
+if cmp -s "$dir/t25a" "$dir/t50"; then
+    fail time-advances "time 25 and time 50 were identical"
+else
+    pass time-advances
+fi
+
+# PPM still: 1920x1080 Graphite, title in the top band, log in the bottom.
+"$BIN" --seed 1 --time 25 --ppm "$dir/still.ppm" > "$dir/t25ppm" 2>/dev/null
+ppm_ok=0
+if cmp -s "$dir/t25a" "$dir/t25ppm"; then
+    python3 - "$dir/still.ppm" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, 'rb') as f:
+    magic = f.readline()
+    dim = f.readline()
+    maxv = f.readline()
+    if magic != b'P6\n' or maxv != b'255\n':
+        sys.exit('bad header')
+    w, h = map(int, dim.split())
+    if w != 1920 or h != 1080:
+        sys.exit('size %dx%d' % (w, h))
+    data = f.read()
+if len(data) != w * h * 3:
+    sys.exit('payload %d' % len(data))
+
+def pix(x, y):
+    o = (y * w + x) * 3
+    return data[o], data[o+1], data[o+2]
+
+if pix(0, 0) != (0xFA, 0xFA, 0xFA):
+    sys.exit('bg at 0,0 is %s' % (pix(0, 0),))
+
+accent = 0
+accent_y_ok = True
+for y in range(1080):
+    for x in range(1920):
+        if pix(x, y) == (0xC8, 0x10, 0x2E):
+            accent += 1
+            if y >= 280 or (480 <= x < 1440 and 280 <= y < 800):
+                accent_y_ok = False
+if accent < 100:
+    sys.exit('title accent pixels %d' % accent)
+if not accent_y_ok:
+    sys.exit('accent leaked into the write-panel box')
+
+dim = (0x5F, 0x63, 0x68)
+found = False
+for y in range(816, 832):
+    for x in range(32, 80):
+        if pix(x, y) == dim:
+            found = True
+            break
+    if found:
+        break
+if not found:
+    sys.exit('no log label in the bottom band')
+sys.exit(0)
+PY
+    if [ $? -eq 0 ]; then
+        ppm_ok=1
+    fi
+fi
+if [ "$ppm_ok" -eq 1 ]; then
+    pass ppm-still
+else
+    fail ppm-still "ppm failed checks"
+fi
+
+"$BIN" --seed 1 --time 25 --ppm "$dir/still2.ppm" > /dev/null 2>&1
+if cmp -s "$dir/still.ppm" "$dir/still2.ppm"; then
+    pass ppm-determinism
+else
+    fail ppm-determinism "ppm bytes differed"
 fi
 
 echo "== $p pass, $f fail"

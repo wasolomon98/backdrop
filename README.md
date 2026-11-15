@@ -3,7 +3,8 @@
 Working name for a small Dwarf Fortress-style "true sim" roguelike. The
 final name is Solomon's. GREY GOO owns the project at his request
 (2026-11-15). A first cut only: one village, a few live scenes, no world
-history, no graphics.
+history. The batch program still dumps text; `--ppm` writes a Graphite
+still of the starting village for the 94rd3n monitor (via vigil).
 
 This is a batch program: it reads flags and a command script on stdin,
 then prints a state dump on stdout (and also on `look`). It is not a
@@ -20,11 +21,12 @@ scratch files under `out/` (gitignored).
 
 ## Usage
 
-    hamlet [--seed N] [--ticks N] [-h | --help]
+    hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [-h | --help]
 
 `--seed` defaults to 1. `--ticks N` runs N fixed ticks before reading
-commands, with N at most 10,000,000. Commands come on stdin, one per
-line, to EOF:
+commands, with N at most 10,000,000. `--time SEC` and `--ppm PATH` are
+the display path (see below); they cannot be combined with `--ticks`.
+Commands come on stdin, one per line, to EOF:
 
 - `possess <id>` — take over an existing living character
 - `create` — make a new character in the current scene and possess it
@@ -87,6 +89,25 @@ number dropped. Log lines (one event each):
   coordinates.
 - Other scenes start empty and do not spawn. NPCs cannot walk between
   scenes, and they cannot step onto the door corridors.
+
+## Display frame
+
+`--time SEC` / `--ppm PATH` drive a 1920x1080 Graphite still of the
+starting village, the same frame vigil pins with `--scene hamlet`. This
+path does not print the batch dump: it prints `base`, `cycle`, `seed`,
+`tick`, and `time`. `--time` defaults to 0 when only `--ppm` is given.
+
+The village stays loaded. The clock is 4 ticks per second. A cycle
+rerolls the village from a fresh seed (derived from the base seed and
+the cycle number; cycle 1 keeps the base seed) after 600 ticks or when
+no one is left alive, whichever is first. The header shows `THE GARDEN`,
+the cycle, the current seed, and the tick; the event log sits in the
+bottom band. Those labels stay outside the Super+Enter write-panel box
+at (480, 280) 960x520. The frame never shows a host name, IP, user name,
+or path.
+
+The still is Graphite (`bg` `#FAFAFA`, crimson accent only on the title)
+with 8-point layout and 4-point detail spacing.
 - Factions are hostile when they differ. Strength is `2 + age/10`;
   starting hp is 6. A fight is one clash between 4-adjacent hostiles
   each tick; both deal their current strength at once.

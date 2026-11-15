@@ -1,0 +1,62 @@
+/*
+ * hamlet_view.h -- Graphite frame of the pinned village, with cycle reroll.
+ * Working name.
+ *
+ * Provides: a clocked view over hamlet_world that rerolls the village
+ * every HAMLET_CYCLE_TICKS (or when it is empty), and draws a 1920x1080
+ * Graphite frame. Chrome (title, cycle, seed, tick, log) sits outside
+ * the Super+Enter write-panel box at (480, 280) 960x520. ISO C99, libc
+ * only; the same seed and time yield the same pixels.
+ */
+#ifndef HAMLET_VIEW_H
+#define HAMLET_VIEW_H
+
+#include "hamlet_world.h"
+#include <stdint.h>
+
+enum {
+    HAMLET_FRAME_W = 1920,
+    HAMLET_FRAME_H = 1080,
+    HAMLET_CYCLE_TICKS = 600,
+    HAMLET_TICK_HZ = 4,          /* ticks per second on the display clock */
+    HAMLET_CELL = 48,
+    HAMLET_GRID_X = 696,         /* (1920-11*48)/2, 8-grid */
+    HAMLET_GRID_Y = 176,         /* 8-grid; under the 64 px header */
+    HAMLET_HEADER_X = 32,
+    HAMLET_HEADER_Y = 16,
+    HAMLET_HEADER_H = 48,
+    HAMLET_LOG_X = 32,
+    HAMLET_LOG_Y = 816,          /* below the write-panel (y=800) */
+    HAMLET_LOG_LH = 20,          /* 4-grid line height */
+    HAMLET_LOG_MAX = 12
+};
+
+/* Graphite roles (VISUAL.md), 0xRRGGBB. */
+#define HAMLET_COL_BG      0xFAFAFAu
+#define HAMLET_COL_BG_ALT  0xEEEEEFu
+#define HAMLET_COL_FG      0x202124u
+#define HAMLET_COL_FG_DIM  0x5F6368u
+#define HAMLET_COL_BORDER  0xD0D0D4u
+#define HAMLET_COL_ACCENT  0xC8102Eu
+#define HAMLET_COL_OK      0x2E6E32u
+#define HAMLET_COL_INFO    0x0055C3u
+
+typedef struct {
+    int base_seed;
+    int cycle;
+    long long total_ticks;
+    int ready;
+    hamlet_world w;
+} hamlet_view;
+
+int hamlet_cycle_seed(int base, int cycle);
+
+void hamlet_view_open(hamlet_view *v, int seed);
+void hamlet_view_seek(hamlet_view *v, long long total_ticks);
+void hamlet_view_seek_time(hamlet_view *v, double t_sec);
+void hamlet_view_draw(const hamlet_view *v, uint32_t *px, int w, int h,
+                     int stride_bytes, double drift_x, double drift_y);
+int hamlet_view_write_ppm(const hamlet_view *v, const char *path,
+                          double drift_x, double drift_y);
+
+#endif
