@@ -5,21 +5,26 @@ final name is Solomon's. GREY GOO owns the project at his request
 (2026-11-15). A first cut only: one village, a few live scenes, no world
 history, no graphics.
 
-The same `--seed` and the same inputs produce byte-identical output.
+This is a batch program: it reads flags and a command script on stdin,
+then prints a state dump on stdout (and also on `look`). It is not a
+live terminal UI. There is no raw mode and no screen to restore. The
+same `--seed` and the same inputs produce byte-identical output.
 
 ## Build and test
 
     make
     make test
 
-The binary is `bin/hamlet`. Nothing is installed.
+The binary is `bin/hamlet`. Nothing is installed. The sheet writes
+scratch files under `out/` (gitignored).
 
 ## Usage
 
     hamlet [--seed N] [--ticks N] [-h | --help]
 
 `--seed` defaults to 1. `--ticks N` runs N fixed ticks before reading
-commands. Commands come on stdin, one per line, to EOF:
+commands, with N at most 10,000,000. Commands come on stdin, one per
+line, to EOF:
 
 - `possess <id>` — take over an existing living character
 - `create` — make a new character in the current scene and possess it
@@ -29,8 +34,10 @@ commands. Commands come on stdin, one per line, to EOF:
 - `quit` — stop reading commands
 
 Blank lines are ignored. After commands (and after `--ticks` alone) the
-program prints one state dump and exits 0. Complaints go to stderr and
-exit 1.
+program prints one state dump. A bad command prints a refusal on
+stderr, is skipped, and later commands still run; the dump is still
+printed and the process exits 1. Flag and usage errors still exit 1
+without a dump.
 
 ## State dump
 
@@ -44,8 +51,9 @@ exit 1.
     #.........#
     ...
     chars
-    1 0 20 4 5 3 3 0 0
+    1 0 20 4 6 3 3 0 0
     log
+    log truncated 12
     2 fight 1 2
 
 `chars` columns are: id, faction, age, str, hp, x, y, scene-x, scene-y.
@@ -53,7 +61,9 @@ The map is the `view` scene: `#` wall, `.` floor, `@` the possessed
 character, `A`/`B`/… other living characters by faction. `live` lists
 every loaded scene, sorted by x then y.
 
-Log lines (one event each):
+The dump's log is a ring of the most recent 256 events. If any earlier
+event was dropped, the first line is `log truncated N`, where N is the
+number dropped. Log lines (one event each):
 
 - `spawn ID faction x y`
 - `create ID`
@@ -64,18 +74,21 @@ Log lines (one event each):
 
 ## Defaults (first cut)
 
-- 11×11 rooms with a wall border and a door at the midpoint of each edge.
-- Scene (0,0) is the village: two characters of hostile factions start at
-  (2,3) and (4,3) and walk toward each other. Newcomers may spawn in the
-  village only, never on the door corridors.
+- 11x11 rooms with a wall border and a door at the midpoint of each edge.
+- Scene (0,0) is the village: two characters of hostile factions start
+  at (2,3) and (4,3) and walk toward each other. Newcomers may spawn in
+  the village only, never on the door corridors, up to 16 living
+  characters.
+- The village at (0,0) stays live and does not count toward the
+  3-scene cap. This is a design default, open to Solomon's ruling.
+  Entering a fourth *other* room evicts the least recently visited
+  non-village scene (tie: lower x, then lower y). An evicted scene is
+  forgotten; walking back regenerates it from the seed and its
+  coordinates.
 - Other scenes start empty and do not spawn. NPCs cannot walk between
   scenes, and they cannot step onto the door corridors.
 - Factions are hostile when they differ. Strength is `2 + age/10`;
-  starting hp is 5. A fight is one clash between 4-adjacent hostiles
+  starting hp is 6. A fight is one clash between 4-adjacent hostiles
   each tick; both deal their current strength at once.
-- At most three scenes are live. Entering a fourth evicts the least
-  recently visited (tie: lower x, then lower y). An evicted scene is
-  forgotten; walking back regenerates it from the seed and its
-  coordinates.
 
 Repo: `/workspace/hamlet`. Local commits only; do not push.
