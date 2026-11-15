@@ -1,7 +1,8 @@
 /*
  * hamlet.c -- a small true-sim village (working name).
  * Provides: a seeded, fixed-tick text-grid sim with possess/create
- * and at most three live scenes, dumped as plain text.
+ * and a pinned village plus at most three other live scenes,
+ * dumped as plain text.
  * Assumptions: ISO C99 and libc only; tiles are integer cells;
  * the same seed and the same stdin commands yield byte-identical stdout.
  */
@@ -22,19 +23,22 @@
 #define CX          5
 #define CY          5
 #define MAX_LIVE    3
+#define MAX_SCENES  (MAX_LIVE + 1)  // village plus three transients
 #define MAX_ACTORS  64
 #define MAX_LOG     256
 #define LOG_LEN     96
 #define LINE_CAP    256
-#define HP_START    5
+#define HP_START    6
 #define STR_START   2
 #define GROW_EVERY  10
 #define SPAWN_MOD   8
+#define VILLAGE_CAP 16
+#define TICKS_MAX   10000000
 
 typedef struct {
     int id;
     int faction;
-    int age;
+    long long age;
     int str;
     int hp;
     int x;
@@ -48,26 +52,29 @@ typedef struct {
     int used;
     int sx;
     int sy;
-    int last_visit;
+    long long last_visit;
     uint32_t rng;
     char tile[H][W];
 } scene;
 
 typedef struct {
     int seed;
-    int tick;
-    int visit_seq;
+    long long tick;
+    long long visit_seq;
     int next_id;
     int player;                 // 0 = none
     int view_sx;
     int view_sy;
-    int nlog;
-    scene scenes[MAX_LIVE];
+    int nlog;                   // entries currently in the ring
+    int log_head;               // next write index
+    long long nlog_all;         // events ever, including dropped
+    scene scenes[MAX_SCENES];
     actor actors[MAX_ACTORS];
     char logv[MAX_LOG][LOG_LEN];
 } world;
 
 static const char *prog = "hamlet";
+static int g_refused;
 
 /* --------------------------------------------------------------------------- */
 
@@ -83,25 +90,64 @@ static void die_val(const char *why, const char *val)
     exit(1);
 }
 
-static int eq(const char *a, const char *b)
+static void refuse(const char *msg)
 {
-    return strcmp(a, b) == 0;
+    fprintf(stderr, "%s: %s\n", prog, msg);
+    g_refused = 1;
+}
+
+static void refuse_val(const char *why, const char *val)
+{
+    fprintf(stderr, "%s: %s: %s\n", prog, why, val);
+    g_refused = 1;
+}
+
+/* Parse a non-negative integer in 0..max. On failure, die (cmd==0) or
+ * refuse (cmd==1). Returns 1 on success. */
+static int parse_u(const char *s, long long max, long long *out, int cmd)
+{
+    long long v;
+    char *end;
+
+    if (s[0] == '\0' || s[0] == '+' || isspace((unsigned char)s[0])) {
+        if (cmd)
+            refuse_val("not a number", s);
+        else
+            die_val("not a number", s);
+        return 0;
+    }
+    errno = 0;
+    v = strtoll(s, &end, 10);
+    if (end == s || *end != '\0') {
+        if (cmd)
+            refuse_val("not a number", s);
+        else
+            die_val("not a number", s);
+        return 0;
+    }
+    if (errno == ERANGE || v < 0 || v > max) {
+        if (cmd)
+            refuse_val("out of range", s);
+        else
+            die_val("out of range", s);
+        return 0;
+    }
+    *out = v;
+    return 1;
 }
 
 static int parse_nonneg(const char *s)
 {
-    long v;
-    char *end;
+    long long v;
 
-    if (s[0] == '\0' || s[0] == '+' || isspace((unsigned char)s[0]))
-        die_val("not a number", s);
-    errno = 0;
-    v = strtol(s, &end, 10);
-    if (end == s || *end != '\0')
-        die_val("not a number", s);
-    if (errno == ERANGE || v < 0 || v > INT_MAX)
-        die_val("out of range", s);
+    if (!parse_u(s, (long long)INT_MAX, &v, 0))
+        return 0;
     return (int)v;
+}
+
+static int eq(const char *a, const char *b)
+{
+    return strcmp(a, b) == 0;
 }
 
 /* Read one line from in into buf[cap], stripping \n and a trailing \r.
@@ -158,15 +204,16 @@ static void add_log(world *w, const char *fmt, ...)
     char buf[LOG_LEN];
     int n;
 
-    if (w->nlog >= MAX_LOG)
-        return;
     va_start(ap, fmt);
     n = vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     if (n < 0 || (size_t)n >= sizeof buf)
-        die("log truncated");
-    memcpy(w->logv[w->nlog], buf, (size_t)n + 1);
-    w->nlog++;
+        die("log line too long");
+    memcpy(w->logv[w->log_head], buf, (size_t)n + 1);
+    w->log_head = (w->log_head + 1) % MAX_LOG;
+    if (w->nlog < MAX_LOG)
+        w->nlog++;
+    w->nlog_all++;
 }
 
 /* --------------------------------------------------------------------------- */
@@ -196,7 +243,7 @@ static const scene *find_scene(const world *w, int sx, int sy)
 {
     int i;
 
-    for (i = 0; i < MAX_LIVE; i++) {
+    for (i = 0; i < MAX_SCENES; i++) {
         if (w->scenes[i].used &&
             w->scenes[i].sx == sx && w->scenes[i].sy == sy)
             return &w->scenes[i];
@@ -209,12 +256,18 @@ static scene *find_scene_mut(world *w, int sx, int sy)
     return (scene *)find_scene(w, sx, sy);
 }
 
-static int live_count(const world *w)
+static int is_village(int sx, int sy)
+{
+    return sx == 0 && sy == 0;
+}
+
+static int transient_count(const world *w)
 {
     int i, n = 0;
 
-    for (i = 0; i < MAX_LIVE; i++) {
-        if (w->scenes[i].used)
+    for (i = 0; i < MAX_SCENES; i++) {
+        if (w->scenes[i].used &&
+            !is_village(w->scenes[i].sx, w->scenes[i].sy))
             n++;
     }
     return n;
@@ -404,10 +457,10 @@ static void evict_lru(world *w)
 {
     int i, best = -1;
 
-    for (i = 0; i < MAX_LIVE; i++) {
+    for (i = 0; i < MAX_SCENES; i++) {
         scene *s = &w->scenes[i];
         scene *b;
-        if (!s->used)
+        if (!s->used || is_village(s->sx, s->sy))
             continue;
         if (best < 0) {
             best = i;
@@ -437,10 +490,10 @@ static scene *ensure_scene(world *w, int sx, int sy)
         s->last_visit = w->visit_seq;
         return s;
     }
-    if (live_count(w) >= MAX_LIVE)
+    if (!is_village(sx, sy) && transient_count(w) >= MAX_LIVE)
         evict_lru(w);
     s = NULL;
-    for (i = 0; i < MAX_LIVE; i++) {
+    for (i = 0; i < MAX_SCENES; i++) {
         if (!w->scenes[i].used) {
             s = &w->scenes[i];
             break;
@@ -691,7 +744,7 @@ static void spawn_scene(world *w, scene *s)
         return;
     if (splitmix32(&s->rng) % (uint32_t)SPAWN_MOD != 0)
         return;
-    if (scene_actor_count(w, s->sx, s->sy) >= 16)
+    if (scene_actor_count(w, s->sx, s->sy) >= VILLAGE_CAP)
         return;
     nempty = 0;
     for (y = 0; y < H; y++) {
@@ -728,10 +781,10 @@ static void spawn_scene(world *w, scene *s)
 static void world_tick(world *w)
 {
     int i, k, n = 0;
-    int sx[MAX_LIVE], sy[MAX_LIVE];
+    int sx[MAX_SCENES], sy[MAX_SCENES];
 
     w->tick++;
-    for (i = 0; i < MAX_LIVE; i++) {
+    for (i = 0; i < MAX_SCENES; i++) {
         if (w->scenes[i].used) {
             sx[n] = w->scenes[i].sx;
             sy[n] = w->scenes[i].sy;
@@ -765,11 +818,15 @@ static void cmd_create(world *w)
     int x, y, px, py, found;
 
     s = find_scene_mut(w, w->view_sx, w->view_sy);
-    if (s == NULL)
-        die("no current scene");
+    if (s == NULL) {
+        refuse("no current scene");
+        return;
+    }
     a = alloc_actor(w);
-    if (a == NULL)
-        die("out of actors");
+    if (a == NULL) {
+        refuse("out of actors");
+        return;
+    }
     found = 0;
     px = CX;
     py = CY;
@@ -790,7 +847,8 @@ static void cmd_create(world *w)
     }
     if (!found) {
         a->alive = 0;
-        die("no space to create");
+        refuse("no space to create");
+        return;
     }
     place_actor(a, 0, s->sx, s->sy, px, py);
     w->player = a->id;
@@ -807,9 +865,12 @@ static void cmd_possess(world *w, int id)
     a = find_actor(w, id);
     if (a == NULL) {
         n = snprintf(buf, sizeof buf, "%d", id);
-        if (n < 0 || (size_t)n >= sizeof buf)
-            die("no such character");
-        die_val("no such character", buf);
+        if (n < 0 || (size_t)n >= sizeof buf) {
+            refuse("no such character");
+            return;
+        }
+        refuse_val("no such character", buf);
+        return;
     }
     w->player = a->id;
     w->view_sx = a->sx;
@@ -826,13 +887,19 @@ static void cmd_move(world *w, int dir)
     actor *a;
     int dx, dy;
 
-    if (w->player == 0)
-        die("not possessing");
+    if (w->player == 0) {
+        refuse("not possessing");
+        return;
+    }
     a = find_actor(w, w->player);
-    if (a == NULL)
-        die("not possessing");
-    if (!dir_delta(dir, &dx, &dy))
-        die("bad direction");
+    if (a == NULL) {
+        refuse("not possessing");
+        return;
+    }
+    if (!dir_delta(dir, &dx, &dy)) {
+        refuse("bad direction");
+        return;
+    }
     (void)try_step(w, a, dx, dy, 1);
     w->view_sx = a->sx;
     w->view_sy = a->sy;
@@ -847,16 +914,17 @@ static void dump_world(const world *w, FILE *out)
     const actor *a;
     int i, n, x, y;
     int ids[MAX_ACTORS];
-    int xs[MAX_LIVE], ys[MAX_LIVE];
+    int xs[MAX_SCENES], ys[MAX_SCENES];
+    int start;
     char row[W + 1];
 
     fprintf(out, "seed %d\n", w->seed);
-    fprintf(out, "tick %d\n", w->tick);
+    fprintf(out, "tick %lld\n", w->tick);
     fprintf(out, "view %d %d\n", w->view_sx, w->view_sy);
     fprintf(out, "player %d\n", w->player);
 
     n = 0;
-    for (i = 0; i < MAX_LIVE; i++) {
+    for (i = 0; i < MAX_SCENES; i++) {
         if (w->scenes[i].used) {
             xs[n] = w->scenes[i].sx;
             ys[n] = w->scenes[i].sy;
@@ -904,27 +972,38 @@ static void dump_world(const world *w, FILE *out)
         a = find_actor_c(w, ids[i]);
         if (a == NULL)
             continue;
-        fprintf(out, "%d %d %d %d %d %d %d %d %d\n",
+        fprintf(out, "%d %d %lld %d %d %d %d %d %d\n",
                 a->id, a->faction, a->age, a->str, a->hp,
                 a->x, a->y, a->sx, a->sy);
     }
 
     fprintf(out, "log\n");
+    if (w->nlog_all > (long long)w->nlog)
+        fprintf(out, "log truncated %lld\n",
+                w->nlog_all - (long long)w->nlog);
+    start = (w->log_head - w->nlog + MAX_LOG) % MAX_LOG;
     for (i = 0; i < w->nlog; i++)
-        fprintf(out, "%s\n", w->logv[i]);
+        fprintf(out, "%s\n", w->logv[(start + i) % MAX_LOG]);
+}
+
+/* Padding and command separators are space and tab only. CR is a
+ * line ending and is stripped by read_line. */
+static int is_pad(unsigned char c)
+{
+    return c == ' ' || c == '\t';
 }
 
 static char *trim(char *s)
 {
     char *e;
 
-    while (*s != '\0' && isspace((unsigned char)*s))
+    while (*s != '\0' && is_pad((unsigned char)*s))
         s++;
     if (*s == '\0')
         return s;
     e = s + strlen(s);
     e--;
-    while (e > s && isspace((unsigned char)*e))
+    while (e > s && is_pad((unsigned char)*e))
         *e-- = '\0';
     return s;
 }
@@ -932,14 +1011,14 @@ static char *trim(char *s)
 static void split_cmd(char *s, char **word, char **rest)
 {
     *word = s;
-    while (*s != '\0' && !isspace((unsigned char)*s))
+    while (*s != '\0' && !is_pad((unsigned char)*s))
         s++;
     if (*s == '\0') {
         *rest = s;
         return;
     }
     *s++ = '\0';
-    while (*s != '\0' && isspace((unsigned char)*s))
+    while (*s != '\0' && is_pad((unsigned char)*s))
         s++;
     *rest = s;
 }
@@ -961,7 +1040,7 @@ static int parse_dir(const char *wrd)
 static int do_command(world *w, char *line)
 {
     char *word, *rest, *tok, *extra;
-    int d, n, i;
+    int d, i;
 
     line = trim(line);
     if (line[0] == '\0')
@@ -969,51 +1048,72 @@ static int do_command(world *w, char *line)
     split_cmd(line, &word, &rest);
     d = parse_dir(word);
     if (d >= 0) {
-        if (rest[0] != '\0')
-            die_val("unexpected operand", rest);
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
         cmd_move(w, d);
         return 1;
     }
     if (eq(word, "look")) {
-        if (rest[0] != '\0')
-            die_val("unexpected operand", rest);
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
         dump_world(w, stdout);
         return 1;
     }
     if (eq(word, "quit")) {
-        if (rest[0] != '\0')
-            die_val("unexpected operand", rest);
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
         return 0;
     }
     if (eq(word, "create")) {
-        if (rest[0] != '\0')
-            die_val("unexpected operand", rest);
+        if (rest[0] != '\0') {
+            refuse_val("unexpected operand", rest);
+            return 1;
+        }
         cmd_create(w);
         return 1;
     }
     if (eq(word, "possess")) {
-        if (rest[0] == '\0')
-            die("missing character id");
+        long long id;
+
+        if (rest[0] == '\0') {
+            refuse("missing character id");
+            return 1;
+        }
         split_cmd(rest, &tok, &extra);
-        if (extra[0] != '\0')
-            die_val("unexpected operand", extra);
-        cmd_possess(w, parse_nonneg(tok));
+        if (extra[0] != '\0') {
+            refuse_val("unexpected operand", extra);
+            return 1;
+        }
+        if (!parse_u(tok, (long long)INT_MAX, &id, 1))
+            return 1;
+        cmd_possess(w, (int)id);
         return 1;
     }
     if (eq(word, "tick")) {
+        long long nt;
+
         if (rest[0] == '\0')
-            n = 1;
+            nt = 1;
         else {
             split_cmd(rest, &tok, &extra);
-            if (extra[0] != '\0')
-                die_val("unexpected operand", extra);
-            n = parse_nonneg(tok);
+            if (extra[0] != '\0') {
+                refuse_val("unexpected operand", extra);
+                return 1;
+            }
+            if (!parse_u(tok, (long long)TICKS_MAX, &nt, 1))
+                return 1;
         }
-        for (i = 0; i < n; i++)
+        for (i = 0; i < nt; i++)
             world_tick(w);
         return 1;
     }
-    die_val("unknown command", word);
+    refuse_val("unknown command", word);
     return 1;
 }
 
@@ -1033,8 +1133,9 @@ int main(int argc, char **argv)
 {
     world w;
     int seed = 1;
-    int ticks = -1;
-    int i, t;
+    long long ticks = -1;
+    long long t, tv;
+    int i;
     char line[LINE_CAP];
 
     for (i = 1; i < argc; i++) {
@@ -1057,7 +1158,9 @@ int main(int argc, char **argv)
         if (eq(argv[i], "--ticks")) {
             if (i + 1 >= argc)
                 die("missing value for --ticks");
-            ticks = parse_nonneg(argv[++i]);
+            if (!parse_u(argv[++i], (long long)TICKS_MAX, &tv, 0))
+                return 1;
+            ticks = tv;
             continue;
         }
         fprintf(stderr, "%s: unknown flag: %s\n", prog, argv[i]);
@@ -1080,5 +1183,5 @@ int main(int argc, char **argv)
             break;
     }
     dump_world(&w, stdout);
-    return 0;
+    return g_refused ? 1 : 0;
 }
