@@ -1,0 +1,18 @@
+# Build output: bin/ holds only .gitkeep (GIT GT25)
+/bin/*
+!/bin/.gitkeep
+*.o
+*.a
+*.so
+
+# Secrets and keys: never committed
+.env
+.env.*
+*.pem
+*.key
+*.secret
+
+# Editor and operating system droppings
+*~
+*.swp
+.DS_Store
