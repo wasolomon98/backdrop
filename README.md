@@ -21,11 +21,14 @@ scratch files under `out/` (gitignored).
 
 ## Usage
 
-    hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]
+    hamlet [--seed N] [--ticks N] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]
 
 `--seed` defaults to 1. `--ticks N` runs N fixed ticks before reading
-commands, with N at most 10,000,000. `--time SEC` and `--ppm PATH` are
-the display path (see below); they cannot be combined with `--ticks`.
+commands, with N at most 10,000,000. `--events` prints the log's
+records after the final dump (see Event records). `--time SEC` and
+`--ppm PATH` are the display path (see below); they cannot be combined
+with `--ticks`, and `--events` cannot be combined with them or with
+`--cycle-stats`.
 Commands come on stdin, one per line, to EOF:
 
 - `possess <id>` — take over an existing living character
@@ -89,9 +92,94 @@ number dropped. Log lines (one event each):
 - `die ID`
 - `grow ID`
 - `evict sx sy`
+- `eat ID`
+- `sleep ID`
+- `flee ID`
 
 A line longer than 95 characters would be cut and end in `...`; no
-line comes near that today.
+line comes near that: each is made from the numbers of its event, and
+the widest is 53 characters.
+
+## Event records
+
+Every log line has a record beside it, filled in when the event
+happens and never changed: `hamlet_log_event` in `hamlet_world.h`.
+The log line is one of its fields, so readers take what they need
+from the record and do not parse text.
+
+- `tick`: the world tick when it was logged. An event of a tick
+  carries that tick's number; one a command makes between ticks
+  (`create`, and the `evict` a step can cause) carries the number of
+  the tick already completed.
+- `seq`: how many events were logged before it. The first is 0.
+- `verb`: `HAMLET_VERB_SPAWN`, `_CREATE`, `_FIGHT`, `_DIE`, `_GROW`,
+  `_EVICT`, `_EAT`, `_SLEEP`, `_FLEE`, numbered 0 to 8. The numbers are
+  append-only. `hamlet_log_verb_name` gives the word of the log line.
+- `subj`, `obj`: actor ids, or 0 for none. Only a fight has an object,
+  and its subject is the lower id. An evict has no subject.
+- `subj_faction`, `obj_faction`: the faction at the time, or -1.
+- `subj_kind`, `obj_kind`: the kind id at the time, or -1.
+- `sx`, `sy`: the subject's scene, or the scene evicted. Always set:
+  -1 is a real scene coordinate.
+- `x`, `y`: the subject's tile when the event was logged, or -1 -1
+  for an evict. Within a tick an actor grows, then takes at most one
+  step, then fights: a grow is where it began the tick, and every
+  other event is where it stood after its step. Only the subject's
+  tile is recorded; a fight's object stands on a tile beside it.
+- `raw`: the log line, the same text as `hamlet_log_entry` returns.
+
+`hamlet_log_len` is the number of events in the ring,
+`hamlet_log_event_at(w, i, &ev)` copies entry `i` (0 is the oldest
+still held), and `hamlet_log_seq_first` is the seq of entry 0, so that
+first plus length is the number of events so far. A reader that wants
+every event once keeps the seq it expects next, starting at 0:
+
+    first = hamlet_log_seq_first(w);  len = hamlet_log_len(w);
+    if (first + len < next)  next = 0;       /* the world began again */
+    if (first > next)        next = first;   /* first - next were dropped */
+    /* read entries next - first .. len - 1 */
+    next = first + len;
+
+`tick` and `seq` count from the last `hamlet_world_init`, and what the
+old world logged after the reader's last look is gone with it. The
+first test above sees a new world only until it has logged as many
+events as the reader had taken, so a reader that knows of one sets
+next = 0 itself.
+
+The display (`hamlet_view`) starts a new world at every cycle, inside
+the call that runs the old cycle's last tick, and again from its first
+cycle when it is sought backwards. A reader that follows a view (the
+world is `v->w`, the cycle number `v->cycle`) sets next = 0 when the
+cycle number changes and after any backward seek. It can never see the
+events of a cycle's last tick, and it loses nothing else only if it
+looks after every tick. A program that needs whole cycles drives the
+world itself, as the view does: `hamlet_world_init` with
+`hamlet_cycle_seed(base, cycle)`, then `hamlet_world_space_village`,
+then `hamlet_world_tick` until the world's tick is 600 or
+`hamlet_village_alive` is 0, checked after each tick.
+
+The log is not a census: the two founders have no `spawn` line, actors
+lost with an evicted scene have no `die` line, and a step that is only
+a step is not logged.
+
+`--events` prints the ring after the final dump: a header line of
+column names, then one line per event, oldest first, with one tab
+between columns.
+
+    seq	tick	verb	subj	obj	subj_faction	obj_faction	subj_kind	obj_kind	sx	sy	x	y
+    0	0	create	3	0	0	-1	folk	-	0	0	5	5
+
+It is the dump's log again, field by field: at most the newest 256
+events, and the first row's `seq` is the number dropped. It is not a
+record of a whole run; a program that needs every event links the
+library and reads after each tick. Verbs and kinds print by name. A
+kind is `-` where the record has none and `-?` if the tables do not
+have its id; no kind's name begins with `-`, so neither can be taken
+for a name. A control byte, DEL or backslash in a kind's name prints
+as a backslash and three octal digits, and every other byte as it is.
+The table is printed once, after the last dump, whatever the exit
+code: also after a refused command, after `quit`, and for a world
+that stopped.
 
 ## Defaults (first cut)
 
@@ -147,13 +235,14 @@ stripped. Missing or ignored files keep the current base (1 at first
 open). `--seed N` pins the base and ignores the file.
 
 The header shows `THE GARDEN`, the cycle, the current seed, and the
-tick; the event log sits in the bottom band, worded for reading
-(`A3 fights B1`, `B2 grows`, `A14 arrives`). A reused founder slot
-can show as A2: `faction_of` looks up the live actor by id and falls
-back to faction 0 (letter A) when that id is gone. Those labels stay
-outside the Super+Enter write-panel box at (480, 280) 960x520. The
-frame never shows a host name, IP, user name, or path. The 25 s still
-is pinned by sha256 in `test/gold/seed1-time25.ppm.sha256`.
+tick; the event log sits in the bottom band, worded for reading from
+the event records (`@1 fights @3`, `@2 grows`, `@14 arrives`). Each
+actor has the glyph of the kind recorded with the event, so a line
+reads the same after the actor is gone and its slot is someone
+else's. Those labels stay outside the Super+Enter write-panel box at
+(480, 280) 960x520. The frame never shows a host name, IP, user name,
+or path. The 25 s still is pinned by sha256 in
+`test/gold/seed1-time25.ppm.sha256`.
 
 The still is Graphite (`bg` `#FAFAFA`, crimson accent only on the title)
 with 8-point layout and 4-point detail spacing.
