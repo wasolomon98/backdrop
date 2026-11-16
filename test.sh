@@ -35,7 +35,7 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 
-USAGE="usage: hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [-h | --help]"
+USAGE="usage: hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
 want help-stdout "$USAGE" "$BIN" --help
 want help-h      "$USAGE" "$BIN" -h
 
@@ -60,6 +60,7 @@ dies time-bad     "$BIN" --time abc
 dies time-minus   "$BIN" --time -1
 dies ppm-missing  "$BIN" --ppm
 dies time-and-ticks sh -c "$BIN --seed 1 --ticks 0 --time 0"
+dies stats-and-time sh -c "$BIN --seed 1 --time 0 --cycle-stats"
 
 # Determinism: two runs, same seed and inputs, byte-identical stdout.
 mkdir -p out
@@ -616,16 +617,16 @@ else
     fail time-zero "unexpected frame meta"; cat "$dir/t0"
 fi
 
-# Seed 1's first village empties early, so a 25s frame has already rerolled.
+# Display mode spaces the founders, so seed 1 is still on cycle 1 at 25 s.
 "$BIN" --seed 1 --time 25 > "$dir/t25a" 2>/dev/null
 if grep -q '^base 1$' "$dir/t25a" &&
-    grep -q '^cycle 2$' "$dir/t25a" &&
-    grep -q '^seed 1614480030$' "$dir/t25a" &&
-    grep -q '^tick 97$' "$dir/t25a"
+    grep -q '^cycle 1$' "$dir/t25a" &&
+    grep -q '^seed 1$' "$dir/t25a" &&
+    grep -q '^tick 100$' "$dir/t25a"
 then
-    pass cycle-reroll
+    pass cycle-watchable
 else
-    fail cycle-reroll "want cycle 2 seed 1614480030 tick 97"; cat "$dir/t25a"
+    fail cycle-watchable "want cycle 1 seed 1 tick 100"; cat "$dir/t25a"
 fi
 
 "$BIN" --seed 1 --time 25 > "$dir/t25b" 2>/dev/null
@@ -711,6 +712,119 @@ if cmp -s "$dir/still.ppm" "$dir/still2.ppm"; then
     pass ppm-determinism
 else
     fail ppm-determinism "ppm bytes differed"
+fi
+
+
+# Over 8 display hours, no cycle should die in the first 10 ticks.
+"$BIN" --seed 1 --cycle-stats > "$dir/stats" 2>/dev/null
+if grep -q '^cycles 192$' "$dir/stats" &&
+    grep -q '^short10 0$' "$dir/stats" &&
+    grep -q '^full 192$' "$dir/stats"
+then
+    pass cycle-stats-8h
+else
+    fail cycle-stats-8h "want 192/0/192"; cat "$dir/stats"
+fi
+
+# Re-seed from hamlet.seed without a rebuild; --seed still wins.
+abs=$(pwd)/$BIN
+mkdir -p "$dir/seedcwd"
+echo 7 > "$dir/seedcwd/hamlet.seed"
+( cd "$dir/seedcwd" && "$abs" --time 0 > "../fromfile" 2>/dev/null )
+if grep -q '^base 7$' "$dir/fromfile" && grep -q '^seed 7$' "$dir/fromfile"
+then
+    pass seed-file
+else
+    fail seed-file "want base/seed 7"; cat "$dir/fromfile"
+fi
+( cd "$dir/seedcwd" && "$abs" --seed 3 --time 0 > "../fromflag" 2>/dev/null )
+if grep -q '^base 3$' "$dir/fromflag" && grep -q '^seed 3$' "$dir/fromflag"
+then
+    pass seed-flag-wins
+else
+    fail seed-flag-wins "want base/seed 3"; cat "$dir/fromflag"
+fi
+echo abc > "$dir/seedcwd/hamlet.seed"
+( cd "$dir/seedcwd" && "$abs" --time 0 > "../badfile" 2>/dev/null )
+if grep -q '^base 1$' "$dir/badfile" && grep -q '^seed 1$' "$dir/badfile"
+then
+    pass seed-file-bad
+else
+    fail seed-file-bad "want fallback 1"; cat "$dir/badfile"
+fi
+
+# D1: gold sha of the 25 s PPM, palette-only, and the four frame mutants.
+goldppm=test/gold/seed1-time25.ppm.sha256
+"$BIN" --seed 1 --time 25 --ppm "$dir/still.ppm" > /dev/null 2>&1
+if [ ! -f "$goldppm" ]; then
+    fail ppm-gold "missing $goldppm"
+else
+    got=$(sha256sum "$dir/still.ppm" | awk '{print $1}')
+    exp=$(tr -d ' \t\r\n' < "$goldppm")
+    if [ "$got" = "$exp" ]; then
+        pass ppm-gold
+    else
+        fail ppm-gold "sha256 $got != $exp"
+    fi
+fi
+
+# Palette, grid origin, log ink (kills magenta border, moved grid, blank log).
+# The gold already kills a host name painted into the header.
+if python3 - "$dir/still.ppm" <<'PY'
+import sys
+path = sys.argv[1]
+roles = {
+    (0xFA, 0xFA, 0xFA),
+    (0xEE, 0xEE, 0xEF),
+    (0xD0, 0xD0, 0xD4),
+    (0x20, 0x21, 0x24),
+    (0x00, 0x55, 0xC3),
+    (0xC8, 0x10, 0x2E),
+    (0x2E, 0x6E, 0x32),
+    (0x5F, 0x63, 0x68),
+}
+with open(path, 'rb') as f:
+    if f.readline() != b'P6\n':
+        sys.exit('magic')
+    dim = f.readline()
+    if f.readline() != b'255\n':
+        sys.exit('maxv')
+    w, h = map(int, dim.split())
+    data = f.read()
+if w != 1920 or h != 1080 or len(data) != w * h * 3:
+    sys.exit('size')
+
+def pix(x, y):
+    o = (y * w + x) * 3
+    return data[o], data[o+1], data[o+2]
+
+for y in range(h):
+    for x in range(w):
+        if pix(x, y) not in roles:
+            sys.exit('non-graphite at %d,%d %s' % (x, y, pix(x, y)))
+
+# Grid origin is a wall (border). A 124 px shift would land on bg.
+if pix(696, 176) != (0xD0, 0xD0, 0xD4):
+    sys.exit('grid origin %s' % (pix(696, 176),))
+
+# Log body (below the "log" label) must have fg ink.
+fg = (0x20, 0x21, 0x24)
+found = False
+for y in range(836, 1056):
+    for x in range(32, 800):
+        if pix(x, y) == fg:
+            found = True
+            break
+    if found:
+        break
+if not found:
+    sys.exit('blank log body')
+sys.exit(0)
+PY
+then
+    pass ppm-palette
+else
+    fail ppm-palette "ppm palette/grid/log checks failed"
 fi
 
 echo "== $p pass, $f fail"
