@@ -1,8 +1,9 @@
 /*
  * hamlet.c -- batch CLI for the village sim (working name).
  * Provides: flag parsing, stdin as commands or as a replay log of
- * input frames, an optional display-frame PPM, and the state dump on
- * stdout, with the log's records after it on request.
+ * input frames, an optional display-frame PPM, a dump of display
+ * frames over a list of times, and the state dump on stdout, with the
+ * log's records after it on request.
  * Assumptions: ISO C99 and libc only; the same seed and the same
  * stdin yield byte-identical stdout (when no --ppm/--time).
  */
@@ -14,6 +15,7 @@
 #include <string.h>
 
 /* Local Headers */
+#include "hamlet_dump.h"
 #include "hamlet_world.h"
 #include "hamlet_view.h"
 
@@ -26,11 +28,34 @@ static void die(const char *msg)
     exit(1);
 }
 
+/* One line for each form of the command. */
 static void usage(FILE *out)
 {
     fprintf(out,
-            "usage: hamlet [--seed N] [--ticks N] [--replay] [--events] "
-            "[--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]\n");
+            "usage: hamlet [--seed N] [--ticks N] [--replay] [--events]\n"
+            "       hamlet [--seed N] [--time SEC] [--ppm PATH]\n"
+            "       hamlet [--seed N] (--from SEC --to SEC --every SEC |"
+            " --at SEC[,SEC...])\n"
+            "              [--frames-out DIR] [--sheet PATH]"
+            " [--drift X,Y | --drift vigil]\n"
+            "              [--dim F] [--max-frames N]\n"
+            "       hamlet [--seed N] --cycle-stats\n"
+            "       hamlet -h | --help\n");
+}
+
+/* --help: the forms, and what each is. */
+static void help(FILE *out)
+{
+    usage(out);
+    fprintf(out,
+            "The forms do not mix. The first reads commands on stdin (with\n"
+            "--replay, input frames) and prints the state dump, then the\n"
+            "table of --events. The second draws one display frame. The\n"
+            "third dumps display frames at the times named: an index of\n"
+            "them on stdout, or with --frames-out in DIR beside the frames,\n"
+            "and a contact sheet with --sheet. The display steps four times\n"
+            "a second, so times less than 0.25 apart repeat a frame. The\n"
+            "fourth counts display cycles.\n");
 }
 
 static int is_numeral(const char *s)
@@ -60,6 +85,102 @@ static int read_line(FILE *in, char *buf, size_t cap, size_t *len)
     buf[n] = '\0';
     if (len != NULL)
         *len = n;
+    return 1;
+}
+
+/* A decimal for the frame dump, the len bytes at s: digits, then at
+ * most a point and one to three more digits; nothing else (no sign,
+ * exponent, blank, nan or inf). *out gets thousandths. 1, or 0 if
+ * the bytes are not one or it is over max. */
+static int parse_milli(const char *s, size_t len, long long max,
+                       long long *out)
+{
+    long long v = 0;
+    size_t i;
+    int nfrac = 0;
+
+    if (len == 0 || s[0] < '0' || s[0] > '9')
+        return 0;
+    for (i = 0; i < len && s[i] >= '0' && s[i] <= '9'; i++) {
+        v = v * 10 + (s[i] - '0');
+        if (v > max)
+            return 0;
+    }
+    v *= 1000;
+    if (i < len && s[i] == '.') {
+        for (i++; i < len && s[i] >= '0' && s[i] <= '9'; i++) {
+            if (++nfrac > 3)
+                return 0;
+            v += (s[i] - '0') * (nfrac == 1 ? 100 : nfrac == 2 ? 10 : 1);
+        }
+        if (nfrac == 0)
+            return 0;
+    }
+    if (i != len || v > max)
+        return 0;
+    *out = v;
+    return 1;
+}
+
+/* --at: display times in seconds, comma-separated and strictly
+ * ascending. Returns how many and sets *times (the caller frees it);
+ * 0 if the list is not one, -1 if there is no memory for it. */
+static int parse_at(const char *list, long long **times)
+{
+    const char *p = list, *comma;
+    long long *v, ms;
+    size_t len;
+    int n = 1, i = 0;
+
+    for (comma = list; (comma = strchr(comma, ',')) != NULL; comma++)
+        n++;
+    v = malloc((size_t)n * sizeof *v);
+    if (v == NULL)
+        return -1;
+    for (;;) {
+        comma = strchr(p, ',');
+        len = comma != NULL ? (size_t)(comma - p) : strlen(p);
+        if (!parse_milli(p, len, HAMLET_DUMP_MS_MAX, &ms) ||
+            (i > 0 && ms <= v[i - 1]))
+            break;
+        v[i++] = ms;
+        if (comma == NULL) {
+            *times = v;
+            return n;
+        }
+        p = comma + 1;
+    }
+    free(v);
+    return 0;
+}
+
+/* --drift: "vigil", or X,Y in whole pixels, each at most
+ * HAMLET_DUMP_DRIFT_MAX either way. 1, or 0 if it is neither. */
+static int parse_drift(const char *s, int *vigil, int *x, int *y)
+{
+    int v[2], i, n, neg;
+
+    *vigil = hamlet_eq(s, "vigil");
+    if (*vigil)
+        return 1;
+    for (i = 0; i < 2; i++) {
+        neg = *s == '-';
+        if (neg)
+            s++;
+        if (*s < '0' || *s > '9')
+            return 0;
+        for (n = 0; *s >= '0' && *s <= '9'; s++) {
+            n = n * 10 + (*s - '0');
+            if (n > HAMLET_DUMP_DRIFT_MAX)
+                return 0;
+        }
+        if (*s != (i == 0 ? ',' : '\0'))
+            return 0;
+        v[i] = neg ? -n : n;
+        s++;
+    }
+    *x = v[0];
+    *y = v[1];
     return 1;
 }
 
@@ -268,6 +389,145 @@ static int display(hamlet_view *v, double tsec, const char *ppm_path)
     return 0;
 }
 
+/* The flags of the frame dump; each takes a value. The flag's own
+ * text if arg is one, else NULL. */
+static const char *dump_flag(const char *arg)
+{
+    static const char *const flags[] = {
+        "--from", "--to", "--every", "--at", "--frames-out", "--sheet",
+        "--drift", "--dim", "--max-frames"
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+        if (hamlet_eq(arg, flags[i]))
+            return flags[i];
+    }
+    return NULL;
+}
+
+/* A refusal that names the value it will not take. The value is from
+ * the command line, so it is escaped (CONTRACT 14). Returns 1. */
+static int refuse_val(const char *why, const char *val)
+{
+    fprintf(stderr, "%s: %s: ", prog, why);
+    put_escaped(stderr, val);
+    putc('\n', stderr);
+    return 1;
+}
+
+/* The dump of an open view, and the exit code: 1 if it was refused or
+ * failed, and 1 as well if a world it sampled had stopped, whose
+ * frames are written all the same (the title alone, as --time writes
+ * one). The reason goes to stderr. */
+static int dump_view(hamlet_view *v, const hamlet_dump_opts *o)
+{
+    char why[4352];
+
+    if (hamlet_dump_run(v, o, why, sizeof why) != 0) {
+        /* The reason may hold a path from the command line. */
+        fprintf(stderr, "%s: ", prog);
+        put_escaped(stderr, why);
+        putc('\n', stderr);
+        return 1;
+    }
+    return 0;
+}
+
+/* The frame dump: check its flags as a whole, list its times, open
+ * the view as the display path does and hand both to dump_view. The
+ * index goes to stdout unless the frames are written, when it is in
+ * their directory; with neither --frames-out nor --sheet the index is
+ * all there is. Returns the exit code: 1 for a refusal, a failed
+ * write, or a world that had stopped, each named on stderr. */
+static int frame_dump(int have_seed, int seed, const char *from_arg,
+                      const char *to_arg, const char *every_arg,
+                      const char *at_arg, const char *frames_dir,
+                      const char *sheet_path, const char *drift_arg,
+                      const char *dim_arg, long long max_frames)
+{
+    static hamlet_view view;
+    hamlet_dump_opts o;
+    long long *times = NULL, from, to, every, count, dim, k;
+    int rc;
+
+    memset(&o, 0, sizeof o);
+    o.dir = frames_dir;
+    o.sheet = sheet_path;
+    o.index = stdout;
+    if (at_arg != NULL &&
+        (from_arg != NULL || to_arg != NULL || every_arg != NULL)) {
+        fprintf(stderr, "%s: use --at, or --from, --to and --every, "
+                "not both\n", prog);
+        return 1;
+    }
+    if (at_arg == NULL &&
+        (from_arg == NULL || to_arg == NULL || every_arg == NULL)) {
+        fprintf(stderr, "%s: the frame dump needs --from, --to and "
+                "--every, or --at\n", prog);
+        return 1;
+    }
+    if (max_frames < 1)
+        return refuse_val("out of range", "0");
+    if (drift_arg != NULL &&
+        !parse_drift(drift_arg, &o.drift_vigil, &o.drift_x, &o.drift_y))
+        return refuse_val("bad drift", drift_arg);
+    if (dim_arg != NULL) {
+        if (!parse_milli(dim_arg, strlen(dim_arg), HAMLET_DUMP_DIM_FULL,
+                         &dim) || dim < 1)
+            return refuse_val("bad dim", dim_arg);
+        o.dim_milli = (int)dim;
+    }
+    if (at_arg != NULL) {
+        count = parse_at(at_arg, &times);
+        if (count < 0) {
+            fprintf(stderr, "%s: out of memory\n", prog);
+            return 1;
+        }
+        if (count == 0)
+            return refuse_val("bad time list", at_arg);
+    } else {
+        if (!parse_milli(from_arg, strlen(from_arg), HAMLET_DUMP_MS_MAX,
+                         &from))
+            return refuse_val("bad time", from_arg);
+        if (!parse_milli(to_arg, strlen(to_arg), HAMLET_DUMP_MS_MAX, &to))
+            return refuse_val("bad time", to_arg);
+        if (!parse_milli(every_arg, strlen(every_arg), HAMLET_DUMP_MS_MAX,
+                         &every) || every < 1)
+            return refuse_val("bad step", every_arg);
+        if (from > to) {
+            fprintf(stderr, "%s: --from %s is after --to %s\n", prog,
+                    from_arg, to_arg);
+            return 1;
+        }
+        count = (to - from) / every + 1;
+    }
+    if (count > max_frames) {
+        fprintf(stderr, "%s: %lld frames is over the limit of %lld "
+                "(--max-frames)\n", prog, count, max_frames);
+        free(times);
+        return 1;
+    }
+    if (times == NULL) {
+        times = malloc((size_t)count * sizeof *times);
+        if (times == NULL) {
+            fprintf(stderr, "%s: out of memory\n", prog);
+            return 1;
+        }
+        for (k = 0; k < count; k++)
+            times[k] = from + k * every;
+    }
+    o.at_ms = times;
+    o.n = (int)count;
+    if (have_seed)
+        hamlet_view_open(&view, seed);
+    else
+        hamlet_view_open_default(&view);
+    rc = dump_view(&view, &o);
+    free(times);
+    return rc;
+}
+
 int main(int argc, char **argv)
 {
     hamlet_world w;
@@ -280,6 +540,11 @@ int main(int argc, char **argv)
     double tsec = 0.0;
     const char *ppm_path = NULL;
     int st_cycles, st_short, st_full;
+    /* The frame dump: its times, where it writes, and how. */
+    const char *from_arg = NULL, *to_arg = NULL, *every_arg = NULL;
+    const char *at_arg = NULL, *frames_dir = NULL, *sheet_path = NULL;
+    const char *drift_arg = NULL, *dim_arg = NULL;
+    long long max_frames = HAMLET_DUMP_DEFAULT_FRAMES, have_max = 0;
 
     for (i = 1; i < argc; i++) {
         if (argv[i][0] != '-' || is_numeral(argv[i]) ||
@@ -290,7 +555,7 @@ int main(int argc, char **argv)
             break;
         }
         if (hamlet_eq(argv[i], "-h") || hamlet_eq(argv[i], "--help")) {
-            usage(stdout);
+            help(stdout);
             return 0;
         }
         if (hamlet_eq(argv[i], "--seed")) {
@@ -347,6 +612,32 @@ int main(int argc, char **argv)
             have_replay = 1;
             continue;
         }
+        if (dump_flag(argv[i]) != NULL) {
+            const char **slot;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "%s: missing value for %s\n", prog, argv[i]);
+                return 1;
+            }
+            slot = hamlet_eq(argv[i], "--from") ? &from_arg :
+                   hamlet_eq(argv[i], "--to") ? &to_arg :
+                   hamlet_eq(argv[i], "--every") ? &every_arg :
+                   hamlet_eq(argv[i], "--at") ? &at_arg :
+                   hamlet_eq(argv[i], "--frames-out") ? &frames_dir :
+                   hamlet_eq(argv[i], "--sheet") ? &sheet_path :
+                   hamlet_eq(argv[i], "--drift") ? &drift_arg :
+                   hamlet_eq(argv[i], "--dim") ? &dim_arg : NULL;
+            i++;
+            if (slot != NULL) {
+                *slot = argv[i];
+                continue;
+            }
+            if (!hamlet_parse_u(argv[i], HAMLET_DUMP_MAX_FRAMES,
+                                &max_frames, 0))
+                return 1;
+            have_max = 1;
+            continue;
+        }
         fprintf(stderr, "%s: unknown flag: %s\n", prog, argv[i]);
         usage(stderr);
         return 1;
@@ -355,6 +646,23 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: unexpected operand: %s\n", prog, argv[i]);
         usage(stderr);
         return 1;
+    }
+    if (from_arg != NULL || to_arg != NULL || every_arg != NULL ||
+        at_arg != NULL || frames_dir != NULL || sheet_path != NULL ||
+        drift_arg != NULL || dim_arg != NULL || have_max) {
+        /* The forms do not mix, and the dump reads no stdin. */
+        if (ticks >= 0 || have_replay || have_events || have_time ||
+            ppm_path != NULL || have_stats) {
+            fprintf(stderr, "%s: the frame dump (--from, --to, --every, "
+                    "--at, --frames-out, --sheet, --drift, --dim, "
+                    "--max-frames) cannot be combined with --ticks, "
+                    "--replay, --events, --time, --ppm or --cycle-stats\n",
+                    prog);
+            return 1;
+        }
+        return frame_dump(have_seed, seed, from_arg, to_arg, every_arg,
+                          at_arg, frames_dir, sheet_path, drift_arg,
+                          dim_arg, max_frames);
     }
     if (have_time && ticks >= 0) {
         fprintf(stderr, "%s: use only one of --time and --ticks\n", prog);
