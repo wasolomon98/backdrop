@@ -41,6 +41,7 @@ glyph       ?
 
 # E1: staple Plate 0 pour; lore never names a species.
 # Solomon, 6:47 PM CT: human-normal hamlet, one kind for now.
+# Solomon, 7:05 PM CT: folk are humanoids; glyph @ kept.
 kind        folk
 parent      tabula_rasa
 flags       living sapient

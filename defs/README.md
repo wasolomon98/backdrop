@@ -1,7 +1,7 @@
 # defs
 
 Starter lexicon tables for hamlet. Shamash, 2026-11-15,
-revised 6:59 PM CT. Names are Ruled-provisional (Solomon:
+revised 7:06 PM CT. Names are Ruled-provisional (Solomon:
 go with favorites, he will tweak).
 
 The design (scope, qualifying tests, checks, lore
@@ -30,7 +30,11 @@ ASCII-sorted. Child kinds list only what they change.
 Sense organs are `organ` lines parented to `head`.
 `stray` is a category and an `unstable` mix, not a kind.
 Only `populated` categories have members or documented
-mixes. Named-only suggestions stay listed for now.
+mixes. `humanoid` is populated, with `folk` as its first
+member (Solomon, 7:05 PM CT). `grown` is retired. Folk
+keep the `@` glyph; the humanoid category uses that same
+fallback. The letter `h` is freed and unused. Named-only
+suggestions stay listed for now.
 Each kind and category has a single-character ASCII
 `glyph`. Kind glyphs are unique and do not collide with
 tiles. Category glyphs are fallbacks; a stray still

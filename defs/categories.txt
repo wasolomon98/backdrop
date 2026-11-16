@@ -44,7 +44,7 @@ status      named_only
 source      suggestion
 members     -
 glyph       D
-note        not in lore.md; named only; kept for now (Q-LX-3, Q-LX-10)
+note        a pour the Nursery has not yet set down on a plate; no parts or test yet (N103)
 
 category    goblinoid
 status      named_only
@@ -53,19 +53,12 @@ members     -
 glyph       g
 note        not in lore.md; kept for now (Q-LX-3)
 
-category    grown
+category    humanoid
 status      populated
 source      lore
 members     folk
 glyph       @
-note        a finished coherent pour; Plate 0 staple; human-normal hamlet (Q-LX-2)
-
-category    humanoid
-status      named_only
-source      suggestion
-members     -
-glyph       h
-note        would overlap grown in this cut; kept for now (Q-LX-3)
+note        first member folk; finished living sapient pour of the human-normal hamlet; glyph @ was grown's, now this category's; letter h is freed (Solomon 7:05 PM CT)
 
 category    leftover
 status      populated

@@ -1,15 +1,16 @@
 # Vendored lexicon tables
 
 Copied from `/workspace/hamlet-design/defs/` on 2026-11-15
-(America/Chicago), including Shamash's 6:59 PM CT revision.
+(America/Chicago), including Solomon's 7:05 PM CT ruling that folk are
+humanoids, and Shamash's 7:06 PM CT tables.
 These are data, not the design source. Edits belong in the
 design tree, then a fresh copy here.
 
 Source sha256 at the copy:
 
-    df56fb2b6bcb8b4ac377a89e03a4b1111b716347c1ea581526264f93c044babc  README.md
-    086af62b08a9d47ebce1a0278f9ac4326ca9453af72627353216963ca22ef206  categories.txt
-    113363e9d0562c340cb112835203938a6879cbccc1462049b6cab612c90d3064  kinds.txt
+    7db34c17e1d4f8d5bb6d4dab33b171958e008c18ba86abb2d58f3ab7aec494c5  README.md
+    96e1c2c1b0fb3d48fa93cc31d01af11095f55ae2f25634e3b592f54cc213c9a3  categories.txt
+    08ba5b9bbcf76190f7431373840f8ff62a6cc96d6c738753ec43a427136cb83f  kinds.txt
     eaf93deae786f2a7317f8c60aeae96c2f733272580cf3469f15b3ad90d184159  flags.txt
     8413074185433e591833cca09230b32c349290f2f014d10ce18bef3b36ee7a1b  materials.txt
     b661819384099427bdc9827f70352d027549473620698e627689fd0a3b0d911f  tiles.txt

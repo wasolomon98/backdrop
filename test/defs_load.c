@@ -77,7 +77,9 @@ int main(void)
     c = hamlet_defs_category(hamlet_defs_category_id("stray"));
     if (c == NULL || c->glyph != 's')
         return 19;
-    c = hamlet_defs_category(hamlet_defs_category_id("grown"));
+    if (hamlet_defs_category_id("grown") >= 0)
+        return 20;
+    c = hamlet_defs_category(hamlet_defs_category_id("humanoid"));
     if (c == NULL || c->glyph != '@')
         return 20;
 
