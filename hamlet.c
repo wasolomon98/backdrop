@@ -1,10 +1,10 @@
 /*
  * hamlet.c -- batch CLI for the village sim (working name).
- * Provides: flag parsing, stdin commands, an optional display-frame
- * PPM, and the state dump on stdout, with the log's records after it
- * on request.
+ * Provides: flag parsing, stdin as commands or as a replay log of
+ * input frames, an optional display-frame PPM, and the state dump on
+ * stdout, with the log's records after it on request.
  * Assumptions: ISO C99 and libc only; the same seed and the same
- * stdin commands yield byte-identical stdout (when no --ppm/--time).
+ * stdin yield byte-identical stdout (when no --ppm/--time).
  */
 
 /* Standard Headers */
@@ -29,8 +29,8 @@ static void die(const char *msg)
 static void usage(FILE *out)
 {
     fprintf(out,
-            "usage: hamlet [--seed N] [--ticks N] [--events] [--time SEC] "
-            "[--ppm PATH] [--cycle-stats] [-h | --help]\n");
+            "usage: hamlet [--seed N] [--ticks N] [--replay] [--events] "
+            "[--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]\n");
 }
 
 static int is_numeral(const char *s)
@@ -40,28 +40,26 @@ static int is_numeral(const char *s)
     return 0;
 }
 
-/* The buffer is owned by the caller. CR is stripped. */
-static int read_line(FILE *in, char *buf, size_t cap)
+/* The buffer is owned by the caller. CR is stripped. *len, if it is
+ * asked for, gets the bytes the line holds: more than strlen says when
+ * one of them is a NUL. */
+static int read_line(FILE *in, char *buf, size_t cap, size_t *len)
 {
     size_t n = 0;
     int c;
 
-    while ((c = getc(in)) != EOF) {
-        if (c == '\n') {
-            buf[n] = '\0';
-            if (n > 0 && buf[n - 1] == '\r')
-                buf[n - 1] = '\0';
-            return 1;
-        }
+    while ((c = getc(in)) != EOF && c != '\n') {
         if (n + 1 >= cap)
             die("line too long");
         buf[n++] = (char)c;
     }
-    if (n == 0)
+    if (c == EOF && n == 0)
         return 0;
+    if (n > 0 && buf[n - 1] == '\r')
+        n--;
     buf[n] = '\0';
-    if (buf[n - 1] == '\r')
-        buf[n - 1] = '\0';
+    if (len != NULL)
+        *len = n;
     return 1;
 }
 
@@ -81,35 +79,11 @@ static int parse_time(const char *s, double *out)
     return 1;
 }
 
-/* The batch run on a ready world: `ticks` fixed ticks, the commands
- * on `in`, then the dump. Returns the exit code: 1 if the world
- * stopped on an error or a command was refused, else 0. A stop is
- * reported last on stderr, as "world stopped: <reason>": the bare
- * reason can also be a refusal ("out of actors" from create). */
-static int batch(hamlet_world *w, long long ticks, FILE *in)
-{
-    char line[HAMLET_LINE_CAP];
-    const char *why;
-    long long t;
-
-    for (t = 0; t < ticks; t++)
-        hamlet_world_tick(w);
-    while (read_line(in, line, sizeof line)) {
-        if (!hamlet_world_command(w, line))
-            break;
-    }
-    hamlet_world_dump(w, stdout);
-    if (hamlet_world_error(w, &why) != 0) {
-        fprintf(stderr, "%s: world stopped: %s\n", prog, why);
-        return 1;
-    }
-    return hamlet_refused() ? 1 : 0;
-}
-
-/* A name from the tables is a string from outside (CONTRACT 14):
- * control bytes, DEL and backslash print as a backslash and three
- * octal digits, so a name cannot forge a column or a line. Every
- * other byte is printed as it is. */
+/* A string from outside (a name from the tables, a line of a replay
+ * log) is escaped when it is printed (CONTRACT 14): control bytes, DEL
+ * and backslash print as a backslash and three octal digits, so it
+ * cannot forge a column or a line. Every other byte is printed as it
+ * is. */
 static void put_escaped(FILE *out, const char *s)
 {
     for (; *s != '\0'; s++) {
@@ -120,6 +94,80 @@ static void put_escaped(FILE *out, const char *s)
         else
             putc(c, out);
     }
+}
+
+/* The end of a batch run: the dump, then the exit code, which is 1
+ * if the world stopped on an error or `refused` is set, else 0. A
+ * stop is reported last on stderr, as "world stopped: <reason>": the
+ * bare reason can also be a refusal ("out of actors" from create). */
+static int batch_end(hamlet_world *w, int refused)
+{
+    const char *why;
+
+    hamlet_world_dump(w, stdout);
+    if (hamlet_world_error(w, &why) != 0) {
+        fprintf(stderr, "%s: world stopped: %s\n", prog, why);
+        return 1;
+    }
+    return refused ? 1 : 0;
+}
+
+/* The batch run on a ready world: `ticks` fixed ticks, the commands
+ * on `in`, then the dump. Returns the exit code: 1 if the world
+ * stopped on an error or a command was refused, else 0. */
+static int batch(hamlet_world *w, long long ticks, FILE *in)
+{
+    char line[HAMLET_LINE_CAP];
+    long long t;
+
+    for (t = 0; t < ticks; t++)
+        hamlet_world_tick(w);
+    while (read_line(in, line, sizeof line, NULL)) {
+        if (!hamlet_world_command(w, line))
+            break;
+    }
+    return batch_end(w, hamlet_refused());
+}
+
+/* --replay: the same run with `in` read as a replay log, one input
+ * frame a line (hamlet_input_replay_frame), not one command a line.
+ * A frame's text is HAMLET_FRAME_CAP - 1 bytes at most; the buffer
+ * has room for a CR after that, and a longer line ends the run as an
+ * over-long command line does. A line that is not a frame is named,
+ * by its number and its text, and ends the replay: the frames after
+ * it were recorded on a world this one no longer is. So does a line
+ * that holds a NUL byte, which would hide the rest of it. The dump is
+ * still printed. Returns the exit code: 1 for such a line, a frame
+ * that refused a command, or a stopped world, else 0. */
+static int replay(hamlet_world *w, long long ticks, FILE *in)
+{
+    char line[HAMLET_FRAME_CAP + 1];
+    long long t, nline = 0;
+    size_t len;
+    int refused = 0;
+
+    for (t = 0; t < ticks; t++)
+        hamlet_world_tick(w);
+    while (read_line(in, line, sizeof line, &len)) {
+        nline++;
+        if (len > HAMLET_FRAME_CAP - 1)
+            die("line too long");
+        if (strlen(line) != len) {
+            fprintf(stderr, "%s: NUL byte at line %lld\n", prog, nline);
+            refused = 1;
+            break;
+        }
+        if (hamlet_input_replay_frame(w, line) < 0) {
+            fprintf(stderr, "%s: bad frame at line %lld: ", prog, nline);
+            put_escaped(stderr, line);
+            putc('\n', stderr);
+            refused = 1;
+            break;
+        }
+        if (hamlet_input_refused(w) > 0)
+            refused = 1;
+    }
+    return batch_end(w, refused);
 }
 
 /* A kind by name: "-" where the record has none, "-?" for an id the
@@ -174,6 +222,17 @@ static int batch_output(hamlet_world *w, long long ticks, FILE *in,
     return rc;
 }
 
+/* The same for a replay run: the dump, from replay(), then the table. */
+static int replay_output(hamlet_world *w, long long ticks, FILE *in,
+                         int events)
+{
+    int rc = replay(w, ticks, in);
+
+    if (events)
+        print_events(w, stdout);
+    return rc;
+}
+
 /* The display run on an open view: seek to tsec, write the PPM if a
  * path is given, print the frame meta. Returns the exit code: 1 if
  * the PPM could not be written, defs failed to load, or the world
@@ -214,6 +273,7 @@ int main(int argc, char **argv)
     hamlet_world w;
     hamlet_view view;
     int seed = 1, have_seed = 0, have_stats = 0, have_events = 0;
+    int have_replay = 0;
     long long ticks = -1;
     long long tv;
     int i, have_time = 0;
@@ -283,6 +343,10 @@ int main(int argc, char **argv)
             have_events = 1;
             continue;
         }
+        if (hamlet_eq(argv[i], "--replay")) {
+            have_replay = 1;
+            continue;
+        }
         fprintf(stderr, "%s: unknown flag: %s\n", prog, argv[i]);
         usage(stderr);
         return 1;
@@ -304,6 +368,12 @@ int main(int argc, char **argv)
     /* The table follows the batch dump; the display path prints none. */
     if (have_events && (have_time || ppm_path != NULL || have_stats)) {
         fprintf(stderr, "%s: --events cannot be combined with "
+                "--time, --ppm or --cycle-stats\n", prog);
+        return 1;
+    }
+    /* A replay drives a bare world; the display path reads no stdin. */
+    if (have_replay && (have_time || ppm_path != NULL || have_stats)) {
+        fprintf(stderr, "%s: --replay cannot be combined with "
                 "--time, --ppm or --cycle-stats\n", prog);
         return 1;
     }
@@ -336,5 +406,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: failed to load defs\n", prog);
         return 1;
     }
+    if (have_replay)
+        return replay_output(&w, ticks, stdin, have_events);
     return batch_output(&w, ticks, stdin, have_events);
 }
