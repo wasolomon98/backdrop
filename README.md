@@ -18,8 +18,10 @@ live input source drives a world through the library's input queue
     make
     make test
 
-The binary is `bin/hamlet`. Nothing is installed. The sheet writes
-scratch files under `out/` (gitignored).
+The binaries are `bin/hamlet` and `bin/hamlet-batch`, the batch
+runner (see Batch runner). Nothing is installed. The sheet writes
+scratch files under `out/` (gitignored). `make batch` plays the first
+200 seeds and writes their numbers to `out/batch/`.
 
 ## Usage
 
@@ -284,7 +286,139 @@ that adds look mode.
   forgotten; walking back regenerates it from the seed and its
   coordinates.
 - Other scenes start empty and do not spawn. NPCs cannot walk between
-  scenes, and they cannot step onto the door corridors.
+  scenes, and they cannot step onto the door corridors, so a creature
+  lives and dies in the quarter of the village it was born in.
+
+## Tuning
+
+Seven of the rules' numbers can be changed for one run, so that an
+experiment can try one rule at a time without a rebuild. They are the
+fields of `hamlet_tuning` (`hamlet_world.h`):
+
+| name | default | range | what it is |
+| --- | --- | --- | --- |
+| `hp_start` | 6 | 1 to 1000 | full health: what a creature starts with, heals up to, and counts as hurt below |
+| `str_start` | 2 | 0 to 1000 | strength at age 0 |
+| `grow_every` | 10 | 1 to 1000000 | ticks of age for one more strength |
+| `spawn_mod` | 8 | 1 to 1000000 | the village spawns on one tick in this many, by its dice |
+| `village_cap` | 16 | 0 to 64 | no spawn while this many live in the village |
+| `agg_fight` | 50 | 0 to 101 | aggression from which a creature closes with an enemy and a pair trades blows; needs stop at 100, so 101 is never |
+| `cycle_ticks` | 600 | 1 to 10000000 | a display cycle's length; read by the view and the batch runner, not by the world |
+
+The defaults are the constants the rules used to read, and a world
+with no tuning is the world it always was, byte for byte:
+`hamlet_world_init(w, seed)` is `hamlet_world_init_tuned(w, seed,
+NULL)`. A world keeps its own copy of what it was begun with, in
+`w->tune`. A value out of range is refused: no world is made, and the
+one handed in is left zeroed, as when the tables do not load.
+`hamlet_view_tune` gives a view a tuning, which it carries into every
+cycle; a view it refuses is left as it was. The tunables are also
+reached by number and by name (`hamlet_tuning_name`, `_find`, `_get`,
+`_set`, `_range`), in an order that only grows. That is how the batch
+runner's `--set` finds them, and what a save will need to list the
+ones that differ.
+
+Two fields of an actor are written for a reader and read by no rule:
+`last_act`, what its mind chose on its last turn (`flee`, `eat`,
+`sleep`, `fight`, `wander`), and `last_block`, what refused the first
+step it then tried (`wall`, `corridor`, `creature`, `edge`). The dump
+does not print them.
+
+## Batch runner
+
+    hamlet-batch --seeds 1..1000 --cycles 8 -j 4 \
+        --rows out/batch/rows.tsv --reports out/batch/reports.tsv
+
+plays many seeds with no window and prints numbers: how cycles end,
+how often the lead changes, what creatures do, and where minds
+misbehave. It takes flags only and reads nothing from stdin.
+
+- **Display mode** (the default) plays `--cycles K` cycles of each
+  seed as the monitor does: the world of the cycle's seed with its
+  founders spaced, ticked until the cycle's ticks are up or the
+  village is empty. It runs its own loop over the library's pieces,
+  so it sees every tick, the last one too, and every event, read
+  through the log's accessors after each tick. **World mode**
+  (`--mode world --ticks N`) plays one bare world a seed for N ticks,
+  with no spacing and no reroll. Defaults: seeds 1..1000, 8 cycles,
+  5000 ticks. `--seeds A` alone is the one seed A. A run is a million
+  cycles at most.
+- **`--rows PATH`** writes a tab-separated line for each cycle, after
+  lines of settings that begin `# ` and one line of column names.
+  Counts are whole numbers; rates and shares are worked out only in
+  the summary. `outcome` is `both`, `f0`, `f1` or `none` by which
+  factions have someone alive at the end (`error` if the world
+  stopped). `first_zero_tick` is the first tick at which either
+  faction had nobody, and `gone_tick` the tick from which the faction
+  absent at the end stayed absent; each is `-` if there was none.
+  With both absent, `gone_tick` is the earlier of the two.
+  `lead_changes` counts the times the faction with more living
+  members changed; a tie is nobody's lead. `n_<verb>` counts events,
+  for every verb of the log; `verbs_seen` is how many verbs have a
+  count, and `lost` counts events the log's ring let go before they
+  were read (0 unless a tick logs more than 256). `creatures` is how
+  many creatures lived in the village during the cycle.
+  `creature_ticks`, `f0_ticks` and `f1_ticks` are living-member-ticks,
+  the denominators of a share: one for each living creature after
+  each tick.
+- **The summary** on stdout has one `name value` line for each
+  metric, tab-separated, after the run's settings: outcome counts and
+  shares, percentiles of the two elimination ticks (by the rule
+  `sorted[n * p / 100]`), lead changes, the larger faction's share of
+  a cycle's living-member-ticks (`dominance`), events for each verb
+  and per 1,000 ticks, and the detectors' totals. Shares, means and
+  rates have three decimals, rounded to nearest with halves up. A
+  share is of all the cycles (`first_zero_before_100_share` too), and
+  a percentile is over the cycles that have the value
+  (`stuck_longest`: all of them). A metric that cannot be worked out
+  prints `-`. Everything on stdout and in the
+  files is worked out in whole numbers from the worlds alone, so two
+  runs, and runs with any `-j`, give the same bytes. The time taken
+  and the ticks a second are one line on stderr.
+- **Two detectors** look at every living creature of the village
+  before the first tick and after every tick. A creature is first
+  seen where it stands then: for a founder that is tick 0, so one
+  that never moves is stuck at tick K, and its tile at tick 0 is the
+  first of its M positions. A creature is **stuck** when for
+  `--stuck K` ticks (100; 1 or more) it has not changed tile and has
+  not eaten, slept, fled, fought or been fought; growing, spawning
+  and being created do not count as its doing. It is reported once
+  for each such wait, at the tick the wait reaches K. A creature that
+  sleeps in place is not stuck. An **oscillation** is `--osc M`
+  positions (8; 4 to 64), one a tick, that step between two tiles
+  turn and turn about; it is reported once an episode.
+  `--reports PATH` writes a line for each: seed, cycle, tick,
+  detector, id, kind, x, y, the creature's last choice and what
+  blocked it. In the rows, `stuck` and `osc` count the reports;
+  `stuck_longest` is the longest wait of any creature in the cycle,
+  whether or not it reached K; `stuck_ticks` is the creature-ticks
+  spent in waits that reached K, the first K of each included; and
+  `stuck_act_<choice>` and `stuck_by_<block>` sort the stuck by their
+  last choice and by what was in the way. The player's creature, if
+  there is one, counts in the populations and is followed by neither
+  detector.
+- **`--set NAME=VALUE`** changes one tunable (see Tuning) for the
+  run, and may be given more than once. The run says what was set, on
+  stdout and in the rows file. A value that is the default is no
+  setting. `cycle_ticks` is for display mode only.
+- **`-j N`** uses up to N processes, never more than there are
+  seeds. What is printed does not depend on N. If a worker dies the
+  run fails by name and writes nothing.
+- **`--compare A.tsv B.tsv`** prints each metric of the summary for
+  two rows files, and the second less the first. Columns are found by
+  name, so files from different builds compare; a metric a file lacks
+  prints `-`. A file must have its rows in seed and cycle order, as
+  they are written.
+
+A refusal is named on stderr and the exit is 1: an unknown flag or
+name, a value out of range, one file named for both `--rows` and
+`--reports`, a file or a stdout that cannot be written, a file that
+is not rows. An unknown flag or an operand prints the usage lines as
+well. The exit is also 1 if a world stopped; its cycle's outcome is
+`error` and the rest is printed as usual.
+
+The numbers are of factions 0 and 1 and of the village, which is all
+there is to count until the tables name more.
 
 ## Frame dump
 
