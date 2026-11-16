@@ -51,6 +51,7 @@ typedef struct {
     int base_seed;
     int cycle;
     long long total_ticks;
+    long long cycle_start;      /* total_ticks when this cycle began */
     int ready;
     int seed_from_file;         /* re-read HAMLET_SEED_FILE at cycle start */
     hamlet_world w;
@@ -62,6 +63,10 @@ int hamlet_cycle_seed(int base, int cycle);
 void hamlet_view_open(hamlet_view *v, int seed);
 /* Open from hamlet.seed in the cwd, or 1 if the file is missing. */
 void hamlet_view_open_default(hamlet_view *v);
+/* Advance the display clock to total_ticks. If the world stops on an
+ * error (hamlet_world_error), the clock keeps counting, the frame is
+ * the title alone, and the cycle is rerolled when its
+ * HAMLET_CYCLE_TICKS are up. */
 void hamlet_view_seek(hamlet_view *v, long long total_ticks);
 void hamlet_view_seek_time(hamlet_view *v, double t_sec);
 

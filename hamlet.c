@@ -7,6 +7,7 @@
  */
 
 /* Standard Headers */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,13 @@
 #include "hamlet_view.h"
 
 static const char *prog = "hamlet";
+
+/* The CLI may end the process; the library files never do. */
+static void die(const char *msg)
+{
+    fprintf(stderr, "%s: %s\n", prog, msg);
+    exit(1);
+}
 
 static void usage(FILE *out)
 {
@@ -45,7 +53,7 @@ static int read_line(FILE *in, char *buf, size_t cap)
             return 1;
         }
         if (n + 1 >= cap)
-            hamlet_die("line too long");
+            die("line too long");
         buf[n++] = (char)c;
     }
     if (n == 0)
@@ -72,17 +80,68 @@ static int parse_time(const char *s, double *out)
     return 1;
 }
 
+/* The batch run on a ready world: `ticks` fixed ticks, the commands
+ * on `in`, then the dump. Returns the exit code: 1 if the world
+ * stopped on an error or a command was refused, else 0. A stop is
+ * reported last on stderr, as "world stopped: <reason>": the bare
+ * reason can also be a refusal ("out of actors" from create). */
+static int batch(hamlet_world *w, long long ticks, FILE *in)
+{
+    char line[HAMLET_LINE_CAP];
+    const char *why;
+    long long t;
+
+    for (t = 0; t < ticks; t++)
+        hamlet_world_tick(w);
+    while (read_line(in, line, sizeof line)) {
+        if (!hamlet_world_command(w, line))
+            break;
+    }
+    hamlet_world_dump(w, stdout);
+    if (hamlet_world_error(w, &why) != 0) {
+        fprintf(stderr, "%s: world stopped: %s\n", prog, why);
+        return 1;
+    }
+    return hamlet_refused() ? 1 : 0;
+}
+
+/* The display run on an open view: seek to tsec, write the PPM if a
+ * path is given, print the frame meta. Returns the exit code: 1 if
+ * the PPM could not be written or the world stopped on an error (the
+ * reason goes to stderr), else 0. */
+static int display(hamlet_view *v, double tsec, const char *ppm_path)
+{
+    const char *why;
+
+    hamlet_view_seek_time(v, tsec);
+    if (ppm_path != NULL) {
+        if (hamlet_view_write_ppm(v, ppm_path, 0.0, 0.0) != 0) {
+            fprintf(stderr, "%s: write %s failed\n", prog, ppm_path);
+            return 1;
+        }
+    }
+    printf("base %d\n", v->base_seed);
+    printf("cycle %d\n", v->cycle);
+    printf("seed %d\n", v->w.seed);
+    printf("tick %lld\n", v->w.tick);
+    printf("time %.3f\n", tsec);
+    if (v->ready && hamlet_world_error(&v->w, &why) != 0) {
+        fprintf(stderr, "%s: world stopped: %s\n", prog, why);
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     hamlet_world w;
     hamlet_view view;
     int seed = 1, have_seed = 0, have_stats = 0;
     long long ticks = -1;
-    long long t, tv;
+    long long tv;
     int i, have_time = 0;
     double tsec = 0.0;
     const char *ppm_path = NULL;
-    char line[HAMLET_LINE_CAP];
     int st_cycles, st_short, st_full;
 
     for (i = 1; i < argc; i++) {
@@ -102,7 +161,9 @@ int main(int argc, char **argv)
                 fprintf(stderr, "%s: missing value for --seed\n", prog);
                 return 1;
             }
-            seed = hamlet_parse_nonneg(argv[++i]);
+            if (!hamlet_parse_u(argv[++i], (long long)INT_MAX, &tv, 0))
+                return 1;
+            seed = (int)tv;
             have_seed = 1;
             continue;
         }
@@ -178,33 +239,12 @@ int main(int argc, char **argv)
             hamlet_view_open(&view, seed);
         else
             hamlet_view_open_default(&view);
-        hamlet_view_seek_time(&view, tsec);
-        if (ppm_path != NULL) {
-            if (hamlet_view_write_ppm(&view, ppm_path, 0.0, 0.0) != 0) {
-                fprintf(stderr, "%s: write %s failed\n", prog, ppm_path);
-                return 1;
-            }
-        }
-        printf("base %d\n", view.base_seed);
-        printf("cycle %d\n", view.cycle);
-        printf("seed %d\n", view.w.seed);
-        printf("tick %lld\n", view.w.tick);
-        printf("time %.3f\n", tsec);
-        return 0;
+        return display(&view, tsec, ppm_path);
     }
 
     if (hamlet_world_init(&w, seed) != 0) {
         fprintf(stderr, "%s: failed to load defs\n", prog);
         return 1;
     }
-    if (ticks >= 0) {
-        for (t = 0; t < ticks; t++)
-            hamlet_world_tick(&w);
-    }
-    while (read_line(stdin, line, sizeof line)) {
-        if (!hamlet_world_command(&w, line))
-            break;
-    }
-    hamlet_world_dump(&w, stdout);
-    return hamlet_refused() ? 1 : 0;
+    return batch(&w, ticks, stdin);
 }

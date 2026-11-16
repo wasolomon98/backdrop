@@ -191,6 +191,7 @@ static void begin_cycle(hamlet_view *v)
     if (v->seed_from_file &&
         read_seed_file(HAMLET_SEED_FILE, &file_seed) == 0)
         v->base_seed = file_seed;
+    v->cycle_start = v->total_ticks;
     if (hamlet_world_init(&v->w, hamlet_cycle_seed(v->base_seed, v->cycle)) != 0) {
         v->ready = 0;
         return;
@@ -224,8 +225,13 @@ void hamlet_view_open_default(hamlet_view *v)
     begin_cycle(v);
 }
 
+/* A stopped world no longer counts its own ticks, so its cycle is
+ * timed on the display clock and runs its full length (N109). */
 static int cycle_done(const hamlet_view *v)
 {
+    if (hamlet_world_error(&v->w, NULL) != 0)
+        return v->total_ticks - v->cycle_start >=
+               (long long)HAMLET_CYCLE_TICKS;
     return v->w.tick >= (long long)HAMLET_CYCLE_TICKS ||
            !hamlet_village_alive(&v->w);
 }
@@ -495,7 +501,8 @@ void hamlet_view_draw(const hamlet_view *v, uint32_t *px, int w, int h,
     dy = iround(drift_y);
 
     fill_rect(px, w, h, stride_bytes, 0, 0, w, h, HAMLET_COL_BG);
-    if (!v || !v->ready) {
+    /* No world, or one that stopped on an error: the title alone. */
+    if (!v || !v->ready || hamlet_world_error(&v->w, NULL) != 0) {
         blit_text(px, w, h, stride_bytes,
                   HAMLET_HEADER_X + dx, HAMLET_HEADER_Y + 8 + dy,
                   3, "THE GARDEN", HAMLET_COL_ACCENT);

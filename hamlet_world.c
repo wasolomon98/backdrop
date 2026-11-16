@@ -46,18 +46,6 @@ static char g_glyph_brush;
 
 /* --------------------------------------------------------------------------- */
 
-static void die(const char *msg)
-{
-    fprintf(stderr, "%s: %s\n", prog, msg);
-    exit(1);
-}
-
-static void die_val(const char *why, const char *val)
-{
-    fprintf(stderr, "%s: %s: %s\n", prog, why, val);
-    exit(1);
-}
-
 static void refuse(const char *msg)
 {
     fprintf(stderr, "%s: %s\n", prog, msg);
@@ -70,47 +58,33 @@ static void refuse_val(const char *why, const char *val)
     g_refused = 1;
 }
 
-/* Parse a non-negative integer in 0..max. On failure, die (cmd==0) or
- * refuse (cmd==1). Returns 1 on success. */
+/* Complain about a number. A bad command operand (cmd != 0) is a
+ * refusal; a bad flag value is the CLI's to end the run over. */
+static int bad_number(const char *why, const char *s, int cmd)
+{
+    fprintf(stderr, "%s: %s: %s\n", prog, why, s);
+    if (cmd)
+        g_refused = 1;
+    return 0;
+}
+
+/* Parse a non-negative integer in 0..max. Returns 1 on success, and
+ * 0 after a complaint on stderr. */
 static int parse_u(const char *s, long long max, long long *out, int cmd)
 {
     long long v;
     char *end;
 
-    if (s[0] == '\0' || s[0] == '+' || isspace((unsigned char)s[0])) {
-        if (cmd)
-            refuse_val("not a number", s);
-        else
-            die_val("not a number", s);
-        return 0;
-    }
+    if (s[0] == '\0' || s[0] == '+' || isspace((unsigned char)s[0]))
+        return bad_number("not a number", s, cmd);
     errno = 0;
     v = strtoll(s, &end, 10);
-    if (end == s || *end != '\0') {
-        if (cmd)
-            refuse_val("not a number", s);
-        else
-            die_val("not a number", s);
-        return 0;
-    }
-    if (errno == ERANGE || v < 0 || v > max) {
-        if (cmd)
-            refuse_val("out of range", s);
-        else
-            die_val("out of range", s);
-        return 0;
-    }
+    if (end == s || *end != '\0')
+        return bad_number("not a number", s, cmd);
+    if (errno == ERANGE || v < 0 || v > max)
+        return bad_number("out of range", s, cmd);
     *out = v;
     return 1;
-}
-
-static int parse_nonneg(const char *s)
-{
-    long long v;
-
-    if (!parse_u(s, (long long)INT_MAX, &v, 0))
-        return 0;
-    return (int)v;
 }
 
 static int eq(const char *a, const char *b)
@@ -139,6 +113,11 @@ static uint32_t scene_seed(uint32_t world_seed, int sx, int sy)
     return splitmix32(&s);
 }
 
+/* A line over the cap keeps its head and ends in LOG_CUT, so the event
+ * still shows and the world goes on. No format in this file comes
+ * near the cap. */
+#define LOG_CUT "..."
+
 static void add_log(world *w, const char *fmt, ...)
 {
     va_list ap;
@@ -148,8 +127,13 @@ static void add_log(world *w, const char *fmt, ...)
     va_start(ap, fmt);
     n = vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    if (n < 0 || (size_t)n >= sizeof buf)
-        die("log line too long");
+    if (n < 0) {
+        memcpy(buf, LOG_CUT, sizeof LOG_CUT);
+        n = (int)sizeof LOG_CUT - 1;
+    } else if ((size_t)n >= sizeof buf) {
+        n = (int)sizeof buf - 1;
+        memcpy(buf + n - (sizeof LOG_CUT - 1), LOG_CUT, sizeof LOG_CUT);
+    }
     memcpy(w->logv[w->log_head], buf, (size_t)n + 1);
     w->log_head = (w->log_head + 1) % MAX_LOG;
     if (w->nlog < MAX_LOG)
@@ -235,6 +219,55 @@ static scene *find_scene_mut(world *w, int sx, int sy)
     return (scene *)find_scene(w, sx, sy);
 }
 
+/* A broken invariant stops the world instead of ending the process
+ * (N109). The first one is kept: later ones would only describe the
+ * damage it did. */
+static void set_error(world *w, int code)
+{
+    if (w->err == 0)
+        w->err = code;
+}
+
+/* The stored error, or one that only a reader can find and a reader
+ * cannot store: a view scene that is not loaded, or no scene at all
+ * (a world that init left zeroed). */
+static int error_code(const world *w)
+{
+    int i;
+
+    if (w->err != 0)
+        return w->err;
+    if (find_scene(w, w->view_sx, w->view_sy) != NULL)
+        return HAMLET_ERR_NONE;
+    for (i = 0; i < MAX_SCENES; i++) {
+        if (w->scenes[i].used)
+            return HAMLET_ERR_VIEW;
+    }
+    return HAMLET_ERR_INIT;
+}
+
+static const char *error_text(int code)
+{
+    switch (code) {
+    case HAMLET_ERR_NONE:
+        return NULL;
+    case HAMLET_ERR_ACTORS:
+        return "out of actors";
+    case HAMLET_ERR_SCENE_SLOT:
+        return "no scene slot";
+    case HAMLET_ERR_EVICT:
+        return "no scene to evict";
+    case HAMLET_ERR_KIND:
+        return "unknown kind id";
+    case HAMLET_ERR_VIEW:
+        return "view scene missing";
+    case HAMLET_ERR_INIT:
+        return "world not initialised";
+    default:
+        return "unknown error";
+    }
+}
+
 static int is_village(int sx, int sy)
 {
     return sx == 0 && sy == 0;
@@ -313,15 +346,20 @@ static actor *alloc_actor(world *w)
     return NULL;
 }
 
-static void apply_kind(actor *a, int kind, unsigned extra)
+/* 0 on success. A kind id the tables do not have leaves the actor
+ * dead and stops the world: -1. */
+static int apply_kind(world *w, actor *a, int kind, unsigned extra)
 {
     const hamlet_kind *k;
     int i;
     int present[HAMLET_NNEED], rate[HAMLET_NNEED];
 
     k = hamlet_defs_kind(kind);
-    if (k == NULL)
-        die("unknown kind id");
+    if (k == NULL) {
+        a->alive = 0;
+        set_error(w, HAMLET_ERR_KIND);
+        return -1;
+    }
     a->kind = kind;
     a->traits = k->flags | extra;
     for (i = 0; i < HAMLET_NATTR; i++)
@@ -339,9 +377,12 @@ static void apply_kind(actor *a, int kind, unsigned extra)
         if (present[i])
             a->need_mask |= 1u << i;
     }
+    return 0;
 }
 
-static void place_actor(actor *a, int faction, int sx, int sy, int x, int y)
+/* 0 on success, -1 if the actor could not take its kind (apply_kind). */
+static int place_actor(world *w, actor *a, int faction,
+                       int sx, int sy, int x, int y)
 {
     a->faction = faction;
     a->age = 0;
@@ -353,7 +394,7 @@ static void place_actor(actor *a, int faction, int sx, int sy, int x, int y)
     a->y = y;
     /* Founders, spawns, and create are folk (grown). Combat still
      * uses the existing str/hp constants so the gold dump is unchanged. */
-    apply_kind(a, g_kind_folk, 0);
+    return apply_kind(w, a, g_kind_folk, 0);
 }
 
 static void sort_ints(int *v, int n)
@@ -423,10 +464,22 @@ static void gen_terrain(scene *s, uint32_t seed)
     s->rng = rng;
 }
 
+/* One village founder. With no free actor slot the founder is left
+ * out and the world stops. */
+static void add_founder(world *w, int faction, int x, int y)
+{
+    actor *a = alloc_actor(w);
+
+    if (a == NULL) {
+        set_error(w, HAMLET_ERR_ACTORS);
+        return;
+    }
+    (void)place_actor(w, a, faction, 0, 0, x, y);
+}
+
 static void gen_scene(world *w, scene *s, int sx, int sy)
 {
     uint32_t seed;
-    actor *a;
 
     seed = scene_seed((uint32_t)w->seed, sx, sy);
     memset(s, 0, sizeof *s);
@@ -454,14 +507,8 @@ static void gen_scene(world *w, scene *s, int sx, int sy)
     if (sx == 0 && sy == 0) {
         s->tile[3][2] = '.';
         s->tile[3][4] = '.';
-        a = alloc_actor(w);
-        if (a == NULL)
-            die("out of actors");
-        place_actor(a, 0, 0, 0, 2, 3);
-        a = alloc_actor(w);
-        if (a == NULL)
-            die("out of actors");
-        place_actor(a, 1, 0, 0, 4, 3);
+        add_founder(w, 0, 2, 3);
+        add_founder(w, 1, 4, 3);
     }
 }
 
@@ -498,13 +545,18 @@ static void evict_lru(world *w)
              (s->sx < b->sx || (s->sx == b->sx && s->sy < b->sy))))
             best = i;
     }
-    if (best < 0)
-        die("no scene to evict");
+    if (best < 0) {
+        set_error(w, HAMLET_ERR_EVICT);
+        return;
+    }
     add_log(w, "evict %d %d", w->scenes[best].sx, w->scenes[best].sy);
     evict_actors(w, w->scenes[best].sx, w->scenes[best].sy);
     w->scenes[best].used = 0;
 }
 
+/* The scene at (sx, sy), generated if it is not loaded. NULL when
+ * that broke an invariant: the world has stopped, and the caller
+ * treats the scene as one that cannot be entered. */
 static scene *ensure_scene(world *w, int sx, int sy)
 {
     scene *s;
@@ -525,9 +577,13 @@ static scene *ensure_scene(world *w, int sx, int sy)
             break;
         }
     }
-    if (s == NULL)
-        die("no scene slot");
+    if (s == NULL) {
+        set_error(w, HAMLET_ERR_SCENE_SLOT);
+        return NULL;
+    }
     gen_scene(w, s, sx, sy);
+    if (w->err != 0)
+        return NULL;
     w->visit_seq++;
     s->last_visit = w->visit_seq;
     return s;
@@ -608,7 +664,8 @@ static int try_step(world *w, actor *a, int dx, int dy, int can_cross)
     dst = find_scene(w, nsx, nsy);
     if (dst != NULL && actor_at(w, nsx, nsy, ex, ey) != NULL)
         return 0;
-    (void)ensure_scene(w, nsx, nsy);
+    if (ensure_scene(w, nsx, nsy) == NULL)
+        return 0;
     if (actor_at(w, nsx, nsy, ex, ey) != NULL)
         return 0;
     a->sx = nsx;
@@ -1027,18 +1084,23 @@ static void spawn_scene(world *w, scene *s)
             a = alloc_actor(w);
             if (a == NULL)
                 return;
-            place_actor(a, faction, s->sx, s->sy, x, y);
+            if (place_actor(w, a, faction, s->sx, s->sy, x, y) != 0)
+                return;
             add_log(w, "spawn %d %d %d %d", a->id, faction, x, y);
             return;
         }
     }
 }
 
+/* One tick. A stopped world does not tick, and a tick that stops the
+ * world leaves the scenes it has not reached yet alone. */
 static void world_tick(world *w)
 {
     int i, k, n = 0;
     int sx[MAX_SCENES], sy[MAX_SCENES];
 
+    if (error_code(w) != 0)
+        return;
     w->tick++;
     for (i = 0; i < MAX_SCENES; i++) {
         if (w->scenes[i].used) {
@@ -1063,6 +1125,8 @@ static void world_tick(world *w)
         }
         fight_scene(w, sx[i], sy[i]);
         spawn_scene(w, s);
+        if (w->err != 0)
+            return;
     }
 }
 
@@ -1107,7 +1171,8 @@ static void cmd_create(world *w)
         refuse("no space to create");
         return;
     }
-    place_actor(a, 0, s->sx, s->sy, px, py);
+    if (place_actor(w, a, 0, s->sx, s->sy, px, py) != 0)
+        return;
     a->traits |= HAMLET_TRAIT_AWAKE;
     w->player = a->id;
     add_log(w, "create %d", a->id);
@@ -1174,7 +1239,7 @@ static void dump_world(const world *w, FILE *out)
     int i, n, x, y;
     int ids[MAX_ACTORS];
     int xs[MAX_SCENES], ys[MAX_SCENES];
-    int start;
+    int start, code;
     char row[W + 1];
 
     fprintf(out, "seed %d\n", w->seed);
@@ -1196,11 +1261,15 @@ static void dump_world(const world *w, FILE *out)
         fprintf(out, " %d,%d", xs[i], ys[i]);
     fprintf(out, "\n");
 
+    /* A stopped world still dumps what it holds, and says why it
+     * stopped. A view scene that is not loaded has no map rows. */
+    code = error_code(w);
+    if (code != 0)
+        fprintf(out, "error %s\n", error_text(code));
+
     fprintf(out, "map\n");
     s = find_scene(w, w->view_sx, w->view_sy);
-    if (s == NULL)
-        die("view scene missing");
-    for (y = 0; y < H; y++) {
+    for (y = 0; s != NULL && y < H; y++) {
         for (x = 0; x < W; x++) {
             a = actor_at_c(w, s->sx, s->sy, x, y);
             if (a != NULL && a->id == w->player)
@@ -1290,15 +1359,18 @@ static int parse_dir(const char *wrd)
     return -1;
 }
 
-/* Returns 1 to keep looping, 0 to stop (quit). */
+/* Returns 1 to keep looping, 0 to stop (quit). A stopped world still
+ * reads and checks commands, but only look and quit do anything
+ * (tick is left to world_tick, which does not run). */
 static int do_command(world *w, char *line)
 {
     char *word, *rest, *tok, *extra;
-    int d, i;
+    int d, i, stopped;
 
     line = trim(line);
     if (line[0] == '\0')
         return 1;
+    stopped = error_code(w) != 0;
     split_cmd(line, &word, &rest);
     d = parse_dir(word);
     if (d >= 0) {
@@ -1306,7 +1378,8 @@ static int do_command(world *w, char *line)
             refuse_val("unexpected operand", rest);
             return 1;
         }
-        cmd_move(w, d);
+        if (!stopped)
+            cmd_move(w, d);
         return 1;
     }
     if (eq(word, "look")) {
@@ -1329,7 +1402,8 @@ static int do_command(world *w, char *line)
             refuse_val("unexpected operand", rest);
             return 1;
         }
-        cmd_create(w);
+        if (!stopped)
+            cmd_create(w);
         return 1;
     }
     if (eq(word, "possess")) {
@@ -1346,7 +1420,8 @@ static int do_command(world *w, char *line)
         }
         if (!parse_u(tok, (long long)INT_MAX, &id, 1))
             return 1;
-        cmd_possess(w, (int)id);
+        if (!stopped)
+            cmd_possess(w, (int)id);
         return 1;
     }
     if (eq(word, "tick")) {
@@ -1376,11 +1451,6 @@ static int do_command(world *w, char *line)
 /* Public wrappers (display and the batch CLI).                                 */
 /* --------------------------------------------------------------------------- */
 
-void hamlet_die(const char *msg)
-{
-    die(msg);
-}
-
 int hamlet_eq(const char *a, const char *b)
 {
     return eq(a, b);
@@ -1389,11 +1459,6 @@ int hamlet_eq(const char *a, const char *b)
 int hamlet_parse_u(const char *s, long long max, long long *out, int cmd)
 {
     return parse_u(s, max, out, cmd);
-}
-
-int hamlet_parse_nonneg(const char *s)
-{
-    return parse_nonneg(s);
 }
 
 int hamlet_refused(void)
@@ -1419,6 +1484,15 @@ void hamlet_world_dump(const hamlet_world *w, FILE *out)
 int hamlet_world_command(hamlet_world *w, char *line)
 {
     return do_command(w, line);
+}
+
+int hamlet_world_error(const hamlet_world *w, const char **why)
+{
+    int code = error_code(w);
+
+    if (why != NULL)
+        *why = error_text(code);
+    return code;
 }
 
 int hamlet_village_alive(const hamlet_world *w)
