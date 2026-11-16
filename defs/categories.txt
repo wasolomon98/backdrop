@@ -37,7 +37,7 @@ status      named_only
 source      design
 members     -
 glyph       c
-note        test already in tabula-rasa.md: lacks living, has made
+note        test is Proposed: lacks living, has made; tabula-rasa.md only says constructs lack living, and does not use made
 
 category    dragon
 status      named_only

@@ -80,5 +80,65 @@ int main(void)
     c = hamlet_defs_category(hamlet_defs_category_id("grown"));
     if (c == NULL || c->glyph != '@')
         return 20;
+
+    /* flags.txt loads after kinds; living adds hunger, rest, eat, sleep. */
+    if (hamlet_defs_flag_id("living") < 0)
+        return 21;
+    {
+        unsigned actions = 0;
+        int present[HAMLET_NNEED], rate[HAMLET_NNEED];
+        int i;
+        for (i = 0; i < HAMLET_NNEED; i++) {
+            present[i] = 0;
+            rate[i] = 0;
+        }
+        hamlet_defs_apply_flag_adds(HAMLET_TRAIT_LIVING, present, rate,
+                                    &actions);
+        if (!present[HAMLET_NEED_HUNGER] || !present[HAMLET_NEED_REST])
+            return 22;
+        if (rate[HAMLET_NEED_HUNGER] != 1 || rate[HAMLET_NEED_REST] != 1)
+            return 23;
+        if ((actions & HAMLET_ACT_EAT) == 0 ||
+            (actions & HAMLET_ACT_SLEEP) == 0)
+            return 24;
+        /* Missing-only: already-present bits stay, nothing is removed. */
+        actions = HAMLET_ACT_EAT | HAMLET_ACT_FIGHT;
+        present[HAMLET_NEED_HUNGER] = 1;
+        rate[HAMLET_NEED_HUNGER] = 9;
+        hamlet_defs_apply_flag_adds(HAMLET_TRAIT_LIVING, present, rate,
+                                    &actions);
+        if (rate[HAMLET_NEED_HUNGER] != 9)
+            return 25;
+        if ((actions & HAMLET_ACT_FIGHT) == 0)
+            return 26;
+    }
+    /* Leftover kind has no living, and its actions replace as a whole
+     * (eat and sleep are dropped). Folk keeps inherited attr 10 and
+     * gains eat/sleep from its own actions list. */
+    k = hamlet_defs_kind(leftover);
+    if (k == NULL || (k->actions & HAMLET_ACT_EAT) ||
+        (k->actions & HAMLET_ACT_SLEEP) ||
+        (k->actions & HAMLET_ACT_FLEE) == 0)
+        return 27;
+    if (k->need[HAMLET_NEED_HUNGER].present)
+        return 28;
+    if (!k->need[HAMLET_NEED_SAFETY].present)
+        return 29;
+    if (k->attr[HAMLET_ATTR_STR] != 8 || k->attr[HAMLET_ATTR_AGI] != 8)
+        return 30;
+    k = hamlet_defs_kind(folk);
+    if (k == NULL || k->attr[HAMLET_ATTR_STR] != 10)
+        return 31;
+    if ((k->actions & HAMLET_ACT_EAT) == 0 ||
+        (k->actions & HAMLET_ACT_TALK) == 0)
+        return 32;
+
+    /* Materials carry a plant flag; forage uses plant 1. */
+    if (hamlet_defs_material_plant(hamlet_defs_material_id("fiber")) != 1)
+        return 33;
+    if (hamlet_defs_material_plant(hamlet_defs_material_id("stone")) != 0)
+        return 34;
+    if (hamlet_defs_material_plant(hamlet_defs_material_id("wood")) != 1)
+        return 35;
     return 0;
 }

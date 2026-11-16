@@ -22,7 +22,7 @@ feat        calm
 hook        attitude
 adds        calm
 requires    -
-note        shift a nearby attitude toward less hostility
+note        add 10 to a nearby creature's attitude toward the actor, clamped to -100..100
 
 feat        command
 hook        attitude
@@ -46,19 +46,19 @@ feat        forage
 hook        need
 adds        forage
 requires    living
-note        satisfy hunger from a plant-material tile
+note        satisfy hunger from a walkable tile whose material has plant 1
+
+feat        hardened
+hook        body
+adds        hardness
+requires    -
+note        add 2 to hardness on the default part material, capped at 10
 
 feat        haul
 hook        action
 adds        haul
 requires    -
 note        carry an item or a body to an adjacent tile
-
-feat        hardened
-hook        body
-adds        hardness
-requires    -
-note        raise hardness on the default part material
 
 feat        hide
 hook        action
@@ -76,13 +76,13 @@ feat        keen_scent
 hook        sense
 adds        scent
 requires    nose
-note        add or boost scent after parts; no scent without a nose
+note        add 2 to scent from parts; no scent without a nose
 
 feat        keen_sight
 hook        sense
 adds        sight
 requires    eye
-note        boost sight supplied by an eye; no sight without an eye
+note        add 2 to sight from parts; no sight without an eye
 
 feat        mend
 hook        body
@@ -94,7 +94,7 @@ feat        night_sight
 hook        sense
 adds        night_sight
 requires    eye
-note        sight without a lit tile; no sight without an eye
+note        if the scene light is 0, sight still works at its usual value; requires an eye
 
 feat        recall
 hook        memory

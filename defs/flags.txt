@@ -1,0 +1,14 @@
+# flags.txt -- effects that a flag adds on an individual
+# key order: flag, adds_need (repeat), adds_action, note.
+# One record in this cut: living. Comments are full-line only.
+# When the named flag is present on a resolved individual,
+# adds_need and adds_action are applied if not already present.
+# This is the data row for a leftover that rolls living (N97).
+# Rates are Proposed (N76). GREY GOO: hook this file in the
+# loader; it is a new table (E12). Sorted by flag name.
+
+flag          living
+adds_need     hunger  rate 1  satisfied_by eat
+adds_need     rest    rate 1  satisfied_by sleep
+adds_action   eat sleep
+note          when living is present, add hunger, rest, eat, and sleep if missing

@@ -1,6 +1,8 @@
 # materials.txt -- part and object matter (working names)
-# key order: material, phase, hardness, weight, edge, flammability.
-# Integers are 0..10. phase is solid, fluid, gas, or fire.
+# key order: material, phase, hardness, weight, edge, flammability,
+# plant, note. Integers are 0..10 and are a stand-in, not SI units
+# from University Physics (N83). phase is solid, fluid, gas, or fire.
+# plant is 0 or 1; forage uses plant 1 (N74).
 # Sorted by material name. E4: lore.md does not name this list;
 # it is a practical starter for plates and the Spill.
 # Gel is matter, not a populated ooze kind.
@@ -11,6 +13,8 @@ hardness        5
 weight          3
 edge            2
 flammability    1
+plant           0
+note            hard tissue from a body, able to hold an edge
 
 material        clay
 phase           solid
@@ -18,6 +22,8 @@ hardness        3
 weight          4
 edge            0
 flammability    0
+plant           0
+note            packed earth, used for paths
 
 material        cloth
 phase           solid
@@ -25,6 +31,8 @@ hardness        1
 weight          1
 edge            0
 flammability    6
+plant           0
+note            woven fabric
 
 material        fiber
 phase           solid
@@ -32,6 +40,8 @@ hardness        2
 weight          1
 edge            0
 flammability    5
+plant           1
+note            plant strands, as in grass or brush
 
 material        flesh
 phase           solid
@@ -39,6 +49,8 @@ hardness        2
 weight          3
 edge            0
 flammability    3
+plant           0
+note            soft bodily tissue, the default part material
 
 material        gel
 phase           fluid
@@ -46,6 +58,8 @@ hardness        1
 weight          3
 edge            0
 flammability    1
+plant           0
+note            a thick fluid
 
 material        glass
 phase           solid
@@ -53,6 +67,8 @@ hardness        6
 weight          3
 edge            3
 flammability    0
+plant           0
+note            a hard, clear, brittle solid, as in a vat
 
 material        hide
 phase           solid
@@ -60,6 +76,8 @@ hardness        3
 weight          3
 edge            0
 flammability    3
+plant           0
+note            treated skin
 
 material        metal
 phase           solid
@@ -67,6 +85,8 @@ hardness        8
 weight          7
 edge            3
 flammability    0
+plant           0
+note            worked hard metal
 
 material        stone
 phase           solid
@@ -74,6 +94,8 @@ hardness        7
 weight          6
 edge            1
 flammability    0
+plant           0
+note            rock, as in walls and floors
 
 material        water
 phase           fluid
@@ -81,6 +103,8 @@ hardness        0
 weight          3
 edge            0
 flammability    0
+plant           0
+note            liquid water
 
 material        wood
 phase           solid
@@ -88,3 +112,5 @@ hardness        4
 weight          3
 edge            1
 flammability    5
+plant           1
+note            plant timber, as in a tree or a door
