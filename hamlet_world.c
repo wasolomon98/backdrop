@@ -42,7 +42,6 @@ typedef hamlet_world world;
 static const char *prog = "hamlet";
 static int g_refused;
 static int g_kind_folk = -1;
-static int g_mat_fiber = -1;
 static char g_glyph_brush;
 
 /* --------------------------------------------------------------------------- */
@@ -194,7 +193,8 @@ static int is_food_glyph(char ch)
 
     if (t == NULL || !t->walkable)
         return 0;
-    return g_mat_fiber >= 0 && t->material == g_mat_fiber;
+    /* Forage: a walkable plant-material tile (flags.txt / N74). */
+    return hamlet_defs_material_plant(t->material) == 1;
 }
 
 static int clamp_need(int v)
@@ -314,6 +314,7 @@ static void apply_kind(actor *a, int kind, unsigned extra)
 {
     const hamlet_kind *k;
     int i;
+    int present[HAMLET_NNEED], rate[HAMLET_NNEED];
 
     k = hamlet_defs_kind(kind);
     if (k == NULL)
@@ -322,8 +323,19 @@ static void apply_kind(actor *a, int kind, unsigned extra)
     a->traits = k->flags | extra;
     for (i = 0; i < HAMLET_NATTR; i++)
         a->attr[i] = k->attr[i];
-    for (i = 0; i < HAMLET_NNEED; i++)
+    a->actions = k->actions;
+    a->need_mask = 0;
+    for (i = 0; i < HAMLET_NNEED; i++) {
         a->need[i] = 0;
+        present[i] = k->need[i].present;
+        rate[i] = k->need[i].rate;
+    }
+    hamlet_defs_apply_flag_adds(a->traits, present, rate, &a->actions);
+    for (i = 0; i < HAMLET_NNEED; i++) {
+        a->need_rate[i] = rate[i];
+        if (present[i])
+            a->need_mask |= 1u << i;
+    }
 }
 
 static void place_actor(actor *a, int faction, int sx, int sy, int x, int y)
@@ -525,7 +537,6 @@ static void world_init(world *w, int seed)
     g_kind_folk = hamlet_defs_kind_id("folk");
     if (g_kind_folk < 0)
         die("folk kind missing");
-    g_mat_fiber = hamlet_defs_material_id("fiber");
     {
         int brush = hamlet_defs_tile_id("brush");
         const hamlet_tile *t = hamlet_defs_tile(brush);
@@ -757,15 +768,24 @@ static void tick_needs(world *w, actor *a)
 
     e = nearest_enemy(w, a);
     adj = (e != NULL && adjacent(a, e));
-    if (a->traits & HAMLET_TRAIT_LIVING) {
+    if (a->need_mask & (1u << HAMLET_NEED_HUNGER)) {
+        int r = a->need_rate[HAMLET_NEED_HUNGER];
+        if (r < 1)
+            r = 1;
         a->need[HAMLET_NEED_HUNGER] =
-            clamp_need(a->need[HAMLET_NEED_HUNGER] + 1);
+            clamp_need(a->need[HAMLET_NEED_HUNGER] + r);
+    }
+    if (a->need_mask & (1u << HAMLET_NEED_REST)) {
+        int r = a->need_rate[HAMLET_NEED_REST];
+        if (r < 1)
+            r = 1;
         if (a->age % 2 == 0)
             a->need[HAMLET_NEED_REST] =
-                clamp_need(a->need[HAMLET_NEED_REST] + 1);
-        if (a->hp < HP_START && !adj && a->age % 20 == 0)
-            a->hp++;
+                clamp_need(a->need[HAMLET_NEED_REST] + r);
     }
+    if ((a->traits & HAMLET_TRAIT_LIVING) &&
+        a->hp < HP_START && !adj && a->age % 20 == 0)
+        a->hp++;
     if (e != NULL) {
         if (a->hp <= 3 || adj)
             a->need[HAMLET_NEED_SAFETY] =
@@ -812,25 +832,29 @@ static void ai_move(world *w, actor *a)
     view = s;
 
     sc[ACT_FLEE] = 0;
-    if (e != NULL && a->hp <= 3)
+    if ((a->actions & HAMLET_ACT_FLEE) && e != NULL && a->hp <= 3)
         sc[ACT_FLEE] = 90 + (HP_START - a->hp) * 10;
-    else if (e != NULL && a->need[HAMLET_NEED_SAFETY] >= 50 &&
+    else if ((a->actions & HAMLET_ACT_FLEE) && e != NULL &&
+             a->need[HAMLET_NEED_SAFETY] >= 50 &&
              a->hp < HP_START)
         sc[ACT_FLEE] = a->need[HAMLET_NEED_SAFETY];
 
     sc[ACT_EAT] = 0;
-    if ((a->traits & HAMLET_TRAIT_LIVING) &&
+    if ((a->actions & HAMLET_ACT_EAT) &&
+        (a->need_mask & (1u << HAMLET_NEED_HUNGER)) &&
         a->need[HAMLET_NEED_HUNGER] >= 25 &&
         nearest_food(w, a, &fx, &fy))
         sc[ACT_EAT] = a->need[HAMLET_NEED_HUNGER] + 5;
 
     sc[ACT_SLEEP] = 0;
-    if ((a->traits & HAMLET_TRAIT_LIVING) &&
+    if ((a->actions & HAMLET_ACT_SLEEP) &&
+        (a->need_mask & (1u << HAMLET_NEED_REST)) &&
         a->need[HAMLET_NEED_REST] >= 40 && !adj)
         sc[ACT_SLEEP] = a->need[HAMLET_NEED_REST];
 
     sc[ACT_FIGHT] = 0;
     if (e != NULL && a->hp > 3 &&
+        (a->actions & HAMLET_ACT_FIGHT) &&
         a->need[HAMLET_NEED_AGGRESSION] >= AGG_FIGHT)
         sc[ACT_FIGHT] = a->need[HAMLET_NEED_AGGRESSION] + (adj ? 15 : 0);
 

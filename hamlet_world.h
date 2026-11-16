@@ -46,6 +46,9 @@ typedef struct {
     unsigned traits;            /* bitset; systems check these */
     int attr[HAMLET_NATTR];
     int need[HAMLET_NNEED];
+    unsigned need_mask;         /* which needs are present */
+    int need_rate[HAMLET_NNEED];
+    unsigned actions;
 } hamlet_actor;
 
 typedef struct {

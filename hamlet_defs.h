@@ -41,12 +41,41 @@ enum {
     HAMLET_TRAIT_POSSESSED  = 1u << 6
 };
 
+enum {
+    HAMLET_ACT_MOVE  = 1u << 0,
+    HAMLET_ACT_WAIT  = 1u << 1,
+    HAMLET_ACT_LOOK  = 1u << 2,
+    HAMLET_ACT_EAT   = 1u << 3,
+    HAMLET_ACT_SLEEP = 1u << 4,
+    HAMLET_ACT_FIGHT = 1u << 5,
+    HAMLET_ACT_FLEE  = 1u << 6,
+    HAMLET_ACT_HIDE  = 1u << 7,
+    HAMLET_ACT_TALK  = 1u << 8
+};
+
+enum {
+    HAMLET_TEMPER_BOLD = 0,
+    HAMLET_TEMPER_CURIOUS,
+    HAMLET_TEMPER_SOCIAL,
+    HAMLET_TEMPER_GREEDY,
+    HAMLET_NTEMPER
+};
+
+typedef struct {
+    int present;
+    int rate;
+    unsigned satisfied_by;      /* action bits */
+} hamlet_need_spec;
+
 typedef struct {
     char name[HAMLET_DEFS_NAME];
     int parent;                 /* kind id, or -1 */
     int attr[HAMLET_NATTR];
     unsigned flags;
     char glyph;
+    hamlet_need_spec need[HAMLET_NNEED];
+    unsigned actions;
+    int temper[HAMLET_NTEMPER];
 } hamlet_kind;
 
 typedef struct {
@@ -75,6 +104,16 @@ const hamlet_tile *hamlet_defs_tile_by_glyph(char glyph);
 int hamlet_defs_material_id(const char *name);
 int hamlet_defs_feat_id(const char *name);
 int hamlet_defs_calling_id(const char *name);
+int hamlet_defs_flag_id(const char *name);
+int hamlet_defs_material_plant(int id);          /* 0, 1, or -1 if missing */
 unsigned hamlet_trait_bit(const char *name);
+unsigned hamlet_action_bit(const char *name);
+
+/* After kind resolve, apply flags.txt additives for present traits.
+ * Need rates and actions are filled in only when missing. */
+void hamlet_defs_apply_flag_adds(unsigned traits,
+                                 int present[HAMLET_NNEED],
+                                 int rate[HAMLET_NNEED],
+                                 unsigned *actions);
 
 #endif

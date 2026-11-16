@@ -16,27 +16,55 @@ typedef struct {
 
 typedef struct {
     char name[HAMLET_DEFS_NAME];
+    int plant;
+} material_rec;
+
+typedef struct {
+    char name[HAMLET_DEFS_NAME];
+    unsigned bit;
+    int need_present[HAMLET_NNEED];
+    int need_rate[HAMLET_NNEED];
+    unsigned need_sat[HAMLET_NNEED];
+    unsigned adds_action;
+} flag_rec;
+
+typedef struct {
+    char name[HAMLET_DEFS_NAME];
     char parent[HAMLET_DEFS_NAME];
     int has_parent;
-    int has_attr;
+    unsigned attr_mask;
     int attr[HAMLET_NATTR];
     int has_flags;
     unsigned flags;
     unsigned flags_remove;
     int has_glyph;
     char glyph;
+    unsigned need_mask;         /* need lines written on this record */
+    hamlet_need_spec need[HAMLET_NNEED];
+    unsigned temper_mask;
+    int temper[HAMLET_NTEMPER];
+    int has_actions;
+    unsigned actions;
+    int has_feats;
+    char feats_line[256];
+    unsigned long long feats;
+    unsigned long long feats_remove;
+    int has_body, has_organs, has_skills, has_skill_w;
+    int has_size, has_material, has_sense, has_life, has_grow;
+    int has_faction, has_attitude;
     int resolved;
 } kind_raw;
 
 static int g_loaded;
-static int g_nkind, g_nmat, g_nfeat, g_ncall, g_ncat, g_ntile;
+static int g_nkind, g_nmat, g_nfeat, g_ncall, g_ncat, g_ntile, g_nflag;
 static kind_raw g_raw[HAMLET_DEFS_MAX];
 static hamlet_kind g_kind[HAMLET_DEFS_MAX];
-static named g_mat[HAMLET_DEFS_MAX];
+static material_rec g_mat[HAMLET_DEFS_MAX];
 static named g_feat[HAMLET_DEFS_MAX];
 static named g_call[HAMLET_DEFS_MAX];
 static hamlet_category g_cat[HAMLET_DEFS_MAX];
 static hamlet_tile g_tile[HAMLET_DEFS_MAX];
+static flag_rec g_flag[HAMLET_DEFS_MAX];
 
 static void trim(char *s)
 {
@@ -80,6 +108,19 @@ static int find_named(const named *tab, int n, const char *name)
         return -1;
     for (i = 0; i < n; i++) {
         if (strcmp(tab[i].name, name) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static int find_mat(const char *name)
+{
+    int i;
+
+    if (name == NULL)
+        return -1;
+    for (i = 0; i < g_nmat; i++) {
+        if (strcmp(g_mat[i].name, name) == 0)
             return i;
     }
     return -1;
@@ -145,6 +186,187 @@ unsigned hamlet_trait_bit(const char *name)
     return 0;
 }
 
+unsigned hamlet_action_bit(const char *name)
+{
+    if (name == NULL)
+        return 0;
+    if (strcmp(name, "move") == 0)
+        return HAMLET_ACT_MOVE;
+    if (strcmp(name, "wait") == 0)
+        return HAMLET_ACT_WAIT;
+    if (strcmp(name, "look") == 0)
+        return HAMLET_ACT_LOOK;
+    if (strcmp(name, "eat") == 0)
+        return HAMLET_ACT_EAT;
+    if (strcmp(name, "sleep") == 0)
+        return HAMLET_ACT_SLEEP;
+    if (strcmp(name, "fight") == 0)
+        return HAMLET_ACT_FIGHT;
+    if (strcmp(name, "flee") == 0)
+        return HAMLET_ACT_FLEE;
+    if (strcmp(name, "hide") == 0)
+        return HAMLET_ACT_HIDE;
+    if (strcmp(name, "talk") == 0)
+        return HAMLET_ACT_TALK;
+    return 0;
+}
+
+static int need_index(const char *s)
+{
+    if (s == NULL)
+        return -1;
+    if (strcmp(s, "hunger") == 0)
+        return HAMLET_NEED_HUNGER;
+    if (strcmp(s, "rest") == 0)
+        return HAMLET_NEED_REST;
+    if (strcmp(s, "safety") == 0)
+        return HAMLET_NEED_SAFETY;
+    if (strcmp(s, "social") == 0)
+        return HAMLET_NEED_SOCIAL;
+    if (strcmp(s, "aggression") == 0)
+        return HAMLET_NEED_AGGRESSION;
+    return -1;
+}
+
+static int temper_index(const char *s)
+{
+    if (s == NULL)
+        return -1;
+    if (strcmp(s, "bold") == 0)
+        return HAMLET_TEMPER_BOLD;
+    if (strcmp(s, "curious") == 0)
+        return HAMLET_TEMPER_CURIOUS;
+    if (strcmp(s, "social") == 0)
+        return HAMLET_TEMPER_SOCIAL;
+    if (strcmp(s, "greedy") == 0)
+        return HAMLET_TEMPER_GREEDY;
+    return -1;
+}
+
+static int parse_need_line(const char *val, int *idx, hamlet_need_spec *out)
+{
+    char buf[256], *tok, *save;
+    int nidx;
+
+    if (val == NULL || strlen(val) >= sizeof buf)
+        return -1;
+    memcpy(buf, val, strlen(val) + 1);
+    tok = strtok_r(buf, " 	", &save);
+    if (tok == NULL)
+        return -1;
+    nidx = need_index(tok);
+    if (nidx < 0)
+        return -1;
+    memset(out, 0, sizeof *out);
+    out->present = 1;
+    tok = strtok_r(NULL, " 	", &save);
+    while (tok != NULL) {
+        if (strcmp(tok, "rate") == 0) {
+            tok = strtok_r(NULL, " 	", &save);
+            if (tok == NULL)
+                return -1;
+            out->rate = atoi(tok);
+        } else if (strcmp(tok, "satisfied_by") == 0) {
+            tok = strtok_r(NULL, " 	", &save);
+            while (tok != NULL) {
+                unsigned b = hamlet_action_bit(tok);
+                if (b == 0)
+                    return -1;
+                out->satisfied_by |= b;
+                tok = strtok_r(NULL, " 	", &save);
+            }
+            break;
+        } else {
+            return -1;
+        }
+        if (tok != NULL)
+            tok = strtok_r(NULL, " 	", &save);
+    }
+    *idx = nidx;
+    return 0;
+}
+
+static int parse_actions(const char *val, unsigned *out)
+{
+    char buf[256], *tok, *save;
+
+    *out = 0;
+    if (val == NULL || val[0] == '\0' || strcmp(val, "-") == 0)
+        return 0;
+    if (strlen(val) >= sizeof buf)
+        return -1;
+    memcpy(buf, val, strlen(val) + 1);
+    for (tok = strtok_r(buf, " 	", &save); tok != NULL;
+         tok = strtok_r(NULL, " 	", &save)) {
+        unsigned b = hamlet_action_bit(tok);
+        if (b == 0) {
+            fprintf(stderr, "hamlet: unknown action '%s'\n", tok);
+            return -1;
+        }
+        *out |= b;
+    }
+    return 0;
+}
+
+static int parse_temper(const char *val, unsigned *mask, int *temper)
+{
+    char buf[256], *tok, *save;
+
+    if (val == NULL || strlen(val) >= sizeof buf)
+        return -1;
+    memcpy(buf, val, strlen(val) + 1);
+    tok = strtok_r(buf, " 	", &save);
+    while (tok != NULL) {
+        char *num;
+        int idx, v;
+        idx = temper_index(tok);
+        num = strtok_r(NULL, " 	", &save);
+        if (idx < 0 || num == NULL)
+            return -1;
+        v = atoi(num);
+        temper[idx] = v;
+        *mask |= 1u << idx;
+        tok = strtok_r(NULL, " 	", &save);
+    }
+    return *mask != 0 ? 0 : -1;
+}
+
+static int parse_feat_tokens(const char *val, unsigned long long *add,
+                             unsigned long long *sub)
+{
+    char buf[256], *tok, *save;
+
+    *add = 0;
+    *sub = 0;
+    if (val == NULL || val[0] == '\0' || strcmp(val, "-") == 0)
+        return 0;
+    if (strlen(val) >= sizeof buf)
+        return -1;
+    memcpy(buf, val, strlen(val) + 1);
+    for (tok = strtok_r(buf, " 	", &save); tok != NULL;
+         tok = strtok_r(NULL, " 	", &save)) {
+        int rem = 0, id;
+        const char *nm = tok;
+        if (tok[0] == '-') {
+            rem = 1;
+            nm = tok + 1;
+        }
+        id = find_named(g_feat, g_nfeat, nm);
+        if (id < 0) {
+            /* Feats load after kinds; record the name as a pending
+             * token by leaving it unresolved only if the table is
+             * still empty. Callers resolve again after feats load. */
+            fprintf(stderr, "hamlet: unknown feat '%s'\n", tok);
+            return -1;
+        }
+        if (rem)
+            *sub |= 1ull << id;
+        else
+            *add |= 1ull << id;
+    }
+    return 0;
+}
+
 static int parse_flags(const char *val, unsigned *add, unsigned *sub)
 {
     char buf[256], *tok, *save;
@@ -156,8 +378,8 @@ static int parse_flags(const char *val, unsigned *add, unsigned *sub)
     if (strlen(val) >= sizeof buf)
         return -1;
     memcpy(buf, val, strlen(val) + 1);
-    for (tok = strtok_r(buf, " \t", &save); tok != NULL;
-         tok = strtok_r(NULL, " \t", &save)) {
+    for (tok = strtok_r(buf, " 	", &save); tok != NULL;
+         tok = strtok_r(NULL, " 	", &save)) {
         unsigned bit;
         int rem = 0;
         const char *nm = tok;
@@ -178,7 +400,7 @@ static int parse_flags(const char *val, unsigned *add, unsigned *sub)
     return 0;
 }
 
-static int parse_attr(const char *val, int *attr)
+static int parse_attr(const char *val, int *attr, unsigned *mask)
 {
     char buf[256], *tok, *save;
     int seen = 0;
@@ -186,20 +408,21 @@ static int parse_attr(const char *val, int *attr)
     if (val == NULL || strlen(val) >= sizeof buf)
         return -1;
     memcpy(buf, val, strlen(val) + 1);
-    tok = strtok_r(buf, " \t", &save);
+    tok = strtok_r(buf, " 	", &save);
     while (tok != NULL) {
         char *num;
         int idx, v;
         idx = attr_index(tok);
-        num = strtok_r(NULL, " \t", &save);
+        num = strtok_r(NULL, " 	", &save);
         if (idx < 0 || num == NULL)
             return -1;
         v = atoi(num);
         if (v < 0 || v > 20)
             return -1;
         attr[idx] = v;
+        *mask |= 1u << idx;
         seen++;
-        tok = strtok_r(NULL, " \t", &save);
+        tok = strtok_r(NULL, " 	", &save);
     }
     return seen > 0 ? 0 : -1;
 }
@@ -279,11 +502,10 @@ static int parse_kinds(FILE *fp)
             if (strcmp(val, "-") != 0 && copy_name(cur.parent, val) != 0)
                 return -1;
         } else if (strcmp(key, "attr") == 0) {
-            if (parse_attr(val, cur.attr) != 0) {
+            if (parse_attr(val, cur.attr, &cur.attr_mask) != 0) {
                 fprintf(stderr, "hamlet: bad attr for '%s'\n", cur.name);
                 return -1;
             }
-            cur.has_attr = 1;
         } else if (strcmp(key, "flags") == 0) {
             if (parse_flags(val, &cur.flags, &cur.flags_remove) != 0)
                 return -1;
@@ -295,8 +517,58 @@ static int parse_kinds(FILE *fp)
             }
             cur.glyph = val[0];
             cur.has_glyph = 1;
+        } else if (strcmp(key, "need") == 0) {
+            hamlet_need_spec ns;
+            int ni;
+            if (parse_need_line(val, &ni, &ns) != 0) {
+                fprintf(stderr, "hamlet: bad need for '%s'\n", cur.name);
+                return -1;
+            }
+            cur.need[ni] = ns;
+            cur.need_mask |= 1u << ni;
+        } else if (strcmp(key, "temper") == 0) {
+            if (parse_temper(val, &cur.temper_mask, cur.temper) != 0) {
+                fprintf(stderr, "hamlet: bad temper for '%s'\n", cur.name);
+                return -1;
+            }
+        } else if (strcmp(key, "actions") == 0) {
+            if (parse_actions(val, &cur.actions) != 0)
+                return -1;
+            cur.has_actions = 1;
+        } else if (strcmp(key, "feats") == 0) {
+            if (strlen(val) >= sizeof cur.feats_line) {
+                fprintf(stderr, "hamlet: feats line too long for '%s'\n",
+                        cur.name);
+                return -1;
+            }
+            memcpy(cur.feats_line, val, strlen(val) + 1);
+            cur.has_feats = 1;
+        } else if (strcmp(key, "body") == 0) {
+            cur.has_body = 1;
+        } else if (strcmp(key, "organ") == 0) {
+            cur.has_organs = 1;
+        } else if (strcmp(key, "skills") == 0) {
+            cur.has_skills = 1;
+        } else if (strcmp(key, "skill_w") == 0) {
+            cur.has_skill_w = 1;
+        } else if (strcmp(key, "size") == 0) {
+            cur.has_size = 1;
+        } else if (strcmp(key, "material") == 0) {
+            cur.has_material = 1;
+        } else if (strcmp(key, "sense") == 0) {
+            cur.has_sense = 1;
+        } else if (strcmp(key, "life") == 0) {
+            cur.has_life = 1;
+        } else if (strcmp(key, "grow") == 0) {
+            cur.has_grow = 1;
+        } else if (strcmp(key, "faction") == 0) {
+            cur.has_faction = 1;
+        } else if (strcmp(key, "attitude") == 0) {
+            cur.has_attitude = 1;
+        } else if (strcmp(key, "kind") != 0 && strcmp(key, "parent") != 0 &&
+                   strcmp(key, "note") != 0) {
+            /* Unknown keys are ignored so a later table can grow. */
         }
-        /* other keys (body, organ, need, ...) are accepted and ignored */
     }
     return flush_kind(&cur, &open);
 }
@@ -331,9 +603,18 @@ static int resolve_kind(int id)
         int i;
         k->parent = -1;
         for (i = 0; i < HAMLET_NATTR; i++)
-            k->attr[i] = r->has_attr ? r->attr[i] : 10;
+            k->attr[i] = (r->attr_mask & (1u << i)) ? r->attr[i] : 10;
         k->flags = r->flags & ~r->flags_remove;
         k->glyph = r->has_glyph ? r->glyph : '?';
+        for (i = 0; i < HAMLET_NNEED; i++) {
+            if (r->need_mask & (1u << i))
+                k->need[i] = r->need[i];
+        }
+        k->actions = r->has_actions ? r->actions : 0;
+        for (i = 0; i < HAMLET_NTEMPER; i++) {
+            if (r->temper_mask & (1u << i))
+                k->temper[i] = r->temper[i];
+        }
         r->resolved = 1;
         return 0;
     }
@@ -349,10 +630,23 @@ static int resolve_kind(int id)
     if (copy_name(k->name, r->name) != 0)
         return -1;
     k->parent = p;
-    if (r->has_attr) {
+    /* II.A.6: attr and temper merge field by field; flags and feats
+     * are additive with -name; scalars, actions, body, skills replace
+     * as a whole; a need line replaces the need of the same name. */
+    {
         int i;
-        for (i = 0; i < HAMLET_NATTR; i++)
-            k->attr[i] = r->attr[i];
+        for (i = 0; i < HAMLET_NATTR; i++) {
+            if (r->attr_mask & (1u << i))
+                k->attr[i] = r->attr[i];
+        }
+        for (i = 0; i < HAMLET_NTEMPER; i++) {
+            if (r->temper_mask & (1u << i))
+                k->temper[i] = r->temper[i];
+        }
+        for (i = 0; i < HAMLET_NNEED; i++) {
+            if (r->need_mask & (1u << i))
+                k->need[i] = r->need[i];
+        }
     }
     if (r->has_flags) {
         k->flags |= r->flags;
@@ -360,6 +654,8 @@ static int resolve_kind(int id)
     }
     if (r->has_glyph)
         k->glyph = r->glyph;
+    if (r->has_actions)
+        k->actions = r->actions;
     r->resolved = 1;
     return 0;
 }
@@ -532,6 +828,136 @@ static int parse_tiles(FILE *fp)
     return 0;
 }
 
+static int flush_flag(flag_rec *cur, int *open)
+{
+    if (!*open)
+        return 0;
+    if (cur->name[0] == '\0' || cur->bit == 0) {
+        fprintf(stderr, "hamlet: flag record missing name\n");
+        return -1;
+    }
+    if (g_nflag >= HAMLET_DEFS_MAX) {
+        fprintf(stderr, "hamlet: too many flags\n");
+        return -1;
+    }
+    g_flag[g_nflag++] = *cur;
+    memset(cur, 0, sizeof *cur);
+    *open = 0;
+    return 0;
+}
+
+static int parse_flag_file(FILE *fp)
+{
+    char line[512];
+    flag_rec cur;
+    int open = 0;
+
+    memset(&cur, 0, sizeof cur);
+    while (fgets(line, sizeof line, fp) != NULL) {
+        char *key, *val;
+        if (skip_line(line)) {
+            if (flush_flag(&cur, &open) != 0)
+                return -1;
+            continue;
+        }
+        if (!split_kv(line, &key, &val))
+            continue;
+        if (strcmp(key, "flag") == 0) {
+            if (flush_flag(&cur, &open) != 0)
+                return -1;
+            if (copy_name(cur.name, val) != 0)
+                return -1;
+            cur.bit = hamlet_trait_bit(val);
+            if (cur.bit == 0) {
+                fprintf(stderr, "hamlet: unknown flag '%s'\n", val);
+                return -1;
+            }
+            open = 1;
+        } else if (!open) {
+            fprintf(stderr, "hamlet: flag field '%s' outside a record\n", key);
+            return -1;
+        } else if (strcmp(key, "adds_need") == 0) {
+            hamlet_need_spec ns;
+            int ni;
+            if (parse_need_line(val, &ni, &ns) != 0) {
+                fprintf(stderr, "hamlet: bad adds_need for '%s'\n", cur.name);
+                return -1;
+            }
+            cur.need_present[ni] = 1;
+            cur.need_rate[ni] = ns.rate;
+            cur.need_sat[ni] = ns.satisfied_by;
+        } else if (strcmp(key, "adds_action") == 0) {
+            unsigned acts = 0;
+            if (parse_actions(val, &acts) != 0)
+                return -1;
+            cur.adds_action |= acts;
+        }
+    }
+    return flush_flag(&cur, &open);
+}
+
+static int flush_mat(material_rec *cur, int *open)
+{
+    if (!*open)
+        return 0;
+    if (cur->name[0] == '\0') {
+        fprintf(stderr, "hamlet: material record missing name\n");
+        return -1;
+    }
+    if (g_nmat >= HAMLET_DEFS_MAX) {
+        fprintf(stderr, "hamlet: too many materials\n");
+        return -1;
+    }
+    if (find_mat(cur->name) >= 0) {
+        fprintf(stderr, "hamlet: duplicate material '%s'\n", cur->name);
+        return -1;
+    }
+    g_mat[g_nmat++] = *cur;
+    memset(cur, 0, sizeof *cur);
+    *open = 0;
+    return 0;
+}
+
+static int parse_materials(FILE *fp)
+{
+    char line[512];
+    material_rec cur;
+    int open = 0;
+
+    memset(&cur, 0, sizeof cur);
+    while (fgets(line, sizeof line, fp) != NULL) {
+        char *key, *val;
+        if (skip_line(line)) {
+            if (flush_mat(&cur, &open) != 0)
+                return -1;
+            continue;
+        }
+        if (!split_kv(line, &key, &val))
+            continue;
+        if (strcmp(key, "material") == 0) {
+            if (flush_mat(&cur, &open) != 0)
+                return -1;
+            if (copy_name(cur.name, val) != 0)
+                return -1;
+            open = 1;
+        } else if (!open) {
+            fprintf(stderr, "hamlet: material field '%s' outside a record\n",
+                    key);
+            return -1;
+        } else if (strcmp(key, "plant") == 0) {
+            if (strcmp(val, "0") == 0)
+                cur.plant = 0;
+            else if (strcmp(val, "1") == 0)
+                cur.plant = 1;
+            else {
+                fprintf(stderr, "hamlet: bad plant for '%s'\n", cur.name);
+                return -1;
+            }
+        }
+    }
+    return flush_mat(&cur, &open);
+}
+
 static FILE *open_def(const char *dir, const char *file)
 {
     char path[512];
@@ -548,11 +974,13 @@ static int load_dir(const char *dir)
     FILE *fp;
     int i;
 
-    g_nkind = g_nmat = g_nfeat = g_ncall = g_ncat = g_ntile = 0;
+    g_nkind = g_nmat = g_nfeat = g_ncall = g_ncat = g_ntile = g_nflag = 0;
     memset(g_raw, 0, sizeof g_raw);
     memset(g_kind, 0, sizeof g_kind);
     memset(g_cat, 0, sizeof g_cat);
     memset(g_tile, 0, sizeof g_tile);
+    memset(g_flag, 0, sizeof g_flag);
+    memset(g_mat, 0, sizeof g_mat);
 
     fp = open_def(dir, "categories.txt");
     if (!fp) {
@@ -576,12 +1004,23 @@ static int load_dir(const char *dir)
     }
     fclose(fp);
 
+    fp = open_def(dir, "flags.txt");
+    if (!fp) {
+        fprintf(stderr, "hamlet: cannot open %s/flags.txt\n", dir);
+        return -1;
+    }
+    if (parse_flag_file(fp) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+
     fp = open_def(dir, "materials.txt");
     if (!fp) {
         fprintf(stderr, "hamlet: cannot open %s/materials.txt\n", dir);
         return -1;
     }
-    if (parse_named_file(fp, g_mat, &g_nmat, "material", "material") != 0) {
+    if (parse_materials(fp) != 0) {
         fclose(fp);
         return -1;
     }
@@ -623,6 +1062,13 @@ static int load_dir(const char *dir)
     if (g_nkind < 1 || strcmp(g_raw[0].name, "tabula_rasa") != 0) {
         fprintf(stderr, "hamlet: kinds.txt must start with tabula_rasa\n");
         return -1;
+    }
+    for (i = 0; i < g_nkind; i++) {
+        if (!g_raw[i].has_feats)
+            continue;
+        if (parse_feat_tokens(g_raw[i].feats_line, &g_raw[i].feats,
+                              &g_raw[i].feats_remove) != 0)
+            return -1;
     }
     for (i = 0; i < g_nkind; i++) {
         if (resolve_kind(i) != 0)
@@ -670,7 +1116,49 @@ const hamlet_kind *hamlet_defs_kind(int id)
 
 int hamlet_defs_material_id(const char *name)
 {
-    return find_named(g_mat, g_nmat, name);
+    return find_mat(name);
+}
+
+int hamlet_defs_material_plant(int id)
+{
+    if (id < 0 || id >= g_nmat)
+        return -1;
+    return g_mat[id].plant;
+}
+
+int hamlet_defs_flag_id(const char *name)
+{
+    int i;
+
+    if (name == NULL)
+        return -1;
+    for (i = 0; i < g_nflag; i++) {
+        if (strcmp(g_flag[i].name, name) == 0)
+            return i;
+    }
+    return -1;
+}
+
+void hamlet_defs_apply_flag_adds(unsigned traits,
+                                 int present[HAMLET_NNEED],
+                                 int rate[HAMLET_NNEED],
+                                 unsigned *actions)
+{
+    int i, n;
+
+    if (present == NULL || rate == NULL || actions == NULL)
+        return;
+    for (i = 0; i < g_nflag; i++) {
+        if ((traits & g_flag[i].bit) == 0)
+            continue;
+        for (n = 0; n < HAMLET_NNEED; n++) {
+            if (!g_flag[i].need_present[n] || present[n])
+                continue;
+            present[n] = 1;
+            rate[n] = g_flag[i].need_rate[n];
+        }
+        *actions |= g_flag[i].adds_action;
+    }
 }
 
 int hamlet_defs_feat_id(const char *name)
