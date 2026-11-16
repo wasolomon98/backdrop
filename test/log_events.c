@@ -654,7 +654,9 @@ static int mode_known(void)
     const char *entry;
     int i, folk, leftover;
 
-    if (hamlet_world_init(&w, 1) != 0 || cage_set(&w) != 0)
+    /* (Seed 3: the cage stands empty from tick 3, and in this seed
+     * the village's spawn gate stays shut until tick 9.) */
+    if (hamlet_world_init(&w, 3) != 0 || cage_set(&w) != 0)
         return fail(SETUP_FAILED, "the cage could not be set");
     folk = hamlet_defs_kind_id("folk");
     leftover = hamlet_defs_kind_id("leftover");

@@ -656,12 +656,12 @@ static int mode_monitor(void)
         return rc;
     /* A village that empties itself: everyone will fight, one blow
      * kills, and few are born, so some cycles end before their ticks
-     * are up (seed 3's first ends at tick 100). */
+     * are up (seed 2's fourth ends at tick 89). */
     hamlet_tuning_default(&t);
     t.agg_fight = 0;
     t.str_start = 50;
     t.spawn_mod = 100;
-    return monitor_one(3, &t, 1);
+    return monitor_one(2, &t, 1);
 }
 
 static int mode_conserve(void)
@@ -685,9 +685,10 @@ static int mode_conserve(void)
             for (i = 0; i < HAMLET_NVERB; i++)
                 events += r->v[C_VERB + i];
             /* Every event the world logged is in the row, the last
-             * tick's too, though the ring holds 256 of some 1,300. */
+             * tick's too, though the ring holds 256 of some 1,300:
+             * each cycle fills it twice over at the least. */
             if (events + r->v[C_LOST] != w.nlog_all || r->v[C_LOST] != 0 ||
-                events < 1000)
+                events < 2 * HAMLET_MAX_LOG)
                 return fail(1, "the row does not count every event");
             /* Every creature the world made lived in the village. */
             if (r->v[C_CREATURES] != w.next_id - 1)

@@ -1506,8 +1506,8 @@ fi
 # are the dump's log lines, one for one, and seq runs on from the
 # number of events the ring dropped: for a ring that has not wrapped
 # (200 ticks), one that has (1,000 ticks, 256 rows), one exactly full
-# and one that has dropped its first event, and two walks. Seed 7
-# logs its 256th event at tick 253 and its 257th at tick 254 (found
+# and one that has dropped its first event, and two walks. Seed 9
+# logs its 256th event at tick 164 and its 257th at tick 165 (found
 # by search; a change to the random draws needs a new pair).
 # The columns the log line does not hold are checked for shape on
 # every row: tick never goes back and is no later than the dump's;
@@ -1561,8 +1561,8 @@ ev_walk e > "$dir/evE.in"
 ev_walk w > "$dir/evW.in"
 ev_run ev200 --seed 1 --ticks 200 < /dev/null
 ev_run ev1000 --seed 1 --ticks 1000 < /dev/null
-ev_run ev256 --seed 7 --ticks 253 < /dev/null
-ev_run ev257 --seed 7 --ticks 254 < /dev/null
+ev_run ev256 --seed 9 --ticks 164 < /dev/null
+ev_run ev257 --seed 9 --ticks 165 < /dev/null
 ev_run evE --seed 1 --ticks 0 < "$dir/evE.in"
 ev_run evW --seed 1 --ticks 0 < "$dir/evW.in"
 evict_e=$(awk -F'\t' '$3 == "evict"' "$dir/evE.ev" | cut -f2-)
@@ -2385,31 +2385,75 @@ else
     cat "$dir/fdr.err"
 fi
 
-# Drift. Vigil moves every scene on an 8 px circle, and its own dump
-# of this scene at t = 25.0 (Audit's record) is the frame moved by
-# 8,0: --drift 8,0 gives that file, and so does --drift vigil, which
-# works the offset out from the time. The index names the pixels. No
+# Drift. Vigil moves every scene on an 8 px circle; at t seconds its
+# offset is 8 cos(t / 480), 8 sin(t / 480), each rounded to the nearest
+# pixel: 8,0 at 25 s and 7,4 at 240 s. --drift vigil works the offset
+# out from the time, and gives the file that --drift X,Y gives with
+# those numbers, at both times. The index names the pixels. No
 # drift, a drift of 0,0 and a dim of 1 are the same dump. A drift is
 # two whole numbers of pixels, each 64 at most either way, or the word
 # vigil, whose offset turns with the milliseconds: 8,0 at 30 s and 8,1
 # a quarter second on. (That a drifted frame is the view's own frame
 # with that drift is in dump-api.)
-vigil25=38ee7b5a669061302d5db7e729a945946950a92d6a60ee8260b503fb68c54dfe
+# A drift moves the whole picture that many pixels, right and down for
+# numbers above 0, over the frame's background: each pixel of a
+# drifted frame is the plain frame's pixel that far back, or
+# background where that is off the frame. shift.py holds 8,0, 7,4 and
+# -64,64 to that, pixel for pixel.
+# Until request 06 the frame at 25 s moved by 8,0 was also held to
+# 38ee7b5a..., Audit's record of vigil's own dump of that scene.
+# Request 06 rolled another village, and nothing here ties a frame to
+# vigil's real output again until vigil's dump of it is recorded.
+cat > "$dir/shift.py" <<'PY'
+import sys
+
+def ppm(path):
+    data = open(path, "rb").read()
+    magic, size, top, pixels = data.split(b"\n", 3)
+    w, h = (int(v) for v in size.split())
+    if magic != b"P6" or top != b"255" or len(pixels) != w * h * 3:
+        sys.exit("%s is not a frame" % path)
+    return w, h, pixels
+
+dx, dy = int(sys.argv[3]), int(sys.argv[4])
+w, h, plain = ppm(sys.argv[1])
+w2, h2, moved = ppm(sys.argv[2])
+bg = plain[:3]
+if (w, h) != (w2, h2) or plain == moved:
+    sys.exit(1)
+for y in range(h):
+    if 0 <= y - dy < h:
+        row = plain[(y - dy) * w * 3:(y - dy + 1) * w * 3]
+        want = bg * dx + row[:(w - dx) * 3] if dx >= 0 else row[-dx * 3:] + bg * -dx
+    else:
+        want = bg * w
+    if moved[y * w * 3:(y + 1) * w * 3] != want:
+        sys.exit(1)
+PY
+fd_run fdp --seed 1 --at 25,240 --frames-out "$dir/fdp"
 fd_run fdf --seed 1 --at 25 --drift 8,0 --frames-out "$dir/fdf"
+fd_run fdf2 --seed 1 --at 240 --drift 7,4 --frames-out "$dir/fdf2"
+fd_run fdf3 --seed 1 --at 25 --drift -64,64 --frames-out "$dir/fdf3"
 fd_run fdg --seed 1 --at 25,240 --drift vigil --frames-out "$dir/fdg"
 fd_run fdh --seed 1 --at 25 --drift 0,0 --dim 1 --frames-out "$dir/fdh"
 fd_run fdi --seed 1 --at 25 --drift -64,64 --dim 1.000 --sheet "$dir/fdi.sheet"
 rok=1
-[ "$(sha256sum < "$dir/fdf/frame-00000.ppm" | awk '{ print $1 }')" = "$vigil25" ] &&
-    [ "$(fd_col "$dir/fdf/index.tsv" 7)" = "$vigil25" ] &&
+fdf_sha=$(sha256sum < "$dir/fdf/frame-00000.ppm" | awk '{ print $1 }')
+[ -n "$fdf_sha" ] && [ "$fdf_sha" != "$goldppm_sha" ] &&
+    [ "$(fd_col "$dir/fdf/index.tsv" 7)" = "$fdf_sha" ] &&
     [ "$(fd_col "$dir/fdf/index.tsv" 8)" = "8,0" ] &&
     cmp -s "$dir/fdf/frame-00000.ppm" "$dir/fdg/frame-00000.ppm" &&
+    [ "$(fd_col "$dir/fdf2/index.tsv" 8)" = "7,4" ] &&
+    cmp -s "$dir/fdf2/frame-00000.ppm" "$dir/fdg/frame-00001.ppm" &&
+    python3 "$dir/shift.py" "$dir/fdp/frame-00000.ppm" "$dir/fdf/frame-00000.ppm" 8 0 &&
+    python3 "$dir/shift.py" "$dir/fdp/frame-00001.ppm" "$dir/fdf2/frame-00000.ppm" 7 4 &&
+    python3 "$dir/shift.py" "$dir/fdp/frame-00000.ppm" "$dir/fdf3/frame-00000.ppm" -64 64 &&
     [ "$(fd_col "$dir/fdg/index.tsv" 8 | tr '\n' ' ')" = "8,0 7,4 " ] &&
     cmp -s "$dir/fdh/frame-00000.ppm" "$dir/fda/frame-00004.ppm" &&
     [ "$(sed -n '2p' "$dir/fdh/index.tsv" | cut -f2-9)" = "$(sed -n '6p' "$dir/fda/index.tsv" | cut -f2-9)" ] &&
     [ "$(fd_col "$dir/fdi.out" 8)" = "-64,64" ] &&
     [ "$(fd_col "$dir/fdi.out" 7)" != "$goldppm_sha" ] || rok=0
-rm -rf "$dir/fdf" "$dir/fdg" "$dir/fdh"
+rm -rf "$dir/fdf" "$dir/fdf2" "$dir/fdf3" "$dir/fdg" "$dir/fdh" "$dir/fdp"
 fd_run fdi2 --seed 1 --at 1 --drift 0,-5
 [ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdi2.out" 8)" = "0,-5" ] || rok=0
 fd_run fdi2 --seed 1 --at 1 --drift 64,-64

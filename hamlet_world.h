@@ -46,7 +46,8 @@ enum {
     HAMLET_ERR_EVICT,           /* no scene to evict */
     HAMLET_ERR_KIND,            /* unknown kind id */
     HAMLET_ERR_VIEW,            /* view scene missing */
-    HAMLET_ERR_INIT             /* world not initialised */
+    HAMLET_ERR_INIT,            /* world not initialised */
+    HAMLET_ERR_ROLL             /* a roll with no outcomes */
 };
 
 /* What a log event did. The numbers are append-only: readers and
@@ -113,7 +114,6 @@ typedef struct {
     int sx;
     int sy;
     long long last_visit;
-    uint32_t rng;
     char tile[HAMLET_H][HAMLET_W];
 } hamlet_scene;
 

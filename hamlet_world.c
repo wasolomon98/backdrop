@@ -17,6 +17,7 @@
 #include <string.h>
 
 /* Local Headers */
+#include "hamlet_roll.h"
 #include "hamlet_world.h"
 
 #define W           HAMLET_W
@@ -122,26 +123,8 @@ static int eq(const char *a, const char *b)
     return strcmp(a, b) == 0;
 }
 
-static uint32_t splitmix32(uint32_t *s)
-{
-    uint32_t z;
-
-    z = (*s += 0x9e3779b9u);
-    z = (z ^ (z >> 16)) * 0x85ebca6bu;
-    z = (z ^ (z >> 13)) * 0xc2b2ae35u;
-    return z ^ (z >> 16);
-}
-
-static uint32_t scene_seed(uint32_t world_seed, int sx, int sy)
-{
-    uint32_t s;
-
-    s = world_seed + 0xA5A5A5A5u;
-    s ^= (uint32_t)sx * 0x9e3779b9u;
-    s ^= (uint32_t)sy * 0x7f4a7c15u;
-    (void)splitmix32(&s);
-    return splitmix32(&s);
-}
+/* Every tile of the plate has a key of its own (hamlet_roll.h). */
+typedef char plate_fits_the_tile_key[(W * H <= HAMLET_ROLL_TILES) ? 1 : -1];
 
 /* The word each verb's raw line starts with, and the fields that
  * follow it. */
@@ -351,6 +334,20 @@ static void set_error(world *w, int code)
         w->err = code;
 }
 
+/* Every draw the world makes comes through here: a whole number from
+ * 0 to n - 1 by hamlet_roll, named by the world's seed, the tick
+ * given (0 for terrain, the tick being played for the rest), who and
+ * why. There is no drawing from nothing: n of 0 stops the world. */
+static uint32_t roll(world *w, long long tick, uint32_t who, uint32_t why,
+                     uint32_t n)
+{
+    if (n == 0) {
+        set_error(w, HAMLET_ERR_ROLL);
+        return 0;
+    }
+    return hamlet_roll((uint32_t)w->seed, (int64_t)tick, who, why, n);
+}
+
 /* The stored error, or one that only a reader can find and a reader
  * cannot store: a view scene that is not loaded, or no scene at all
  * (a world that init left zeroed). */
@@ -386,6 +383,8 @@ static const char *error_text(int code)
         return "view scene missing";
     case HAMLET_ERR_INIT:
         return "world not initialised";
+    case HAMLET_ERR_ROLL:
+        return "a roll with no outcomes";
     default:
         return "unknown error";
     }
@@ -569,10 +568,12 @@ static void gather_ids(const world *w, int sx, int sy, int *ids, int *n)
 
 /* --------------------------------------------------------------------------- */
 
-static void gen_terrain(scene *s, uint32_t seed)
+/* A scene's terrain is a function of the seed and the scene's place
+ * alone: each tile's draws are named by the tile's key at tick 0,
+ * whenever the scene is made and however often. */
+static void gen_terrain(world *w, scene *s)
 {
     int x, y;
-    uint32_t rng = seed;
 
     for (y = 0; y < H; y++) {
         for (x = 0; x < W; x++) {
@@ -581,10 +582,11 @@ static void gen_terrain(scene *s, uint32_t seed)
             else if (is_corridor(x, y))
                 s->tile[y][x] = '.';
             else
-                s->tile[y][x] = (splitmix32(&rng) % 7u == 0) ? '#' : '.';
+                s->tile[y][x] =
+                    (roll(w, 0, hamlet_roll_tile_key(s->sx, s->sy, y * W + x),
+                          HAMLET_WHY_TERRAIN_WALL, 7u) == 0) ? '#' : '.';
         }
     }
-    s->rng = rng;
 }
 
 /* One village founder. With no free actor slot the founder is left
@@ -602,17 +604,13 @@ static void add_founder(world *w, int faction, int x, int y)
 
 static void gen_scene(world *w, scene *s, int sx, int sy)
 {
-    uint32_t seed;
-
-    seed = scene_seed((uint32_t)w->seed, sx, sy);
     memset(s, 0, sizeof *s);
     s->used = 1;
     s->sx = sx;
     s->sy = sy;
-    gen_terrain(s, seed);
+    gen_terrain(w, s);
 
-    /* Walkable fiber (brush) is food. Do not spend the terrain
-     * stream on a different seed; later systems already change. */
+    /* Walkable fiber (brush) is food. */
     if (g_glyph_brush != '\0') {
         int x, y;
         for (y = 0; y < H; y++) {
@@ -621,7 +619,8 @@ static void gen_scene(world *w, scene *s, int sx, int sy)
                     continue;
                 if (is_corridor(x, y) || is_door(x, y))
                     continue;
-                if (splitmix32(&s->rng) % 5u == 0)
+                if (roll(w, 0, hamlet_roll_tile_key(sx, sy, y * W + x),
+                         HAMLET_WHY_TERRAIN_BRUSH, 5u) == 0)
                     s->tile[y][x] = g_glyph_brush;
             }
         }
@@ -1162,9 +1161,9 @@ static void ai_move(world *w, actor *a)
     /* The sheet's independence law builds the world with this
      * defined: one more draw in the wander path, thrown away. No
      * other build defines it. */
-    (void)splitmix32(&s->rng);
+    (void)roll(w, w->tick, (uint32_t)a->id, HAMLET_WHY_TEST, 4u);
 #endif
-    dir = (int)(splitmix32(&s->rng) % 4u);
+    dir = (int)roll(w, w->tick, (uint32_t)a->id, HAMLET_WHY_WANDER_DIR, 4u);
     if (dir_delta(dir, &dx, &dy))
         (void)try_step(w, a, dx, dy, 0);
 }
@@ -1249,11 +1248,13 @@ static int scene_actor_count(const world *w, int sx, int sy)
 static void spawn_scene(world *w, scene *s)
 {
     int x, y, nempty, pick, faction;
+    uint32_t who = hamlet_roll_scene_key(s->sx, s->sy);
     actor *a;
 
     if (s->sx != 0 || s->sy != 0)
         return;
-    if (splitmix32(&s->rng) % (uint32_t)w->tune.spawn_mod != 0)
+    if (roll(w, w->tick, who, HAMLET_WHY_SPAWN_GATE,
+             (uint32_t)w->tune.spawn_mod) != 0)
         return;
     if (scene_actor_count(w, s->sx, s->sy) >= w->tune.village_cap)
         return;
@@ -1269,8 +1270,8 @@ static void spawn_scene(world *w, scene *s)
     }
     if (nempty == 0)
         return;
-    pick = (int)(splitmix32(&s->rng) % (uint32_t)nempty);
-    faction = (int)(splitmix32(&s->rng) % 2u);
+    pick = (int)roll(w, w->tick, who, HAMLET_WHY_SPAWN_PICK, (uint32_t)nempty);
+    faction = (int)roll(w, w->tick, who, HAMLET_WHY_SPAWN_FACTION, 2u);
     for (y = 0; y < H; y++) {
         for (x = 0; x < W; x++) {
             if (!walkable(s, x, y) || is_corridor(x, y))

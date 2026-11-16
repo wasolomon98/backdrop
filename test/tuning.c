@@ -227,9 +227,12 @@ static int mode_effect(void)
         return fail(1, "hp_start or str_start did not reach the founders");
 
     /* hp_start is also where healing stops: a hurt creature left
-     * alone gains 1 every 20 ticks up to it, and no further. */
+     * alone gains 1 every 20 ticks up to it, and no further. (Alone:
+     * the village is capped at one, or a newborn takes the cage's
+     * other tile, and whether it is friend or enemy is the dice's.) */
     hamlet_tuning_default(&t);
     t.hp_start = 9;
+    t.village_cap = 1;
     if (hamlet_world_init_tuned(&w, 1, &t) != 0 || cage_set(&w) != 0)
         return fail(SETUP_FAILED, "a caged world did not begin");
     cage_actor(&w, 2)->alive = 0;
