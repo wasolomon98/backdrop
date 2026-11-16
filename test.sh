@@ -58,7 +58,7 @@ if [ ! -f hamlet_defs_embed.h ]; then
     }
 fi
 
-USAGE="usage: hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
+USAGE="usage: hamlet [--seed N] [--ticks N] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
 want help-stdout "$USAGE" "$BIN" --help
 want help-h      "$USAGE" "$BIN" -h
 
@@ -1296,22 +1296,326 @@ fi
 # The former exit sites no public call can reach, called directly.
 if $hcc -I. -o "$dir/world_static" test/world_static.c $defs_c
 then
-    for m in evict kind logcut; do
-        case $m in
-            logcut) name=log-cut ;;
-            *) name=world-error-$m ;;
-        esac
+    for m in evict kind; do
         if HAMLET_DEFS="$HAMLET_DEFS" "$dir/world_static" "$m" 2> "$dir/ws.err"
         then
-            pass "$name"
+            pass "world-error-$m"
         else
-            fail "$name" "harness exit $?: $(cat "$dir/ws.err")"
+            fail "world-error-$m" "harness exit $?: $(cat "$dir/ws.err")"
         fi
     done
 else
-    for name in world-error-evict world-error-kind log-cut; do
+    for name in world-error-evict world-error-kind; do
         fail "$name" "harness did not compile"
     done
+fi
+
+# The third such site: a raw log line over its cap is cut, marked and
+# kept. A line is made from an event's numbers and no event can reach
+# the cap, so test/log_cut.c calls the renderer with a smaller one.
+if $hcc -I. -o "$dir/log_cut" test/log_cut.c $defs_c
+then
+    if HAMLET_DEFS="$HAMLET_DEFS" "$dir/log_cut" 2> "$dir/lc.err"
+    then
+        pass log-cut
+    else
+        fail log-cut "harness exit $?: $(cat "$dir/lc.err")"
+    fi
+else
+    fail log-cut "harness did not compile"
+fi
+
+# Request 02: every log event has a structured record beside its raw
+# line. test/log_events.c reads the records as any reader of the log
+# would, through the public header; each mode is one law.
+if $hcc -I. -o "$dir/log_events" test/log_events.c hamlet_world.c hamlet_view.c $defs_c
+then
+    for m in fields known resume follow wording; do
+        if HAMLET_DEFS="$HAMLET_DEFS" "$dir/log_events" "$m" 2> "$dir/le.err"
+        then
+            pass "log-$m"
+        else
+            fail "log-$m" "harness exit $?"
+            sed -n '1,4p' "$dir/le.err"
+        fi
+    done
+else
+    for m in fields known resume follow wording; do
+        fail "log-$m" "harness did not compile"
+    done
+fi
+
+# --events prints the ring's records after the dump: a header line of
+# column names, then one tab-separated line per event, oldest first.
+#   ev_split FILE       the dump goes to FILE.dump and the events
+#                       section, header first, to FILE.ev
+#   ev_run NAME FLAGS   run with --events and the commands on stdin,
+#                       split the output of $dir/NAME, keep $rc
+#   ev_walk STEP        the script of a walk: create, then 39 steps
+EVHDR=$(printf 'seq\ttick\tverb\tsubj\tobj\tsubj_faction\tobj_faction\tsubj_kind\tobj_kind\tsx\tsy\tx\ty')
+ev_split() {
+    awk -v hdr="$EVHDR" '$0 == hdr { exit } { print }' "$1" > "$1.dump"
+    awk -v hdr="$EVHDR" '$0 == hdr { p = 1 } p' "$1" > "$1.ev"
+}
+ev_run() {
+    evn=$dir/$1
+    shift
+    "$BIN" "$@" --events > "$evn" 2> "$evn.err"
+    rc=$?
+    ev_split "$evn"
+}
+ev_walk() {
+    echo create
+    i=0
+    while [ "$i" -lt 39 ]; do
+        echo "$1"
+        i=$((i+1))
+    done
+}
+
+# Known answers. A create at tick 0 is one row: seq 0, tick 0, id 3,
+# faction 0, no object, kind folk, scene 0 0, tile 5 5. A refused
+# command does not hide the table (exit 1, the same row), nor does
+# leaving out --ticks, nor a quit (and the create after it does not
+# run). An empty ring is the header alone. A create after five ticks
+# carries tick 5, the tick already completed, and names the dump's
+# player.
+printf '%s\n' "$EVHDR" > "$dir/ev0.want"
+{
+    printf '%s\n' "$EVHDR"
+    printf '0\t0\tcreate\t3\t0\t0\t-1\tfolk\t-\t0\t0\t5\t5\n'
+} > "$dir/ev1.want"
+printf 'create\n' > "$dir/ev1.in"
+printf 'bogus\ncreate\n' > "$dir/ev2.in"
+evok=1
+ev_run ev0 --seed 1 --ticks 0 < /dev/null
+[ "$rc" -eq 0 ] && [ ! -s "$dir/ev0.err" ] &&
+    cmp -s "$dir/ev0.ev" "$dir/ev0.want" || evok=0
+ev_run ev1 --seed 1 --ticks 0 < "$dir/ev1.in"
+[ "$rc" -eq 0 ] && [ ! -s "$dir/ev1.err" ] &&
+    cmp -s "$dir/ev1.ev" "$dir/ev1.want" || evok=0
+ev_run ev2 --seed 1 --ticks 0 < "$dir/ev2.in"
+[ "$rc" -eq 1 ] && cmp -s "$dir/ev2.ev" "$dir/ev1.want" || evok=0
+ev_run ev4 --seed 1 < "$dir/ev1.in"
+[ "$rc" -eq 0 ] && cmp -s "$dir/ev4.ev" "$dir/ev1.want" || evok=0
+printf 'create\nquit\ncreate\n' > "$dir/ev5.in"
+ev_run ev5 --seed 1 --ticks 0 < "$dir/ev5.in"
+[ "$rc" -eq 0 ] && cmp -s "$dir/ev5.ev" "$dir/ev1.want" || evok=0
+ev_run ev6 --seed 1 --ticks 5 < "$dir/ev1.in"
+pl=$(awk '$1 == "player" { print $2 }' "$dir/ev6.dump")
+cr=$(awk -F'\t' '$3 == "create"' "$dir/ev6.ev" | cut -f2-)
+[ -n "$pl" ] && [ "$pl" -gt 0 ] &&
+    [ "$cr" = "$(printf '5\tcreate\t%s\t0\t0\t-1\tfolk\t-\t0\t0\t5\t5' "$pl")" ] || evok=0
+if [ "$evok" -eq 1 ]; then
+    pass events-known
+else
+    fail events-known "want the header, then one create row"
+    cat "$dir/ev1.err"
+    sed -n '1,4p' "$dir/ev1.ev"
+fi
+
+# The dump is as it was without the flag, and the table comes once,
+# after the last dump, even when a look printed a dump before it.
+printf 'create\nlook\ne\n' > "$dir/ev3.in"
+"$BIN" --seed 1 --ticks 0 < "$dir/ev1.in" > "$dir/ev1.plain" 2> /dev/null
+"$BIN" --seed 1 --ticks 0 < "$dir/ev3.in" > "$dir/ev3.plain" 2> /dev/null
+ev_run ev3 --seed 1 --ticks 0 < "$dir/ev3.in"
+if [ -s "$dir/ev1.plain" ] && cmp -s "$dir/ev1.dump" "$dir/ev1.plain" &&
+    [ "$(grep -c '^seed 1$' "$dir/ev3.plain")" -eq 2 ] &&
+    cmp -s "$dir/ev3.dump" "$dir/ev3.plain" &&
+    [ "$(grep -c -x -F "$EVHDR" "$dir/ev3")" -eq 1 ]
+then
+    pass events-dump
+else
+    fail events-dump "the dump changed, or the table is not once after it"
+fi
+
+# Each row is its log line again. Rebuilt from the columns, the rows
+# are the dump's log lines, one for one, and seq runs on from the
+# number of events the ring dropped: for a ring that has not wrapped
+# (200 ticks), one that has (1,000 ticks, 256 rows), one exactly full
+# and one that has dropped its first event, and two walks. Seed 7
+# logs its 256th event at tick 253 and its 257th at tick 254 (found
+# by search; a change to the random draws needs a new pair).
+# The columns the log line does not hold are checked for shape on
+# every row: tick never goes back and is no later than the dump's;
+# only a fight has an object, of the other faction; only an evict
+# lacks a subject and a tile; every kind is folk; and where nobody
+# left the village every scene is 0 0.
+# The walks' rows outside the village are known. The evict is logged
+# by step 39 before its tick, with no subject, object, kinds or tile,
+# and names the scene evicted. The walker, id 3, grows at ticks 10,
+# 20 and 30, one scene further each time.
+#   ev_rows NAME    0 if NAME.ev and NAME.dump agree line for line
+#   ev_shape NAME V 0 if every row of NAME.ev has the shape above;
+#                   V is 1 where nobody left the village
+ev_shape() {
+    awk -F'\t' -v village="$2" \
+        -v now="$(awk '$1 == "tick" { print $2; exit }' "$dir/$1.dump")" '
+        NR == 1 { next }
+        $2 < last || $2 > now { bad = 1 }
+        { last = $2 }
+        village && ($10 != 0 || $11 != 0) { bad = 1 }
+        $3 == "evict" {
+            if ($4 != 0 || $5 != 0 || $6 != -1 || $7 != -1 ||
+                $8 != "-" || $9 != "-" || $12 != -1 || $13 != -1) bad = 1
+            next
+        }
+        $4 <= 0 || ($6 != 0 && $6 != 1) || $8 != "folk" { bad = 1 }
+        $12 < 0 || $12 > 10 || $13 < 0 || $13 > 10 { bad = 1 }
+        $3 == "fight" {
+            if ($5 <= $4 || $7 != 1 - $6 || $9 != "folk") bad = 1
+            next
+        }
+        $5 != 0 || $7 != -1 || $9 != "-" { bad = 1 }
+        END { exit (bad || NR < 2) ? 1 : 0 }' "$dir/$1.ev"
+}
+ev_rows() {
+    awk '/^log$/ { p = 1; next } p' "$dir/$1.dump" > "$dir/$1.log"
+    drop=$(awk 'NR == 1 && $1 == "log" && $2 == "truncated" { print $3 }' "$dir/$1.log")
+    awk 'NR == 1 && $1 == "log" && $2 == "truncated" { next } { print }' \
+        "$dir/$1.log" > "$dir/$1.lines"
+    awk -F'\t' 'NR == 1 { next }
+        $3 == "spawn" { print $3, $4, $6, $12, $13; next }
+        $3 == "fight" { print $3, $4, $5; next }
+        $3 == "evict" { print $3, $10, $11; next }
+        { print $3, $4 }' "$dir/$1.ev" > "$dir/$1.rebuilt"
+    [ -s "$dir/$1.lines" ] && cmp -s "$dir/$1.lines" "$dir/$1.rebuilt" &&
+        awk -F'\t' -v first="${drop:-0}" '
+            NR > 1 && $1 != first + NR - 2 { bad = 1 }
+            END { exit bad ? 1 : 0 }' "$dir/$1.ev"
+}
+ev_walk e > "$dir/evE.in"
+ev_walk w > "$dir/evW.in"
+ev_run ev200 --seed 1 --ticks 200 < /dev/null
+ev_run ev1000 --seed 1 --ticks 1000 < /dev/null
+ev_run ev256 --seed 7 --ticks 253 < /dev/null
+ev_run ev257 --seed 7 --ticks 254 < /dev/null
+ev_run evE --seed 1 --ticks 0 < "$dir/evE.in"
+ev_run evW --seed 1 --ticks 0 < "$dir/evW.in"
+evict_e=$(awk -F'\t' '$3 == "evict"' "$dir/evE.ev" | cut -f2-)
+evict_w=$(awk -F'\t' '$3 == "evict"' "$dir/evW.ev" | cut -f2-)
+want_e=$(printf '38\tevict\t0\t0\t-1\t-1\t-\t-\t1\t0\t-1\t-1')
+want_w=$(printf '38\tevict\t0\t0\t-1\t-1\t-\t-\t-1\t0\t-1\t-1')
+grow_e=$(awk -F'\t' '$3 == "grow" && $4 == 3' "$dir/evE.ev" | cut -f2-)
+grow_w=$(awk -F'\t' '$3 == "grow" && $4 == 3' "$dir/evW.ev" | cut -f2-)
+want_ge=$(printf '%s\tgrow\t3\t0\t0\t-1\tfolk\t-\t%s\t0\t%s\t5\n' \
+    10 1 4 20 2 3 30 3 2)
+want_gw=$(printf '%s\tgrow\t3\t0\t0\t-1\tfolk\t-\t%s\t0\t%s\t5\n' \
+    10 -1 6 20 -2 7 30 -3 8)
+ev_nrows() {
+    awk 'END { print NR - 1 }' "$dir/$1.ev"
+}
+if ev_rows ev200 && [ -z "$drop" ] && ev_shape ev200 1 &&
+    ev_rows ev1000 && [ -n "$drop" ] && ev_shape ev1000 1 &&
+    [ "$(ev_nrows ev1000)" -eq 256 ] &&
+    ev_rows ev256 && [ -z "$drop" ] && ev_shape ev256 1 &&
+    [ "$(ev_nrows ev256)" -eq 256 ] &&
+    ev_rows ev257 && [ "$drop" = 1 ] && ev_shape ev257 1 &&
+    [ "$(ev_nrows ev257)" -eq 256 ] &&
+    ev_rows evE && ev_shape evE 0 && ev_rows evW && ev_shape evW 0 &&
+    [ "$evict_e" = "$want_e" ] && [ "$evict_w" = "$want_w" ] &&
+    [ "$grow_e" = "$want_ge" ] && [ "$grow_w" = "$want_gw" ]
+then
+    pass events-rows
+else
+    fail events-rows "rows do not rebuild the dump's log lines, or a column is wrong"
+    sed -n '1,4p' "$dir/ev200.ev"
+    printf '%s\n%s\n%s\n%s\n' "$evict_e" "$evict_w" "$grow_e" "$grow_w"
+    printf 'rows: ev256 %s ev257 %s\n' "$(ev_nrows ev256)" "$(ev_nrows ev257)"
+fi
+
+# Request 02, criterion 5: every line of the section has 13
+# tab-separated columns, and two runs are byte-identical.
+evok=1
+for n in ev0 ev1 ev200 ev1000 ev256 ev257 evE evW; do
+    awk -F'\t' 'NF != 13 { bad = 1 } END { exit (bad || NR == 0) ? 1 : 0 }' \
+        "$dir/$n.ev" || evok=0
+done
+if [ "$evok" -eq 1 ]; then
+    pass events-columns
+else
+    fail events-columns "a line of the events section does not have 13 columns"
+fi
+ev_run ev200b --seed 1 --ticks 200 < /dev/null
+ev_run evEb --seed 1 --ticks 0 < "$dir/evE.in"
+if [ -s "$dir/ev200.ev" ] && cmp -s "$dir/ev200" "$dir/ev200b" &&
+    [ -s "$dir/evE.ev" ] && cmp -s "$dir/evE" "$dir/evEb"
+then
+    pass events-determinism
+else
+    fail events-determinism "two runs with --events differed"
+fi
+
+# The display path prints no dump, so the table has nothing to
+# follow: --events is refused there, by name, and nothing is written.
+evref="hamlet: --events cannot be combined with --time, --ppm or --cycle-stats"
+ev_ref() {
+    "$BIN" "$@" < /dev/null > "$dir/er.out" 2> "$dir/er.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/er.out" ] &&
+        [ "$(cat "$dir/er.err")" = "$evref" ]
+}
+if ev_ref --seed 1 --events --time 0 &&
+    ev_ref --seed 1 --events --ppm "$dir/er.ppm" && [ ! -e "$dir/er.ppm" ] &&
+    ev_ref --seed 1 --cycle-stats --events
+then
+    pass events-refused
+else
+    fail events-refused "want exit 1, no output and the refusal by name"
+    cat "$dir/er.err"
+fi
+
+# Kinds other than folk, a kind the tables do not have, a name that
+# needs escaping, and a world that has stopped: no script can make
+# these, so test/events_cli.c edits a world's public fields and
+# prints through the CLI's own code.
+# names: a caged pair is made tabula_rasa (kind 0) and a kind the
+# tables lack. Both grow at tick 10 and clash at tick 11. A kind
+# prints by name, as "-" where the record has none and as "-?" where
+# the tables do not know it (no name begins with "-"). In a name,
+# control bytes, DEL and backslash print as a backslash and three
+# octal digits (CONTRACT 14); space, "~" and bytes from 0x80 up print
+# as they are.
+# stopped: the view scene of a world is unloaded after a create. The
+# batch tail prints the dump, then the table all the same, and exits
+# 1 with the reason.
+if $hcc -I. -o "$dir/events_cli" test/events_cli.c hamlet_world.c hamlet_view.c $defs_c
+then
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/events_cli" names > "$dir/en.out" 2> "$dir/en.err"
+    rc=$?
+    {
+        printf '%s\n' "$EVHDR"
+        printf '0\t10\tgrow\t1\t0\t0\t-1\ttabula_rasa\t-\t0\t0\t2\t2\n'
+        printf '1\t10\tgrow\t2\t0\t1\t-1\t-?\t-\t0\t0\t3\t2\n'
+        printf '2\t11\tfight\t1\t2\t0\t1\ttabula_rasa\t-?\t0\t0\t2\t2\n'
+        printf 'a\\011b\\134c\\177d\\001e f\\037g~h\200i\377\n'
+    } > "$dir/en.want"
+    if [ "$rc" -eq 0 ] && cmp -s "$dir/en.out" "$dir/en.want"; then
+        pass events-names
+    else
+        fail events-names "rc=$rc, the table of the caged pair is not as worked out"
+        cat "$dir/en.err"
+        cat "$dir/en.out"
+    fi
+
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/events_cli" stopped < /dev/null \
+        > "$dir/es" 2> "$dir/es.err"
+    rc=$?
+    ev_split "$dir/es"
+    if [ "$rc" -eq 1 ] &&
+        [ "$(cat "$dir/es.err")" = "hamlet: world stopped: view scene missing" ] &&
+        grep -q '^error view scene missing$' "$dir/es.dump" &&
+        cmp -s "$dir/es.ev" "$dir/ev1.want"
+    then
+        pass events-stopped
+    else
+        fail events-stopped "rc=$rc, want the dump, the table and exit 1 with the reason"
+        cat "$dir/es.err"
+        sed -n '1,4p' "$dir/es.ev"
+    fi
+else
+    fail events-names "harness did not compile"
+    fail events-stopped "harness did not compile"
 fi
 
 echo "== $p pass, $f fail"

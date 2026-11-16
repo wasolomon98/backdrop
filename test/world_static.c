@@ -3,10 +3,11 @@
  * of public calls can reach. Compiled by test.sh; not part of the
  * hamlet binary.
  *
- * evict_lru runs only when a transient scene exists, the folk kind id
- * comes from the loaded tables, and no log format can reach the line
- * cap. hamlet_world.c is included so those statics can be called
- * directly, under the sanitizers when the sheet runs that way.
+ * evict_lru runs only when a transient scene exists, and the folk
+ * kind id comes from the loaded tables. hamlet_world.c is included so
+ * those statics can be called directly, under the sanitizers when the
+ * sheet runs that way. The third such site, a log line over its cap,
+ * is in test/log_cut.c.
  */
 
 /* Standard Headers */
@@ -161,59 +162,6 @@ static int mode_kind(void)
     return 0;
 }
 
-/* A line over the cap keeps its head and ends in the cut marker; the
- * event is kept and the world does not stop. A line that just fits
- * is stored whole. */
-static int mode_logcut(void)
-{
-    world w;
-    char big[300];
-    const char *line;
-    size_t len;
-    int n;
-
-    if (world_init(&w, 1) != 0)
-        return fail(SETUP_FAILED, "init failed");
-    n = hamlet_log_len(&w);
-    memset(big, 'x', sizeof big - 1);
-    big[sizeof big - 1] = '\0';
-
-    add_log(&w, "note %s", big);
-    if (hamlet_world_error(&w, NULL) != 0)
-        return fail(1, "a long log line stopped the world");
-    if (hamlet_log_len(&w) != n + 1)
-        return fail(2, "the long event was dropped");
-    line = hamlet_log_entry(&w, n);
-    len = line != NULL ? strlen(line) : 0;
-    if (len != (size_t)LOG_LEN - 1)
-        return fail(3, "a cut line is not LOG_LEN - 1 characters");
-    if (strcmp(line + len - 3, "...") != 0)
-        return fail(4, "a cut line does not end in the marker");
-    if (strncmp(line, "note xxxx", 9) != 0 || line[len - 4] != 'x')
-        return fail(5, "a cut line lost its head");
-
-    big[LOG_LEN - 1] = '\0';                /* exactly fits */
-    add_log(&w, "%s", big);
-    line = hamlet_log_entry(&w, n + 1);
-    if (line == NULL || strcmp(line, big) != 0)
-        return fail(6, "a line that fits was changed");
-
-    big[LOG_LEN - 1] = 'x';                 /* one character over */
-    big[LOG_LEN] = '\0';
-    add_log(&w, "%s", big);
-    line = hamlet_log_entry(&w, n + 2);
-    len = line != NULL ? strlen(line) : 0;
-    if (len != (size_t)LOG_LEN - 1 || strcmp(line + len - 3, "...") != 0)
-        return fail(7, "a line one over the cap was not cut");
-
-    add_log(&w, "grow %d", 7);
-    line = hamlet_log_entry(&w, n + 3);
-    if (hamlet_log_len(&w) != n + 4 || line == NULL ||
-        strcmp(line, "grow 7") != 0)
-        return fail(8, "the ring is broken after a cut line");
-    return 0;
-}
-
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -222,7 +170,5 @@ int main(int argc, char **argv)
         return mode_evict();
     if (strcmp(mode, "kind") == 0)
         return mode_kind();
-    if (strcmp(mode, "logcut") == 0)
-        return mode_logcut();
-    return fail(BAD_MODE, "usage: world_static evict|kind|logcut");
+    return fail(BAD_MODE, "usage: world_static evict|kind");
 }
