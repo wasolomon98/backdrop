@@ -116,7 +116,7 @@ static int mode_kind(void)
     g_kind_folk = NO_SUCH_KIND;
     n = hamlet_log_len(&w);
     alive = living(&w);
-    (void)do_command(&w, create);
+    (void)hamlet_world_command(&w, create);
     if (hamlet_world_error(&w, NULL) != HAMLET_ERR_KIND)
         return fail(4, "create with no folk kind is not an error");
     if (w.player != 0 || living(&w) != alive)
@@ -128,14 +128,14 @@ static int mode_kind(void)
      * village: the tick whose spawn stops the world must not age it. */
     if (world_init(&w, 1) != 0)
         return fail(SETUP_FAILED, "init failed");
-    (void)do_command(&w, create);
+    (void)hamlet_world_command(&w, create);
     a = find_actor(&w, w.player);
     if (a == NULL)
         return fail(SETUP_FAILED, "no walker");
     a->hp = 1000000;
     for (i = 0; i < 6; i++) {
         char east[] = "e";
-        (void)do_command(&w, east);
+        (void)hamlet_world_command(&w, east);
     }
     if (a->sx != 1 || a->sy != 0 || w.nlog_all >= MAX_LOG)
         return fail(SETUP_FAILED, "the walker did not reach (1,0)");

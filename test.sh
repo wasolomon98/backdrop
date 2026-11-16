@@ -58,7 +58,7 @@ if [ ! -f hamlet_defs_embed.h ]; then
     }
 fi
 
-USAGE="usage: hamlet [--seed N] [--ticks N] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
+USAGE="usage: hamlet [--seed N] [--ticks N] [--replay] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
 want help-stdout "$USAGE" "$BIN" --help
 want help-h      "$USAGE" "$BIN" -h
 
@@ -125,6 +125,48 @@ then
 else
     fail line-too-long "rc=$rc, want exit 1, no dump, 'hamlet: line too long'"
     cat "$dir/ll.err"
+fi
+
+# The command reader keeps its edges (request 03 rewrote it to serve
+# --replay too). A command line may be 255 bytes: it is read, refused
+# as unknown and skipped, and the dump is printed; 256 are too long, as
+# above. A blank line is skipped and the reading goes on, and a last
+# line with no newline is a command like any other. One CR at the end
+# of a line is stripped, and only one: before the newline, at the end
+# of the input, or as the whole line. A NUL cuts a command line short
+# and the reading goes on.
+awk 'BEGIN { for (i = 0; i < 255; i++) printf "x"; printf "\ncreate\n" }' |
+    "$BIN" --seed 1 --ticks 0 > "$dir/l255.out" 2> "$dir/l255.err"
+rc255=$?
+awk 'BEGIN { for (i = 0; i < 256; i++) printf "x"; printf "\ncreate\n" }' |
+    "$BIN" --seed 1 --ticks 0 > "$dir/l256.out" 2> "$dir/l256.err"
+rc256=$?
+printf '\n\ncreate\n\n \t \ne' | "$BIN" --seed 1 --ticks 0 > "$dir/lbl.out" 2> "$dir/lbl.err"
+rc=$?
+printf 'create\r\r\n' | "$BIN" --seed 1 --ticks 0 > "$dir/lcr.out" 2> /dev/null
+rccr=$?
+printf '\r\ncreate\r' | "$BIN" --seed 1 --ticks 0 > "$dir/lcr2.out" 2> "$dir/lcr2.err"
+rccr2=$?
+printf 'create\0junk\ntick\n' | "$BIN" --seed 1 --ticks 0 > "$dir/lnul.out" 2> "$dir/lnul.err"
+rcnul=$?
+if [ "$rccr" -eq 1 ] && grep -q '^player 0$' "$dir/lcr.out" &&
+    [ "$rccr2" -eq 0 ] && [ ! -s "$dir/lcr2.err" ] &&
+    grep -q '^player 3$' "$dir/lcr2.out" &&
+    [ "$rcnul" -eq 0 ] && [ ! -s "$dir/lnul.err" ] &&
+    grep -q '^player 3$' "$dir/lnul.out" && grep -q '^tick 1$' "$dir/lnul.out" &&
+    [ "$rc255" -eq 1 ] && grep -q '^player 3$' "$dir/l255.out" &&
+    [ "$(wc -c < "$dir/l255.err" | tr -d ' ')" -eq 281 ] &&
+    grep -q '^hamlet: unknown command: xxxx*$' "$dir/l255.err" &&
+    [ "$rc256" -eq 1 ] && [ ! -s "$dir/l256.out" ] &&
+    [ "$(cat "$dir/l256.err")" = "hamlet: line too long" ] &&
+    [ "$rc" -eq 0 ] && [ ! -s "$dir/lbl.err" ] &&
+    grep -q '^player 3$' "$dir/lbl.out" && grep -q '^tick 1$' "$dir/lbl.out" &&
+    grep -q '^3 0 1 2 6 6 5 0 0$' "$dir/lbl.out"
+then
+    pass reader-edges
+else
+    fail reader-edges "rc=$rc255/$rc256/$rc, want 255 bytes read, 256 refused, blank lines skipped and a last line with no newline run"
+    cat "$dir/l256.err" "$dir/lbl.err"
 fi
 
 # quit stops the reading: a command after it does not run.
@@ -1616,6 +1658,366 @@ then
 else
     fail events-names "harness did not compile"
     fail events-stopped "harness did not compile"
+fi
+
+# Request 03: the input queue in core. test/input_queue.c stands where
+# a keyboard bridge stands: it queues commands with hamlet_input and
+# runs frames with hamlet_input_tick; each mode is one law.
+#   bounds   criterion 2: the 33rd command is turned away and counted;
+#            empty, all-space, 256-byte and ';' commands are turned
+#            away, and so are ".", a CR and any byte outside 0x20..0x7e
+#   worlds   criterion 3: commands queued on one world never show in
+#            another (Audit N62)
+#   ticks    criterion 4: exact tick deltas per frame, and how many
+#            commands each frame refused (N61); look, quit and
+#            tick N over 600 are refused in a frame
+#   record   the text a frame leaves; init clears all of it
+#   lines    a bad replay line queues nothing and runs no frame
+#   stopped  a frame on a stopped world returns 0 and applies nothing
+#   view     a view's display clock does not apply the queue
+#   batch    the batch command keeps tick's own bound of 10,000,000
+#   replay   criterion 5: seeds 1..10, 200 mixed frames each, replayed
+#            from their texts on a fresh world: the same dump and the
+#            same bytes
+# A frame's look must not print, so a mode that writes to stdout fails.
+iq_modes="bounds worlds ticks record lines stopped view batch replay"
+if $hcc -I. -o "$dir/input_queue" test/input_queue.c hamlet_world.c hamlet_view.c $defs_c
+then
+    for m in $iq_modes; do
+        HAMLET_DEFS="$HAMLET_DEFS" "$dir/input_queue" "$m" "$dir" \
+            > "$dir/iq.out" 2> "$dir/iq.err"
+        rc=$?
+        if [ "$rc" -eq 0 ] && [ ! -s "$dir/iq.out" ]; then
+            pass "input-$m"
+        else
+            fail "input-$m" "harness exit $rc, $(wc -c < "$dir/iq.out" | tr -d ' ') bytes on stdout"
+            grep '^input_queue:' "$dir/iq.err" | sed -n '1,4p'
+        fi
+    done
+else
+    for m in $iq_modes; do
+        fail "input-$m" "harness did not compile"
+    done
+fi
+
+# --replay reads stdin as a replay log: one input frame a line, its
+# commands joined by ';', and a blank line or "." for a frame with
+# none. The dump follows, as after a command script.
+#   rp_run NAME FLAGS   run with --replay and the log on stdin; stdout
+#                       goes to $dir/NAME, stderr to $dir/NAME.err, and
+#                       the exit code to $rc
+#   rp_tick NAME        the tick in that dump; rp_player, the player
+#   rp_at NAME ID       "x y sx sy" of a character in that dump
+rp_run() {
+    rpn=$dir/$1
+    shift
+    "$BIN" "$@" --replay > "$rpn" 2> "$rpn.err"
+    rc=$?
+}
+rp_tick() {
+    awk '$1 == "tick" { print $2; exit }' "$dir/$1"
+}
+rp_player() {
+    awk '$1 == "player" { print $2; exit }' "$dir/$1"
+}
+rp_at() {
+    awk -v id="$2" '/^chars$/ { p = 1; next } p && /^log$/ { exit }
+        p && $1 == id { print $6, $7, $8, $9 }' "$dir/$1"
+}
+
+# Known answers. A create, two idle frames (a "." and a blank line), a
+# frame of two steps north and a `tick 5` come to 10 ticks, with
+# character 3 two tiles north of the centre. A frame runs its commands
+# as the batch CLI would and adds a tick only where none of them took
+# one, so the same session written out as commands gives the same
+# dump, byte for byte.
+printf 'create\n.\n\nn;n\ntick 5\n' > "$dir/rk.in"
+printf 'create\ntick\ntick\ntick\nn\nn\ntick 5\n' > "$dir/rk.cmds"
+rp_run rk --seed 1 < "$dir/rk.in"
+"$BIN" --seed 1 < "$dir/rk.cmds" > "$dir/rk.plain" 2> /dev/null
+if [ "$rc" -eq 0 ] && [ ! -s "$dir/rk.err" ] &&
+    [ "$(rp_tick rk)" = 10 ] && [ "$(rp_player rk)" = 3 ] &&
+    [ "$(rp_at rk 3)" = "5 3 0 0" ] &&
+    [ -s "$dir/rk.plain" ] && cmp -s "$dir/rk" "$dir/rk.plain"
+then
+    pass replay-known
+else
+    fail replay-known "rc=$rc, want tick 10, player 3 at 5 3 and the dump of the same commands"
+    cat "$dir/rk.err"
+    sed -n '1,4p' "$dir/rk"
+fi
+
+# Criterion 6: the harness writes each seed's 200-frame session as a
+# log, with its own dump of the world it ended in; --replay on that
+# log gives that dump. The sessions hold refused commands, so the exit
+# is 1 and stderr has one line for each of them, as many as the
+# harness counted, and nothing else. The same log with CRLF line ends
+# gives the same dump: frame 120 is 8,191 bytes, the longest a frame
+# can be, and still fits with its CR.
+rhok=1
+for s in 1 2 3 4 5 6 7 8 9 10; do
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/input_queue" emit "$s" "$dir/rh.log" \
+        "$dir/rh.dump" > "$dir/rh.meta" 2> /dev/null || rhok=0
+    want=$(awk '$1 == "refused" { print $2 }' "$dir/rh.meta" 2> /dev/null)
+    rp_run rh --seed "$s" < "$dir/rh.log"
+    [ "$rc" -eq 1 ] && [ -s "$dir/rh.dump" ] && cmp -s "$dir/rh" "$dir/rh.dump" &&
+        [ -n "$want" ] && [ "$want" -gt 0 ] &&
+        [ "$(wc -l < "$dir/rh.err" | tr -d ' ')" = "$want" ] &&
+        [ "$(wc -l < "$dir/rh.log" | tr -d ' ')" = 200 ] || rhok=0
+    rp_run rhc --seed "$s" < "$dir/rh.log.crlf"
+    [ "$rc" -eq 1 ] && cmp -s "$dir/rhc" "$dir/rh.dump" &&
+        cmp -s "$dir/rhc.err" "$dir/rh.err" || rhok=0
+done
+if [ "$rhok" -eq 1 ]; then
+    pass replay-harness
+else
+    fail replay-harness "--replay on a session's log is not the harness's dump (last seed $s, rc=$rc)"
+    sed -n '1,4p' "$dir/rh.err"
+fi
+
+# A frame refuses what it cannot do and the run goes on: the dump is
+# printed and the exit is 1, as for a refused command on stdin.
+#   rp_ref LOG STDERR TICK PLAYER   0 if that log on seed 1 exits 1
+#                                   with exactly STDERR and one dump
+# A move with nobody possessed is refused and its frame still ticks.
+# A look prints no dump of its own; a quit does not stop the reading;
+# a tick may ask for 600 ticks and no more; and a refused command does
+# not spoil the rest of its frame.
+rp_ref() {
+    printf '%b' "$1" > "$dir/rr.in"
+    rp_run rr --seed 1 < "$dir/rr.in"
+    [ "$rc" -eq 1 ] && [ "$(cat "$dir/rr.err")" = "$2" ] &&
+        [ "$(grep -c '^seed 1$' "$dir/rr")" -eq 1 ] &&
+        [ "$(rp_tick rr)" = "$3" ] && [ "$(rp_player rr)" = "$4" ]
+}
+printf 'tick 600\n' > "$dir/r600.in"
+rp_run r600 --seed 1 < "$dir/r600.in"
+if [ "$rc" -eq 0 ] && [ ! -s "$dir/r600.err" ] && [ "$(rp_tick r600)" = 600 ] &&
+    rp_ref 'n\n' 'hamlet: not possessing' 1 0 &&
+    rp_ref 'look\n' 'hamlet: look ignored in a frame' 1 0 &&
+    rp_ref 'look now\n' 'hamlet: unexpected operand: now' 1 0 &&
+    rp_ref 'quit\ncreate\n' 'hamlet: quit ignored in a frame' 2 3 &&
+    rp_ref 'quit now\ncreate\n' 'hamlet: unexpected operand: now' 2 3 &&
+    rp_ref 'tick 601\n' 'hamlet: out of range: 601' 1 0 &&
+    rp_ref 'create;dance;n\n' 'hamlet: unknown command: dance' 1 3 &&
+    [ "$(rp_at rr 3)" = "5 4 0 0" ] &&
+    rp_ref 'n;look;quit;tick abc\n\ncreate\n' 'hamlet: not possessing
+hamlet: look ignored in a frame
+hamlet: quit ignored in a frame
+hamlet: not a number: abc' 3 3
+then
+    pass replay-refused
+else
+    fail replay-refused "rc=$rc, want exit 1, the refusal by name, one dump and the run carried on"
+    cat "$dir/rr.err"
+    sed -n '1,4p' "$dir/rr"
+fi
+
+# A line that is not a frame is named, by its number and its text, and
+# ends the replay: the frames before it stand, nothing of the line
+# itself is applied (not even the commands before its fault), the
+# lines after it do not run, the dump is printed and the exit is 1.
+#   rp_bad LOG STDERR TICK PLAYER
+# An empty command; the idle mark as a command; 33 commands; and a tab
+# inside a command, which is printed escaped, as a backslash is
+# (CONTRACT 14). A NUL would cut the line short, hide behind it, or
+# pass for an empty line: such a line is refused under its own name.
+rp_bad() {
+    printf '%b' "$1" > "$dir/rb.in"
+    rp_run rb --seed 1 < "$dir/rb.in"
+    [ "$rc" -eq 1 ] && [ "$(cat "$dir/rb.err")" = "$2" ] &&
+        [ "$(grep -c '^seed 1$' "$dir/rb")" -eq 1 ] &&
+        [ "$(rp_tick rb)" = "$3" ] && [ "$(rp_player rb)" = "$4" ]
+}
+many=$(awk 'BEGIN { for (i = 0; i < 33; i++) printf "%stick", i ? ";" : "" }')
+if rp_bad 'create\nn;;e\ncreate\n' 'hamlet: bad frame at line 2: n;;e' 1 3 &&
+    [ "$(grep -c '^create ' "$dir/rb")" -eq 1 ] &&
+    rp_bad 'create;n;\n' 'hamlet: bad frame at line 1: create;n;' 0 0 &&
+    rp_bad '\n.\nn;.\n' 'hamlet: bad frame at line 3: n;.' 2 0 &&
+    rp_bad "\\n$many\\n" "hamlet: bad frame at line 2: $many" 1 0 &&
+    rp_bad 'tick\t5\n' 'hamlet: bad frame at line 1: tick\0115' 0 0 &&
+    rp_bad 'n;;\\\\\001\n' 'hamlet: bad frame at line 1: n;;\134\134\001' 0 0 &&
+    rp_bad 'create\0junk\n' 'hamlet: NUL byte at line 1' 0 0 &&
+    rp_bad 'create\0\ncreate\n' 'hamlet: NUL byte at line 1' 0 0 &&
+    rp_bad '\0create\n' 'hamlet: NUL byte at line 1' 0 0 &&
+    rp_bad '.\n\0\n' 'hamlet: NUL byte at line 2' 1 0
+then
+    pass replay-bad-line
+else
+    fail replay-bad-line "rc=$rc, want exit 1, the bad line named and the dump of the frames before it"
+    cat "$dir/rb.err"
+    sed -n '1,4p' "$dir/rb"
+fi
+
+# The longest line a frame can be is 8,191 bytes, with or without a CR
+# after it: one of padding alone is an idle frame, and 32 commands of
+# 255 bytes (`tick`, spaces, `1`) are 32 ticks. A longer line ends the
+# run as an over-long command line does: by name, exit 1 and no dump,
+# whatever came before it.
+#   rp_long FILE   0 if that log is refused as too long
+rp_long() {
+    rp_run rl --seed 1 < "$dir/$1"
+    [ "$rc" -eq 1 ] && [ ! -s "$dir/rl" ] &&
+        [ "$(cat "$dir/rl.err")" = "hamlet: line too long" ]
+}
+awk 'BEGIN { for (i = 0; i < 8191; i++) printf " "; printf "\n" }' > "$dir/rl.pad"
+awk 'BEGIN { for (i = 0; i < 8192; i++) printf " "; printf "\n" }' > "$dir/rl.pad1"
+awk 'BEGIN { for (i = 0; i < 8192; i++) printf "x"; printf "\n" }' > "$dir/rl.x"
+awk 'BEGIN { printf "create\n"; for (i = 0; i < 9000; i++) printf "x"; printf "\n" }' > "$dir/rl.late"
+rl_full() {
+    awk -v eol="$1" 'BEGIN {
+        for (k = 0; k < 32; k++) {
+            if (k) printf ";"
+            printf "tick"
+            for (i = 0; i < 250; i++) printf " "
+            printf "1"
+        }
+        printf "%s", eol }'
+}
+rl_full '\n' > "$dir/rl.full"
+rl_full '\r\n' > "$dir/rl.fullcr"
+rlok=1
+[ "$(wc -c < "$dir/rl.full" | tr -d ' ')" = 8192 ] || rlok=0
+rp_run rl --seed 1 < "$dir/rl.pad"
+[ "$rc" -eq 0 ] && [ ! -s "$dir/rl.err" ] && [ "$(rp_tick rl)" = 1 ] || rlok=0
+rp_run rl --seed 1 < "$dir/rl.full"
+[ "$rc" -eq 0 ] && [ ! -s "$dir/rl.err" ] && [ "$(rp_tick rl)" = 32 ] || rlok=0
+rp_run rl --seed 1 < "$dir/rl.fullcr"
+[ "$rc" -eq 0 ] && [ ! -s "$dir/rl.err" ] && [ "$(rp_tick rl)" = 32 ] || rlok=0
+if [ "$rlok" -eq 1 ] && rp_long rl.pad1 && rp_long rl.x && rp_long rl.late; then
+    pass replay-long-line
+else
+    fail replay-long-line "rc=$rc, want 8,191 bytes run as a frame and 8,192 refused as too long"
+    cat "$dir/rl.err"
+fi
+
+# How the log is read. No line is no frame: the dump is the one of a
+# run with no commands. A last line with no newline is a frame, and a
+# CR at its end is stripped as before a newline. A blank line is an
+# idle frame here, where a blank command line is nothing, and so is a
+# line that is only a CR; and "." is an unknown command without the
+# flag.
+rdok=1
+rp_run rd0 --seed 1 --ticks 0 < /dev/null
+"$BIN" --seed 1 --ticks 0 < /dev/null > "$dir/rd0.plain" 2> /dev/null
+[ "$rc" -eq 0 ] && [ -s "$dir/rd0" ] && cmp -s "$dir/rd0" "$dir/rd0.plain" || rdok=0
+printf 'create' > "$dir/rd1.in"
+rp_run rd1 --seed 1 < "$dir/rd1.in"
+[ "$rc" -eq 0 ] && [ "$(rp_tick rd1)" = 1 ] && [ "$(rp_player rd1)" = 3 ] || rdok=0
+printf 'create\r' > "$dir/rd3.in"
+rp_run rd3 --seed 1 < "$dir/rd3.in"
+[ "$rc" -eq 0 ] && [ ! -s "$dir/rd3.err" ] && cmp -s "$dir/rd3" "$dir/rd1" || rdok=0
+printf 'create\r\n\r\n' > "$dir/rd4.in"
+rp_run rd4 --seed 1 < "$dir/rd4.in"
+[ "$rc" -eq 0 ] && [ ! -s "$dir/rd4.err" ] && [ "$(rp_tick rd4)" = 2 ] &&
+    [ "$(rp_player rd4)" = 3 ] || rdok=0
+printf '\n \t \n . \n.\n' > "$dir/rd2.in"
+rp_run rd2 --seed 1 < "$dir/rd2.in"
+[ "$rc" -eq 0 ] && [ ! -s "$dir/rd2.err" ] && [ "$(rp_tick rd2)" = 4 ] || rdok=0
+"$BIN" --seed 1 --ticks 0 < "$dir/rd2.in" > "$dir/rd2.plain" 2> "$dir/rd2.perr"
+[ $? -eq 1 ] && [ "$(rp_tick rd2.plain)" = 0 ] &&
+    [ "$(cat "$dir/rd2.perr")" = "hamlet: unknown command: .
+hamlet: unknown command: ." ] || rdok=0
+if [ "$rdok" -eq 1 ]; then
+    pass replay-reads
+else
+    fail replay-reads "an empty log, a last line with no newline or a blank line was read wrongly"
+    cat "$dir/rd2.err"
+fi
+
+# --replay beside the other flags. --ticks runs first: three idle
+# frames after --ticks 5 end at tick 8, and a create in a frame then is
+# stamped tick 5. Without --seed the seed is 1, as for commands.
+# --events prints its table after the replay's dump, whatever the exit
+# code is to be: also after a frame that refused a command and after a
+# bad line. The display path reads no stdin, so --replay is refused
+# there, by name, and nothing is written.
+rpref="hamlet: --replay cannot be combined with --time, --ppm or --cycle-stats"
+rp_flag() {
+    "$BIN" "$@" < /dev/null > "$dir/rf.out" 2> "$dir/rf.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/rf.out" ] &&
+        [ "$(cat "$dir/rf.err")" = "$rpref" ]
+}
+rfok=1
+printf '.\n.\n.\n' > "$dir/rf1.in"
+rp_run rf1 --seed 1 --ticks 5 < "$dir/rf1.in"
+[ "$rc" -eq 0 ] && [ "$(rp_tick rf1)" = 8 ] || rfok=0
+"$BIN" --seed 1 --ticks 8 < /dev/null > "$dir/rf1.plain" 2> /dev/null
+cmp -s "$dir/rf1" "$dir/rf1.plain" || rfok=0
+printf 'create\n' > "$dir/rf2.in"
+"$BIN" --seed 1 --ticks 5 --replay --events < "$dir/rf2.in" > "$dir/rf2" 2> "$dir/rf2.err"
+[ $? -eq 0 ] || rfok=0
+ev_split "$dir/rf2"
+rp_run rf3 --seed 1 --ticks 5 < "$dir/rf2.in"
+cr=$(awk -F'\t' '$3 == "create"' "$dir/rf2.ev" | cut -f2-3)
+[ -s "$dir/rf3" ] && cmp -s "$dir/rf2.dump" "$dir/rf3" &&
+    [ "$(rp_tick rf3)" = 6 ] && [ "$cr" = "$(printf '5\tcreate')" ] &&
+    [ "$(sed -n '1p' "$dir/rf2.ev")" = "$EVHDR" ] || rfok=0
+"$BIN" --replay < "$dir/rk.in" > "$dir/rf4" 2> /dev/null
+[ $? -eq 0 ] && [ -s "$dir/rk" ] && cmp -s "$dir/rf4" "$dir/rk" || rfok=0
+printf '.\ncreate\n' > "$dir/rf5.in"
+"$BIN" --ticks 3 --replay < "$dir/rf5.in" > "$dir/rf5" 2> /dev/null
+[ $? -eq 0 ] && [ "$(rp_tick rf5)" = 5 ] && grep -q '^seed 1$' "$dir/rf5" || rfok=0
+printf 'create;dance\n' > "$dir/rf6.in"
+"$BIN" --seed 1 --replay --events < "$dir/rf6.in" > "$dir/rf6" 2> "$dir/rf6.err"
+rc=$?
+ev_split "$dir/rf6"
+[ "$rc" -eq 1 ] && [ "$(cat "$dir/rf6.err")" = "hamlet: unknown command: dance" ] &&
+    cmp -s "$dir/rf6.ev" "$dir/ev1.want" || rfok=0
+printf 'create\nn;;e\n' > "$dir/rf7.in"
+"$BIN" --seed 1 --replay --events < "$dir/rf7.in" > "$dir/rf7" 2> "$dir/rf7.err"
+rc=$?
+ev_split "$dir/rf7"
+[ "$rc" -eq 1 ] && [ "$(cat "$dir/rf7.err")" = "hamlet: bad frame at line 2: n;;e" ] &&
+    cmp -s "$dir/rf7.ev" "$dir/ev1.want" || rfok=0
+if [ "$rfok" -eq 1 ] &&
+    rp_flag --seed 1 --replay --time 0 &&
+    rp_flag --seed 1 --replay --ppm "$dir/rf.ppm" && [ ! -e "$dir/rf.ppm" ] &&
+    rp_flag --seed 1 --cycle-stats --replay
+then
+    pass replay-flags
+else
+    fail replay-flags "want --ticks first, the table after the dump, and the display path refused by name"
+    cat "$dir/rf.err"
+fi
+
+# --replay on a world that has stopped: no log can make one, so
+# test/replay_cli.c unloads a world's view scene after a create frame
+# and hands stdin to the CLI's own replay tail. The frames apply
+# nothing and are not read (the unknown command in them draws no
+# complaint), idle ones included; the dump and the table are printed
+# all the same, and the exit is 1 with the reason. The lines are still
+# read and judged: a bad one is named, ends the replay, and the reason
+# for the stop still comes last.
+if $hcc -I. -o "$dir/replay_cli" test/replay_cli.c hamlet_world.c hamlet_view.c $defs_c
+then
+    printf 'create;dance\nn\n.\n\ntick 5\n' > "$dir/rs.in"
+    printf 'create\nn;;e\ndance\n' > "$dir/rs2.in"
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/replay_cli" stopped < "$dir/rs2.in" \
+        > "$dir/rs2" 2> "$dir/rs2.err"
+    rc2=$?
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/replay_cli" stopped < "$dir/rs.in" \
+        > "$dir/rs" 2> "$dir/rs.err"
+    rc=$?
+    ev_split "$dir/rs"
+    if [ "$rc2" -eq 1 ] && [ "$(cat "$dir/rs2.err")" = "hamlet: bad frame at line 2: n;;e
+hamlet: world stopped: view scene missing" ] &&
+        grep -q '^error view scene missing$' "$dir/rs2" &&
+        [ "$rc" -eq 1 ] &&
+        [ "$(cat "$dir/rs.err")" = "hamlet: world stopped: view scene missing" ] &&
+        grep -q '^error view scene missing$' "$dir/rs.dump" &&
+        [ "$(rp_tick rs.dump)" = 1 ] && [ "$(rp_player rs.dump)" = 3 ] &&
+        [ "$(awk 'END { print NR }' "$dir/rs.ev")" -eq 2 ] &&
+        [ "$(awk -F'\t' 'NR == 2 { print $3 }' "$dir/rs.ev")" = create ]
+    then
+        pass replay-stopped
+    else
+        fail replay-stopped "rc=$rc, want the dump, the table and exit 1 with the reason alone"
+        cat "$dir/rs.err"
+        sed -n '1,6p' "$dir/rs"
+    fi
+else
+    fail replay-stopped "harness did not compile"
 fi
 
 echo "== $p pass, $f fail"
