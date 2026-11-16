@@ -23,14 +23,25 @@ scratch files under `out/` (gitignored).
 
 ## Usage
 
-    hamlet [--seed N] [--ticks N] [--replay] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]
+    hamlet [--seed N] [--ticks N] [--replay] [--events]
+    hamlet [--seed N] [--time SEC] [--ppm PATH]
+    hamlet [--seed N] (--from SEC --to SEC --every SEC | --at SEC[,SEC...])
+           [--frames-out DIR] [--sheet PATH] [--drift X,Y | --drift vigil]
+           [--dim F] [--max-frames N]
+    hamlet [--seed N] --cycle-stats
+    hamlet -h | --help
+
+The command has four forms and they do not mix: a batch run, one
+display frame, a dump of display frames (see Frame dump), and cycle
+statistics. A flag of one form beside a flag of another is refused,
+and nothing is run. `--help` prints these lines and says the same.
 
 `--seed` defaults to 1. `--ticks N` runs N fixed ticks before reading
 commands, with N at most 10,000,000. `--replay` reads stdin as a
 replay log of input frames, not as commands (see Input frames).
 `--events` prints the log's records after the final dump (see Event
 records). `--time SEC` and `--ppm PATH` are the display path (see
-below); they cannot be combined with `--ticks`, and neither `--events`
+below); neither can be combined with `--ticks`, and neither `--events`
 nor `--replay` can be combined with them or with `--cycle-stats`.
 Without `--replay`, commands come on stdin, one per line, to EOF:
 
@@ -274,6 +285,82 @@ that adds look mode.
   coordinates.
 - Other scenes start empty and do not spawn. NPCs cannot walk between
   scenes, and they cannot step onto the door corridors.
+
+## Frame dump
+
+    hamlet --seed 1 --from 0 --to 30 --every 0.25 \
+        --frames-out out/dump --sheet out/dump/sheet.ppm
+
+writes the frames the display shows at each of those times, so that a
+change to the display can be looked at without the monitor. Seeds work
+as on the display path: `--seed N` pins the base seed, and without it
+`hamlet.seed` is read at each cycle start.
+
+- **Times** are display seconds, written as decimals with at most
+  three places (no sign, no exponent), from 0 to 2,500,000. `--to` is
+  inclusive, so 0 to 30 every 0.25 is 121 frames. `--at 0,25,60,150`
+  names the times one by one, each later than the one before. The
+  times are kept as whole milliseconds, and the frame at t is the
+  frame of display tick t x 4, rounded down: the tick `--time` draws
+  for the same decimal. One tick is 0.25 s, so a finer step writes
+  some frames more than once. Reaching a time means running the
+  display up to it, which for the latest time takes over a minute.
+- **The index** is always written: a header line and one line per
+  frame, with one tab between columns: `n t_sec cycle seed tick
+  state_hash frame_sha256 drift dim tile`. `n` counts from 0, `cycle`
+  from 1; `seed` is that cycle's world seed and `tick` the world's own
+  tick, which starts again at 0 with each cycle. `state_hash` is the
+  sha256 of the state dump of the world the frame shows,
+  `frame_sha256` that of the frame's bytes, `drift` and `dim` say how
+  the frame was moved and darkened, and `tile` is its tile on the
+  contact sheet, from 0, or `-`. The index goes to stdout, or with
+  `--frames-out` to `DIR/index.tsv`. With neither `--frames-out` nor
+  `--sheet` it is all there is.
+- **`--frames-out DIR`** writes `DIR/frame-NNNNN.ppm`, numbered from
+  0, beside the index. DIR is made if it is not there (the directory
+  above it must be). A dump makes its files and replaces none: a DIR
+  that already holds an `index.tsv` is refused, and a frame that is
+  already there stops the dump. With no `--drift` and no `--dim` each
+  frame is the file `--time T --ppm` writes, byte for byte. A row of
+  the index is written out as soon as its frame is, so a dump can be
+  watched, and one that was cut short names the frames that are there.
+- **`--sheet PATH`** writes a contact sheet: up to 16 of the frames at
+  a quarter of their size (480x270), four to a row, on `bg_alt` with
+  8 px margins and gutters. It is 1960 px wide and 8 + 278 px for each
+  row high. With more than 16 frames every Kth gets a tile, from the
+  first, K the least that fits. A tile's pixel is the mean of a 4x4
+  block of the frame, rounded to nearest. PATH is replaced if it is
+  there, and may be in DIR.
+- **`--drift X,Y`** moves the drawing by whole pixels, X to the right
+  and Y down, each 64 at most either way. The compositor moves every
+  scene on a circle of 8 px, one radian every 480 s, and **`--drift
+  vigil`** works that offset out for each frame's time: at t = 25 it
+  is 8,0. **`--dim F`**, with F over 0 and at most 1, multiplies each
+  channel by F and rounds to nearest, as a preview of the monitor at
+  night; the sheet's gutters are dimmed with its tiles. With neither,
+  the frames are as hamlet draws them: before the compositor's drift
+  and dim.
+- No more than 2,400 frames (four full cycles, about 15 GB) are
+  written unless `--max-frames N` says otherwise, up to 99,999.
+
+A refusal is named on stderr and leaves nothing behind, neither a new
+directory nor an emptied sheet: a time that is not such a decimal, a
+step of nothing, a range that runs backwards, a list that does not
+ascend, a drift or dim out of range, too many frames, a directory or
+sheet that cannot be written, tables that do not load (a dump writes
+nothing then, as `--ppm` writes no file). What it echoes from the
+command line is escaped as in the event table. A dump that fails
+once it is under way (a full disk, a frame that is already there)
+leaves what it had written whole, the index included. The dump reads
+no stdin. If the world stopped on an error the frames are the title
+alone, as on the monitor; they are dumped like any others, and the
+exit is 1 with `world stopped: <reason>`.
+
+The loop is `hamlet_dump_run` in `hamlet_dump.c`, which takes a view
+that is already open, so another tool can dump a view it has prepared
+itself; `hamlet_dump.h` is its contract. `hamlet_dump.c` and
+`hamlet_sha256.c` are not among the files vigil links. The dump needs
+libm, and POSIX beyond what the view uses; the hash is plain C99.
 
 ## Display frame
 
