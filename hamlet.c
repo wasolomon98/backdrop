@@ -1,7 +1,8 @@
 /*
  * hamlet.c -- batch CLI for the village sim (working name).
  * Provides: flag parsing, stdin commands, an optional display-frame
- * PPM, and the state dump on stdout.
+ * PPM, and the state dump on stdout, with the log's records after it
+ * on request.
  * Assumptions: ISO C99 and libc only; the same seed and the same
  * stdin commands yield byte-identical stdout (when no --ppm/--time).
  */
@@ -28,7 +29,7 @@ static void die(const char *msg)
 static void usage(FILE *out)
 {
     fprintf(out,
-            "usage: hamlet [--seed N] [--ticks N] [--time SEC] "
+            "usage: hamlet [--seed N] [--ticks N] [--events] [--time SEC] "
             "[--ppm PATH] [--cycle-stats] [-h | --help]\n");
 }
 
@@ -105,6 +106,74 @@ static int batch(hamlet_world *w, long long ticks, FILE *in)
     return hamlet_refused() ? 1 : 0;
 }
 
+/* A name from the tables is a string from outside (CONTRACT 14):
+ * control bytes, DEL and backslash print as a backslash and three
+ * octal digits, so a name cannot forge a column or a line. Every
+ * other byte is printed as it is. */
+static void put_escaped(FILE *out, const char *s)
+{
+    for (; *s != '\0'; s++) {
+        unsigned char c = (unsigned char)*s;
+
+        if (c < 0x20 || c == 0x7f || c == '\\')
+            fprintf(out, "\\%03o", (unsigned)c);
+        else
+            putc(c, out);
+    }
+}
+
+/* A kind by name: "-" where the record has none, "-?" for an id the
+ * tables do not have. No name begins with '-', so neither can be
+ * taken for one. */
+static void put_kind(FILE *out, int kind)
+{
+    const hamlet_kind *k = hamlet_defs_kind(kind);
+
+    if (k != NULL)
+        put_escaped(out, k->name);
+    else
+        fputs(kind < 0 ? "-" : "-?", out);
+}
+
+/* --events: the log's records as text. A header line of column names,
+ * then one tab-separated line per event, oldest first: at most the
+ * newest HAMLET_MAX_LOG, as in the dump's log. Verbs and kinds print
+ * by name; the rest are the record's numbers. */
+static void print_events(const hamlet_world *w, FILE *out)
+{
+    hamlet_log_event e;
+    int i, n = hamlet_log_len(w);
+
+    fprintf(out, "seq\ttick\tverb\tsubj\tobj\tsubj_faction\tobj_faction\t"
+            "subj_kind\tobj_kind\tsx\tsy\tx\ty\n");
+    for (i = 0; i < n; i++) {
+        if (hamlet_log_event_at(w, i, &e) != 0)
+            break;
+        fprintf(out, "%lld\t%lld\t%s\t%d\t%d\t%d\t%d\t",
+                e.seq, e.tick, hamlet_log_verb_name(e.verb),
+                e.subj, e.obj, e.subj_faction, e.obj_faction);
+        put_kind(out, e.subj_kind);
+        putc('\t', out);
+        put_kind(out, e.obj_kind);
+        fprintf(out, "\t%d\t%d\t%d\t%d\n", e.sx, e.sy, e.x, e.y);
+    }
+}
+
+/* Everything a batch run puts on stdout: the dump, from batch(), and
+ * then the log's records if they were asked for. The table is printed
+ * whatever the exit code is to be: after a refused command, after a
+ * quit, and for a world that stopped, where it shows what led up to
+ * the stop. */
+static int batch_output(hamlet_world *w, long long ticks, FILE *in,
+                        int events)
+{
+    int rc = batch(w, ticks, in);
+
+    if (events)
+        print_events(w, stdout);
+    return rc;
+}
+
 /* The display run on an open view: seek to tsec, write the PPM if a
  * path is given, print the frame meta. Returns the exit code: 1 if
  * the PPM could not be written, defs failed to load, or the world
@@ -144,7 +213,7 @@ int main(int argc, char **argv)
 {
     hamlet_world w;
     hamlet_view view;
-    int seed = 1, have_seed = 0, have_stats = 0;
+    int seed = 1, have_seed = 0, have_stats = 0, have_events = 0;
     long long ticks = -1;
     long long tv;
     int i, have_time = 0;
@@ -210,6 +279,10 @@ int main(int argc, char **argv)
             have_stats = 1;
             continue;
         }
+        if (hamlet_eq(argv[i], "--events")) {
+            have_events = 1;
+            continue;
+        }
         fprintf(stderr, "%s: unknown flag: %s\n", prog, argv[i]);
         usage(stderr);
         return 1;
@@ -226,6 +299,12 @@ int main(int argc, char **argv)
     if (have_stats && (have_time || ticks >= 0 || ppm_path != NULL)) {
         fprintf(stderr, "%s: --cycle-stats cannot be combined with "
                 "--time, --ticks or --ppm\n", prog);
+        return 1;
+    }
+    /* The table follows the batch dump; the display path prints none. */
+    if (have_events && (have_time || ppm_path != NULL || have_stats)) {
+        fprintf(stderr, "%s: --events cannot be combined with "
+                "--time, --ppm or --cycle-stats\n", prog);
         return 1;
     }
 
@@ -257,5 +336,5 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: failed to load defs\n", prog);
         return 1;
     }
-    return batch(&w, ticks, stdin);
+    return batch_output(&w, ticks, stdin, have_events);
 }
