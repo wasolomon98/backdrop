@@ -895,6 +895,7 @@ else
 fi
 
 # Lexicon tables load from defs/ and resolve names to ids.
+# C27/N105/N106 refuse cases run inside the harness before the good load.
 if $hcc -I. -o "$dir/defs_load" test/defs_load.c hamlet_defs.c
 then
     if HAMLET_DEFS="$HAMLET_DEFS" "$dir/defs_load"
@@ -905,6 +906,34 @@ then
     fi
 else
     fail defs-load "harness did not compile"
+fi
+
+# N107: needs cap at 100; hunger at the cap does no damage.
+if $hcc -I. -o "$dir/need_cap" test/need_cap.c hamlet_world.c hamlet_defs.c $defs_c
+then
+    if HAMLET_DEFS="$HAMLET_DEFS" "$dir/need_cap"
+    then
+        pass need-cap
+    else
+        fail need-cap "hunger cap or starvation-damage check failed"
+    fi
+else
+    fail need-cap "harness did not compile"
+fi
+
+# C28: embedded defs load with no path, no $HAMLET_DEFS, and no defs/ in cwd.
+absbin=$(CDPATH= cd -- "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
+mkdir -p "$dir/emptycwd"
+if ( cd "$dir/emptycwd" && env -u HAMLET_DEFS "$absbin" --seed 1 --ticks 0 < /dev/null > "$dir/embed.out" )
+then
+    if grep -q '^seed 1$' "$dir/embed.out" && grep -q '^tick 0$' "$dir/embed.out"
+    then
+        pass defs-embed
+    else
+        fail defs-embed "dump missing seed/tick"; cat "$dir/embed.out"
+    fi
+else
+    fail defs-embed "binary exited without defs/ in cwd"
 fi
 
 echo "== $p pass, $f fail"

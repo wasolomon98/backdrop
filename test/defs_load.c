@@ -2,10 +2,88 @@
  * test/defs_load.c -- the lexicon tables load and resolve to ids.
  * Compiled by test.sh; not part of the hamlet binary.
  */
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "hamlet_defs.h"
+
+static const char *g_src;
+static char g_tmp[256];
+
+static int write_file(const char *path, const char *body)
+{
+    FILE *fp = fopen(path, "w");
+
+    if (fp == NULL)
+        return -1;
+    fputs(body, fp);
+    fclose(fp);
+    return 0;
+}
+
+static int copy_one(const char *src_dir, const char *dst_dir, const char *name)
+{
+    char from[256], to[256], buf[4096];
+    FILE *in, *out;
+    size_t n;
+
+    snprintf(from, sizeof from, "%s/%s", src_dir, name);
+    snprintf(to, sizeof to, "%s/%s", dst_dir, name);
+    in = fopen(from, "r");
+    out = fopen(to, "w");
+    if (in == NULL || out == NULL) {
+        if (in)
+            fclose(in);
+        if (out)
+            fclose(out);
+        return -1;
+    }
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0)
+        fwrite(buf, 1, n, out);
+    fclose(in);
+    fclose(out);
+    return 0;
+}
+
+static int clone_defs(const char *dst)
+{
+    static const char *files[] = {
+        "categories.txt", "kinds.txt", "flags.txt", "materials.txt",
+        "tiles.txt", "feats.txt", "callings.txt", NULL
+    };
+    int i;
+
+    if (mkdir(dst, 0777) != 0 && errno != EEXIST)
+        return -1;
+    for (i = 0; files[i] != NULL; i++) {
+        if (copy_one(g_src, dst, files[i]) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+/* Load a cloned tree after a single-file replacement. Must refuse. */
+static int must_refuse(const char *tag, const char *file, const char *body)
+{
+    char dir[256], path[256];
+
+    snprintf(dir, sizeof dir, "%s/%s", g_tmp, tag);
+    if (clone_defs(dir) != 0) {
+        fprintf(stderr, "defs_load: cannot clone for %s\n", tag);
+        return -1;
+    }
+    snprintf(path, sizeof path, "%s/%s", dir, file);
+    if (write_file(path, body) != 0)
+        return -1;
+    if (hamlet_defs_load(dir) == 0) {
+        fprintf(stderr, "defs_load: %s should have been refused\n", tag);
+        return -1;
+    }
+    return 0;
+}
 
 int main(void)
 {
@@ -13,6 +91,94 @@ int main(void)
     const hamlet_kind *k;
     const hamlet_tile *t;
     const hamlet_category *c;
+    char name32[HAMLET_DEFS_NAME + 8];
+    char longline[600];
+    char body[2048];
+    int i;
+    FILE *fp;
+
+    g_src = getenv("HAMLET_DEFS");
+    if (g_src == NULL || g_src[0] == '\0')
+        g_src = "defs";
+    snprintf(g_tmp, sizeof g_tmp, "out/defs_bad");
+    if (mkdir("out", 0777) != 0 && errno != EEXIST)
+        return 90;
+    if (mkdir(g_tmp, 0777) != 0 && errno != EEXIST)
+        return 90;
+
+    /* C27: folk <-> leftover parent cycle must refuse by name. */
+    if (must_refuse("cycle", "kinds.txt",
+                    "# cycle\n"
+                    "kind        tabula_rasa\n"
+                    "parent      -\n"
+                    "glyph       ?\n"
+                    "\n"
+                    "kind        folk\n"
+                    "parent      leftover\n"
+                    "glyph       @\n"
+                    "\n"
+                    "kind        leftover\n"
+                    "parent      folk\n"
+                    "glyph       %\n") != 0)
+        return 91;
+
+    /* N105: duplicate kind, bad number, overflow, unknown key, long line. */
+    if (must_refuse("dup", "kinds.txt",
+                    "kind        tabula_rasa\n"
+                    "parent      -\n"
+                    "glyph       ?\n"
+                    "\n"
+                    "kind        folk\n"
+                    "parent      tabula_rasa\n"
+                    "glyph       @\n"
+                    "\n"
+                    "kind        folk\n"
+                    "parent      tabula_rasa\n"
+                    "glyph       @\n") != 0)
+        return 92;
+    if (must_refuse("badnum", "materials.txt",
+                    "material        stone\n"
+                    "phase           solid\n"
+                    "hardness        abc\n"
+                    "weight          6\n"
+                    "edge            1\n"
+                    "flammability    0\n"
+                    "plant           0\n") != 0)
+        return 93;
+    if (must_refuse("overflow", "kinds.txt",
+                    "kind        tabula_rasa\n"
+                    "parent      -\n"
+                    "glyph       ?\n"
+                    "size        99999999999999999999\n") != 0)
+        return 94;
+    if (must_refuse("unknown", "kinds.txt",
+                    "kind        tabula_rasa\n"
+                    "parent      -\n"
+                    "glyph       ?\n"
+                    "colour      blue\n") != 0)
+        return 95;
+
+    memset(longline, 'x', 520);
+    longline[520] = '\0';
+    snprintf(body, sizeof body,
+             "kind        tabula_rasa\nparent      -\nglyph       ?\nnote        %s\n",
+             longline);
+    if (must_refuse("longline", "kinds.txt", body) != 0)
+        return 96;
+
+    /* N106: a name of exactly HAMLET_DEFS_NAME chars must be refused
+     * (the buffer has no room for a trailing NUL). */
+    for (i = 0; i < HAMLET_DEFS_NAME; i++)
+        name32[i] = 'n';
+    name32[HAMLET_DEFS_NAME] = '\0';
+    snprintf(body, sizeof body,
+             "kind        tabula_rasa\nparent      -\nglyph       ?\n\n"
+             "kind        %s\nparent      tabula_rasa\nglyph       z\n",
+             name32);
+    if ((int)strlen(name32) != HAMLET_DEFS_NAME)
+        return 97;
+    if (must_refuse("name32", "kinds.txt", body) != 0)
+        return 98;
 
     if (hamlet_defs_load(0) != 0) {
         fprintf(stderr, "defs_load: failed to load defs\n");
