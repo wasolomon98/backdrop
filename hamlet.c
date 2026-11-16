@@ -360,6 +360,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: use only one of --time and --ticks\n", prog);
         return 1;
     }
+    /* --ppm alone is the frame at t = 0: the display form all the same. */
+    if (ppm_path != NULL && ticks >= 0) {
+        fprintf(stderr, "%s: --ppm cannot be combined with --ticks\n", prog);
+        return 1;
+    }
     if (have_stats && (have_time || ticks >= 0 || ppm_path != NULL)) {
         fprintf(stderr, "%s: --cycle-stats cannot be combined with "
                 "--time, --ticks or --ppm\n", prog);
