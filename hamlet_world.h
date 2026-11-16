@@ -95,7 +95,9 @@ int hamlet_eq(const char *a, const char *b);
 int hamlet_parse_u(const char *s, long long max, long long *out, int cmd);
 int hamlet_refused(void);
 
-/* 0 on success, -1 if defs failed to load (w is left zeroed). */
+/* -1 if defs failed to load (w is left zeroed). 0 otherwise, but the
+ * world may already be stopped (an error while placing the founders),
+ * so callers check hamlet_world_error after a 0 return. */
 int hamlet_world_init(hamlet_world *w, int seed);
 void hamlet_world_tick(hamlet_world *w);
 void hamlet_world_dump(const hamlet_world *w, FILE *out);
