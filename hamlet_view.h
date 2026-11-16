@@ -66,7 +66,10 @@ void hamlet_view_open_default(hamlet_view *v);
 /* Advance the display clock to total_ticks. If the world stops on an
  * error (hamlet_world_error), the clock keeps counting, the frame is
  * the title alone, and the cycle is rerolled when its
- * HAMLET_CYCLE_TICKS are up. */
+ * HAMLET_CYCLE_TICKS are up. If the tables did not load (!ready), the
+ * clock keeps counting and the load is retried at most once per seek,
+ * and only when a cycle boundary has passed: at most once per
+ * HAMLET_CYCLE_TICKS, so a failed load is logged once per cycle. */
 void hamlet_view_seek(hamlet_view *v, long long total_ticks);
 void hamlet_view_seek_time(hamlet_view *v, double t_sec);
 

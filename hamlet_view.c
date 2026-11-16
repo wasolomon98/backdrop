@@ -236,25 +236,47 @@ static int cycle_done(const hamlet_view *v)
            !hamlet_village_alive(&v->w);
 }
 
+/* With no world (the tables did not load), the clock still counts and
+ * the load is retried once at the first cycle boundary at or before the
+ * target, never once per seek: the loader logs each failure, and vigil
+ * seeks every frame (R01-1). A rewind with no world restarts the clock
+ * at cycle 1 and waits a full cycle before the next retry. */
+static void seek_unready(hamlet_view *v, long long total_ticks)
+{
+    long long k;
+
+    k = (total_ticks - v->cycle_start) / (long long)HAMLET_CYCLE_TICKS;
+    if (k <= 0) {
+        v->total_ticks = total_ticks;
+        return;
+    }
+    v->cycle += (int)k;
+    v->total_ticks = v->cycle_start + k * (long long)HAMLET_CYCLE_TICKS;
+    begin_cycle(v);
+}
+
 void hamlet_view_seek(hamlet_view *v, long long total_ticks)
 {
     if (total_ticks < 0)
         total_ticks = 0;
-    if (!v->ready || total_ticks < v->total_ticks) {
+    if (total_ticks < v->total_ticks) {
         v->cycle = 1;
         v->total_ticks = 0;
-        begin_cycle(v);
-        if (!v->ready)
-            return;
+        if (v->ready)
+            begin_cycle(v);
+        else
+            v->cycle_start = 0;
     }
     while (v->total_ticks < total_ticks) {
+        if (!v->ready) {
+            seek_unready(v, total_ticks);
+            continue;
+        }
         hamlet_world_tick(&v->w);
         v->total_ticks++;
         if (cycle_done(v)) {
             v->cycle++;
             begin_cycle(v);
-            if (!v->ready)
-                return;
         }
     }
 }

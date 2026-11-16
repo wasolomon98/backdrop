@@ -1230,10 +1230,24 @@ time 37.500" ] &&
         fail view-error-exit "rc=$rc, want exit 1, the reason, the meta and a title-only PPM"
         cat "$dir/ve.err" "$dir/ve.out"
     fi
+
+    # R01-1: a failed load is retried (and logged) once per cycle
+    # boundary, not on every seek. vigil seeks every frame.
+    mkdir -p "$dir/nodefs"
+    HAMLET_DEFS="$dir/nodefs" "$dir/world_error" nodefs "$HAMLET_DEFS" \
+        < /dev/null > /dev/null 2> "$dir/vn.err"
+    rc=$?
+    tries=$(grep -c 'categories.txt' "$dir/vn.err")
+    if [ "$rc" -eq 0 ] && [ "$tries" -eq 3 ]; then
+        pass view-defs-retry
+    else
+        fail view-defs-retry "rc=$rc, $tries failed loads, want rc 0 and 3"
+        grep -v 'categories.txt' "$dir/vn.err" | sed -n '1,4p'
+    fi
 else
     for name in world-error-actors world-error-slot world-error-view \
         world-error-blank world-error-sticky view-error-title \
-        view-error-reroll view-error-exit
+        view-error-reroll view-error-exit view-defs-retry
     do
         fail "$name" "harness did not compile"
     done

@@ -368,6 +368,53 @@ static int mode_show(const char *ppm_path)
     return display(&v, 37.5, ppm_path);
 }
 
+/* R01-1: with no tables the view retries the load at most once per
+ * cycle boundary, never once per seek. $HAMLET_DEFS names an empty
+ * directory; the sheet counts the loader's complaints on stderr (one
+ * "categories.txt" line per failed attempt) and expects 3. `good` is a real
+ * defs directory: once it is in place, the next boundary loads. */
+static int mode_nodefs(const char *good)
+{
+    hamlet_view v;
+    long long t;
+
+    hamlet_view_open(&v, 1);                            /* attempt 1 */
+    if (v.ready)
+        return fail(SETUP_FAILED, "the tables loaded from an empty dir");
+    for (t = 1; t < HAMLET_CYCLE_TICKS; t++) {
+        hamlet_view_seek(&v, t);
+        if (v.ready || v.cycle != 1 || v.total_ticks != t)
+            return fail(2, "the clock did not count without a world");
+    }
+    hamlet_view_seek(&v, HAMLET_CYCLE_TICKS);           /* attempt 2 */
+    for (t = HAMLET_CYCLE_TICKS + 1; t < 2 * HAMLET_CYCLE_TICKS; t++)
+        hamlet_view_seek(&v, t);
+    if (v.ready || v.cycle != 2 ||
+        v.total_ticks != 2 * HAMLET_CYCLE_TICKS - 1)
+        return fail(3, "cycle 2 is not timed from its own boundary");
+    /* Nine boundaries in one jump: one attempt, not nine. */
+    hamlet_view_seek(&v, 10 * HAMLET_CYCLE_TICKS + 5);  /* attempt 3 */
+    if (v.ready || v.cycle != 11 ||
+        v.total_ticks != 10 * HAMLET_CYCLE_TICKS + 5)
+        return fail(4, "a long jump did not land on cycle 11");
+    /* A rewind restarts the clock and waits a whole cycle. */
+    hamlet_view_seek(&v, 10);
+    hamlet_view_seek(&v, HAMLET_CYCLE_TICKS - 1);
+    if (v.ready || v.cycle != 1 || v.total_ticks != HAMLET_CYCLE_TICKS - 1)
+        return fail(5, "a rewind did not restart the clock");
+    if (good == NULL || setenv("HAMLET_DEFS", good, 1) != 0)
+        return fail(SETUP_FAILED, "no defs directory to recover with");
+    hamlet_view_seek(&v, HAMLET_CYCLE_TICKS);           /* attempt 4 loads */
+    if (!v.ready || v.cycle != 2 || v.w.tick != 0 ||
+        v.w.seed != hamlet_cycle_seed(1, 2) ||
+        hamlet_world_error(&v.w, NULL) != 0)
+        return fail(6, "the tables did not load at the next boundary");
+    hamlet_view_seek(&v, HAMLET_CYCLE_TICKS + 50);
+    if (v.w.tick != 50)
+        return fail(7, "the recovered cycle does not run");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -388,6 +435,8 @@ int main(int argc, char **argv)
         return mode_reroll();
     if (strcmp(mode, "show") == 0)
         return mode_show(argc > 2 ? argv[2] : NULL);
-    return fail(BAD_MODE, "usage: world_error "
-                "actors|slot|sticky|view|blank|title|reroll|show [PPM]");
+    if (strcmp(mode, "nodefs") == 0)
+        return mode_nodefs(argc > 2 ? argv[2] : NULL);
+    return fail(BAD_MODE, "usage: world_error actors|slot|sticky|view|"
+                "blank|title|reroll|show [PPM]|nodefs DEFS");
 }
