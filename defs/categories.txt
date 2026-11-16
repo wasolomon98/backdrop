@@ -1,0 +1,89 @@
+# categories.txt -- lexicon category list
+# Names are Ruled-provisional. One record per category.
+# key order: category, status, source, members, glyph, note.
+# status is populated or named_only. source is lore, design,
+# or suggestion. members is - when none. For stray, members
+# are base kinds a mix may be applied to, not a stray kind.
+# glyph is one ASCII character, a fallback when no kind
+# glyph is available. Populated single-kind categories reuse
+# the member kind's glyph. Must not collide with a tile.
+# Sorted by category name. See lexicon.proposal.md section III
+# and IV.E. Solomon, 6:47 PM CT: keep all current categories
+# for now. GREY GOO defaults, 6:46 PM CT, subject to change.
+
+category    angel
+status      named_only
+source      suggestion
+members     -
+glyph       A
+note        not in lore.md; kept for now (Q-LX-3)
+
+category    beast
+status      named_only
+source      suggestion
+members     -
+glyph       b
+note        lore.md is silent on animals; kept for now (Q-LX-3)
+
+category    blank
+status      populated
+source      lore
+members     tabula_rasa
+glyph       ?
+note        the unpoured base; awake player stays this kind plus trait awake (Q-LX-5)
+
+category    construct
+status      named_only
+source      design
+members     -
+glyph       c
+note        test already in tabula-rasa.md: lacks living, has made
+
+category    dragon
+status      named_only
+source      suggestion
+members     -
+glyph       D
+note        not in lore.md; named only; kept for now (Q-LX-3, Q-LX-10)
+
+category    goblinoid
+status      named_only
+source      suggestion
+members     -
+glyph       g
+note        not in lore.md; kept for now (Q-LX-3)
+
+category    grown
+status      populated
+source      lore
+members     folk
+glyph       @
+note        a finished coherent pour; Plate 0 staple; human-normal hamlet (Q-LX-2)
+
+category    humanoid
+status      named_only
+source      suggestion
+members     -
+glyph       h
+note        would overlap grown in this cut; kept for now (Q-LX-3)
+
+category    leftover
+status      populated
+source      lore
+members     leftover
+glyph       %
+note        half-grown failed pour; no living on the kind; living may be rolled per instance (Q-LX-6)
+
+category    ooze
+status      named_only
+source      suggestion
+members     -
+glyph       o
+note        not in lore.md; name ooze vs slime is open; kept for now (Q-LX-3)
+
+category    stray
+status      populated
+source      lore
+members     folk leftover
+glyph       s
+note        overlay: unstable mix over a base kind, plus Spill traits; not a kind of its own (Q-LX-8); drawn creatures still use the base kind glyph

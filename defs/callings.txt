@@ -1,0 +1,45 @@
+# callings.txt -- feat bundles plus growth weights (working names)
+# key order: calling, feats, attr_w, skill_w, note.
+# attr_w and skill_w guide growth; they are not instant bonuses.
+# Sorted by calling name. tender, sweeper, and archivist are in
+# lore.md. warder, wanderer, and wright are E5, which stands
+# as a working default (Q-LX-10, 6:46 PM CT, subject to change).
+
+calling     archivist
+feats       archive recall keen_sight
+attr_w      int 3  wis 2
+skill_w     look 3  recall 2
+note        Keeper from lore.md; keeps and finds records
+
+calling     sweeper
+feats       sweep haul forage
+attr_w      str 2  tou 3
+skill_w     haul 3  sweep 2
+note        Keeper from lore.md; clears and carries
+
+calling     tender
+feats       tend calm mend
+attr_w      wis 3  spi 2
+skill_w     tend 3  talk 2
+note        Keeper from lore.md; tends, heals, calms
+
+# E5: not in lore.md.
+calling     wanderer
+feats       forage watch night_sight
+attr_w      agi 2  wis 2
+skill_w     look 3  forage 2
+note        suggestion; a plate-edge walker
+
+# E5: not in lore.md.
+calling     warder
+feats       ward keen_sight command
+attr_w      str 2  tou 2  ego 1
+skill_w     fight 2  look 2
+note        suggestion; holds a tile for a culture
+
+# E5: not in lore.md.
+calling     wright
+feats       craft haul hardened
+attr_w      int 2  str 2
+skill_w     craft 3  haul 2
+note        suggestion; makes from materials at hand

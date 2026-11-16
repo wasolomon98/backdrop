@@ -1,0 +1,62 @@
+# kinds.txt -- kind diffs
+# Names are Ruled-provisional. Block records, one key value
+# per line. tabula_rasa is first and lists every field.
+# Children list kind, parent, and overrides only.
+# key order: kind, parent, body, organ, size, material, attr,
+# flags, need, temper, sense, life, grow, faction, attitude,
+# actions, skills, skill_w, feats, glyph.
+# organ lines are sense parts with a parent (Q-LX-7).
+# See lexicon.proposal.md sections II and III.C. E-tags in
+# comments are lore extensions (proposal section IX).
+# Kind glyphs are unique and must not collide with tiles
+# or with each other (IV.E). Faction is colour-only.
+# There is no stray kind; stray is an unstable mix (Q-LX-8).
+
+kind        tabula_rasa
+parent      -
+body        core head limb limb limb limb
+organ       eye   parent head
+organ       eye   parent head
+organ       ear   parent head
+organ       ear   parent head
+organ       nose  parent head
+size        3
+material    flesh
+attr        str 10  agi 10  tou 10  int 10  wis 10  spi 10  ego 10
+flags       -
+need        safety  rate 0  satisfied_by flee hide
+need        social  rate 0  satisfied_by talk
+need        aggression rate 0  satisfied_by fight
+temper      bold 0  curious 0  social 0  greedy 0
+sense       from_parts
+life        ages_per_tick 1  adult 100  old 1000  max 1500
+grow        hp_per_stage 2  attr_per_stage 0
+faction     none
+attitude    default 0
+actions     move wait look eat sleep fight flee
+skills      -
+skill_w     -
+feats       -
+glyph       ?
+
+# E1: staple Plate 0 pour; lore never names a species.
+# Solomon, 6:47 PM CT: human-normal hamlet, one kind for now.
+kind        folk
+parent      tabula_rasa
+flags       living sapient
+temper      social 1  curious 1
+actions     move wait look eat sleep fight flee talk
+glyph       @
+
+# E3: half-grown Spill leftover; parts, spread, and max are flagged.
+# Q-LX-6: no living on the kind; living may be rolled per instance.
+kind        leftover
+parent      tabula_rasa
+body        core head limb limb limb
+attr        str 8  agi 8  tou 8  int 6  wis 7  spi 7  ego 6
+flags       incomplete
+life        ages_per_tick 1  adult 100  old 1000  max 800
+actions     move wait look flee hide
+skill_w     flee 3  hide 2
+feats       hide
+glyph       %

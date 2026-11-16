@@ -1,0 +1,90 @@
+# materials.txt -- part and object matter (working names)
+# key order: material, phase, hardness, weight, edge, flammability.
+# Integers are 0..10. phase is solid, fluid, gas, or fire.
+# Sorted by material name. E4: lore.md does not name this list;
+# it is a practical starter for plates and the Spill.
+# Gel is matter, not a populated ooze kind.
+
+material        bone
+phase           solid
+hardness        5
+weight          3
+edge            2
+flammability    1
+
+material        clay
+phase           solid
+hardness        3
+weight          4
+edge            0
+flammability    0
+
+material        cloth
+phase           solid
+hardness        1
+weight          1
+edge            0
+flammability    6
+
+material        fiber
+phase           solid
+hardness        2
+weight          1
+edge            0
+flammability    5
+
+material        flesh
+phase           solid
+hardness        2
+weight          3
+edge            0
+flammability    3
+
+material        gel
+phase           fluid
+hardness        1
+weight          3
+edge            0
+flammability    1
+
+material        glass
+phase           solid
+hardness        6
+weight          3
+edge            3
+flammability    0
+
+material        hide
+phase           solid
+hardness        3
+weight          3
+edge            0
+flammability    3
+
+material        metal
+phase           solid
+hardness        8
+weight          7
+edge            3
+flammability    0
+
+material        stone
+phase           solid
+hardness        7
+weight          6
+edge            1
+flammability    0
+
+material        water
+phase           fluid
+hardness        0
+weight          3
+edge            0
+flammability    0
+
+material        wood
+phase           solid
+hardness        4
+weight          3
+edge            1
+flammability    5

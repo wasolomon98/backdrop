@@ -35,6 +35,12 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 
+# Defs are vendored under defs/; tests may chdir, so pin the path.
+if [ -z "$HAMLET_DEFS" ]; then
+    HAMLET_DEFS=$(pwd)/defs
+    export HAMLET_DEFS
+fi
+
 USAGE="usage: hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
 want help-stdout "$USAGE" "$BIN" --help
 want help-h      "$USAGE" "$BIN" -h
@@ -794,7 +800,9 @@ case $BIN in
         ;;
 esac
 mkdir -p "$dir/cyclecwd"
-if $hcc -I. -o "$dir/seed_cycle" test/seed_cycle.c hamlet_view.c hamlet_world.c
+defs_c=
+[ -f hamlet_defs.c ] && defs_c=hamlet_defs.c
+if $hcc -I. -o "$dir/seed_cycle" test/seed_cycle.c hamlet_view.c hamlet_world.c $defs_c
 then
     hcyc=$(pwd)/$dir/seed_cycle
     if ( cd "$dir/cyclecwd" && "$hcyc" )
@@ -879,6 +887,19 @@ then
     pass ppm-palette
 else
     fail ppm-palette "ppm palette/grid/log checks failed"
+fi
+
+# Lexicon tables load from defs/ and resolve names to ids.
+if $hcc -I. -o "$dir/defs_load" test/defs_load.c hamlet_defs.c
+then
+    if HAMLET_DEFS="$HAMLET_DEFS" "$dir/defs_load"
+    then
+        pass defs-load
+    else
+        fail defs-load "harness exit $?"
+    fi
+else
+    fail defs-load "harness did not compile"
 fi
 
 echo "== $p pass, $f fail"

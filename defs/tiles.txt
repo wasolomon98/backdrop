@@ -1,0 +1,107 @@
+# tiles.txt -- floor marks (working names, Ruled-provisional)
+# key order: tile, glyph, walkable, material, note.
+# glyph is one ASCII character, unique vs every other tile,
+# kind, and category glyph (except category fallbacks that
+# reuse a member kind's glyph). walkable is 0 or 1.
+# material names a row in materials.txt.
+# Comments are full-line only, so glyph # (wall) is a value.
+# Sorted by tile name. See lexicon.proposal.md IV.E and V.
+# Solomon, 6:48 PM CT, via GREY GOO: more types of tiles;
+# A/B letters are not creature marks. Faction is colour-only.
+# E7 and E8 flag stretches past lore.md.
+
+tile        archive
+glyph       ]
+walkable    0
+material    wood
+note        a rack of the Archive's logs (E8: lore names the Archive, not a floor tile)
+
+tile        brush
+glyph       ;
+walkable    1
+material    fiber
+note        low growth at a field or edge (E7: ordinary hamlet terrain; not named in lore.md)
+
+tile        door
+glyph       /
+walkable    1
+material    wood
+note        an opening in a wall; walkable, and may lead to an adjacent scene (E9: hamlet today draws doors as floor .)
+
+tile        floor
+glyph       .
+walkable    1
+material    stone
+note        a finished interior floor, as in the Plate 0 rooms
+
+tile        grass
+glyph       ,
+walkable    1
+material    fiber
+note        open ground around the village (E7)
+
+tile        path
+glyph       :
+walkable    1
+material    clay
+note        packed dirt between places (E7; clay stands in for packed earth)
+
+tile        plate_edge
+glyph       |
+walkable    1
+material    stone
+note        the lip of a plate; walking off it can generate the next scene (E8: lore names plate edges, not a tile)
+
+tile        ruin
+glyph       &
+walkable    0
+material    stone
+note        a collapsed structure in the Spill (E8: lore names ruins, not a tile)
+
+tile        spill_rubble
+glyph       x
+walkable    1
+material    stone
+note        loose leftovers of a failed trial, mixed-up matter underfoot (E8; stone is the default stand-in)
+
+tile        stage_floor
+glyph       '
+walkable    1
+material    stone
+note        the Stage's white floor (E8: lore names the Stage, not a separate floor glyph)
+
+tile        stage_grid
+glyph       +
+walkable    1
+material    stone
+note        the Stage's + grid, marked on the floor (E8)
+
+tile        tree
+glyph       *
+walkable    0
+material    wood
+note        a standing tree at the village edge (E7)
+
+tile        vat
+glyph       U
+walkable    0
+material    glass
+note        a tank in the Vats, holding a blank (E8; glass is a first-cut reading)
+
+tile        wall
+glyph       #
+walkable    0
+material    stone
+note        a solid room or plate border, as in today's village rooms
+
+tile        water_deep
+glyph       =
+walkable    0
+material    water
+note        water too deep to walk (E7)
+
+tile        water_shallow
+glyph       ~
+walkable    1
+material    water
+note        a ford or puddle that can be walked (E7)

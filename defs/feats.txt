@@ -1,0 +1,127 @@
+# feats.txt -- shared feat pool (working names)
+# key order: feat, hook, adds, requires, note.
+# hook is the sim system: action, sense, body, attitude, need,
+# memory, fight, or move. adds is a token the hook understands.
+# requires is - or a flag or part. Sorted by feat name.
+# A feat hooks a system; it does not only add a number.
+# Sense feats require the matching organ (Q-LX-7).
+
+feat        archive
+hook        memory
+adds        archive
+requires    -
+note        keep an event in memory the way the Archive keeps a log line
+
+feat        bite
+hook        fight
+adds        bite
+requires    head
+note        a close fight using the head
+
+feat        calm
+hook        attitude
+adds        calm
+requires    -
+note        shift a nearby attitude toward less hostility
+
+feat        command
+hook        attitude
+adds        command
+requires    sapient
+note        shift a nearby attitude toward allied
+
+feat        craft
+hook        action
+adds        craft
+requires    -
+note        make a small object from a material at hand
+
+feat        douse
+hook        action
+adds        douse
+requires    -
+note        put out a fire on a tile or part with water at hand
+
+feat        forage
+hook        need
+adds        forage
+requires    living
+note        satisfy hunger from a plant-material tile
+
+feat        haul
+hook        action
+adds        haul
+requires    -
+note        carry an item or a body to an adjacent tile
+
+feat        hardened
+hook        body
+adds        hardness
+requires    -
+note        raise hardness on the default part material
+
+feat        hide
+hook        action
+adds        hide
+requires    -
+note        take the hide action, used by leftover skill weights
+
+feat        ignite
+hook        action
+adds        ignite
+requires    -
+note        start a fire on a flammable material
+
+feat        keen_scent
+hook        sense
+adds        scent
+requires    nose
+note        add or boost scent after parts; no scent without a nose
+
+feat        keen_sight
+hook        sense
+adds        sight
+requires    eye
+note        boost sight supplied by an eye; no sight without an eye
+
+feat        mend
+hook        body
+adds        mend
+requires    living
+note        restore hp on a living creature in reach
+
+feat        night_sight
+hook        sense
+adds        night_sight
+requires    eye
+note        sight without a lit tile; no sight without an eye
+
+feat        recall
+hook        memory
+adds        recall
+requires    -
+note        look up a stored event or opinion
+
+feat        sweep
+hook        action
+adds        sweep
+requires    -
+note        clear a tile of debris
+
+feat        tend
+hook        action
+adds        tend
+requires    -
+note        tend another in reach; the first Keeper hook in lore.md
+
+feat        ward
+hook        action
+adds        ward
+requires    -
+note        hold a tile and intercept a hostile step
+
+feat        watch
+hook        action
+adds        watch
+requires    -
+note        a longer look, used at plate edges
