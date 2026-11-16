@@ -1158,6 +1158,12 @@ static void ai_move(world *w, actor *a)
         step_away(w, a, e);
         return;
     }
+#ifdef HAMLET_ROLL_TEST_EXTRA
+    /* The sheet's independence law builds the world with this
+     * defined: one more draw in the wander path, thrown away. No
+     * other build defines it. */
+    (void)splitmix32(&s->rng);
+#endif
     dir = (int)(splitmix32(&s->rng) % 4u);
     if (dir_delta(dir, &dx, &dy))
         (void)try_step(w, a, dx, dy, 0);

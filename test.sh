@@ -892,6 +892,10 @@ esac
 mkdir -p "$dir/cyclecwd"
 defs_c=
 [ -f hamlet_defs.c ] && defs_c=hamlet_defs.c
+# Request 06: the world draws through hamlet_roll.c, so every harness
+# that holds the world links it when it is there.
+roll_c=
+[ -f hamlet_roll.c ] && roll_c=hamlet_roll.c
 # Request 04: hamlet.c calls the frame dump, which needs libm. A
 # harness that includes hamlet.c is given both when they are there.
 dump_c=
@@ -902,7 +906,7 @@ dump_l=
 # strength 2). Both die on the third clash. The old "they rush and
 # fight within 10 ticks" contract no longer holds: folk flee and
 # do not hunt until aggression is high.
-if $hcc -I. -o "$dir/combat" test/combat.c hamlet_world.c $defs_c
+if $hcc -I. -o "$dir/combat" test/combat.c hamlet_world.c $roll_c $defs_c
 then
     if HAMLET_DEFS="$HAMLET_DEFS" "$dir/combat"
     then
@@ -914,7 +918,7 @@ else
     fail combat "harness did not compile"
 fi
 
-if $hcc -I. -o "$dir/seed_cycle" test/seed_cycle.c hamlet_view.c hamlet_world.c $defs_c
+if $hcc -I. -o "$dir/seed_cycle" test/seed_cycle.c hamlet_view.c hamlet_world.c $roll_c $defs_c
 then
     hcyc=$(pwd)/$dir/seed_cycle
     if ( cd "$dir/cyclecwd" && "$hcyc" )
@@ -1015,7 +1019,7 @@ fi
 
 # Over 8 display hours, both factions should usually last the cycle
 # and not be wiped in the first 50 ticks.
-if $hcc -I. -o "$dir/faction_cycle" test/faction_cycle.c hamlet_view.c hamlet_world.c $defs_c
+if $hcc -I. -o "$dir/faction_cycle" test/faction_cycle.c hamlet_view.c hamlet_world.c $roll_c $defs_c
 then
     if HAMLET_DEFS="$HAMLET_DEFS" "$dir/faction_cycle" > "$dir/faction_cycle.out"
     then
@@ -1063,7 +1067,7 @@ for m in name32 name31 longline; do
 done
 
 # N107: needs cap at 100; hunger at the cap does no damage.
-if $hcc -I. -o "$dir/need_cap" test/need_cap.c hamlet_world.c hamlet_defs.c
+if $hcc -I. -o "$dir/need_cap" test/need_cap.c hamlet_world.c $roll_c hamlet_defs.c
 then
     if HAMLET_DEFS="$HAMLET_DEFS" "$dir/need_cap"
     then
@@ -1111,7 +1115,7 @@ fi
 # the parenthesis counts), and no such symbol wanted by the objects.
 # The probe line shows the pattern can match, and a missing file or a
 # failed compile fails, so a clean result is a real one.
-lib="hamlet_world.c hamlet_view.c hamlet_defs.c"
+lib="hamlet_world.c hamlet_view.c hamlet_defs.c $roll_c"
 ends='(die|exit|_Exit|abort|assert)[[:space:]]*\('
 libok=1
 : > "$dir/exits"
@@ -1168,7 +1172,7 @@ werr_show() {
     sed -n '1,10p' "$dir/we.out"
 }
 
-if $hcc -I. -o "$dir/world_error" test/world_error.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
+if $hcc -I. -o "$dir/world_error" test/world_error.c hamlet_world.c $roll_c hamlet_view.c $defs_c $dump_c $dump_l
 then
     # The village is regenerated with every actor slot taken. A later
     # look still dumps, and the dump still says why.
@@ -1362,7 +1366,7 @@ else
 fi
 
 # The former exit sites no public call can reach, called directly.
-if $hcc -I. -o "$dir/world_static" test/world_static.c $defs_c
+if $hcc -I. -o "$dir/world_static" test/world_static.c $roll_c $defs_c
 then
     for m in evict kind; do
         if HAMLET_DEFS="$HAMLET_DEFS" "$dir/world_static" "$m" 2> "$dir/ws.err"
@@ -1381,7 +1385,7 @@ fi
 # The third such site: a raw log line over its cap is cut, marked and
 # kept. A line is made from an event's numbers and no event can reach
 # the cap, so test/log_cut.c calls the renderer with a smaller one.
-if $hcc -I. -o "$dir/log_cut" test/log_cut.c $defs_c
+if $hcc -I. -o "$dir/log_cut" test/log_cut.c $roll_c $defs_c
 then
     if HAMLET_DEFS="$HAMLET_DEFS" "$dir/log_cut" 2> "$dir/lc.err"
     then
@@ -1396,7 +1400,7 @@ fi
 # Request 02: every log event has a structured record beside its raw
 # line. test/log_events.c reads the records as any reader of the log
 # would, through the public header; each mode is one law.
-if $hcc -I. -o "$dir/log_events" test/log_events.c hamlet_world.c hamlet_view.c $defs_c
+if $hcc -I. -o "$dir/log_events" test/log_events.c hamlet_world.c $roll_c hamlet_view.c $defs_c
 then
     for m in fields known resume follow wording; do
         if HAMLET_DEFS="$HAMLET_DEFS" "$dir/log_events" "$m" 2> "$dir/le.err"
@@ -1647,7 +1651,7 @@ fi
 # stopped: the view scene of a world is unloaded after a create. The
 # batch tail prints the dump, then the table all the same, and exits
 # 1 with the reason.
-if $hcc -I. -o "$dir/events_cli" test/events_cli.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
+if $hcc -I. -o "$dir/events_cli" test/events_cli.c hamlet_world.c $roll_c hamlet_view.c $defs_c $dump_c $dump_l
 then
     HAMLET_DEFS="$HAMLET_DEFS" "$dir/events_cli" names > "$dir/en.out" 2> "$dir/en.err"
     rc=$?
@@ -1707,7 +1711,7 @@ fi
 #            same bytes
 # A frame's look must not print, so a mode that writes to stdout fails.
 iq_modes="bounds worlds ticks record lines stopped view batch replay"
-if $hcc -I. -o "$dir/input_queue" test/input_queue.c hamlet_world.c hamlet_view.c $defs_c
+if $hcc -I. -o "$dir/input_queue" test/input_queue.c hamlet_world.c $roll_c hamlet_view.c $defs_c
 then
     for m in $iq_modes; do
         HAMLET_DEFS="$HAMLET_DEFS" "$dir/input_queue" "$m" "$dir" \
@@ -2015,7 +2019,7 @@ fi
 # all the same, and the exit is 1 with the reason. The lines are still
 # read and judged: a bad one is named, ends the replay, and the reason
 # for the stop still comes last.
-if $hcc -I. -o "$dir/replay_cli" test/replay_cli.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
+if $hcc -I. -o "$dir/replay_cli" test/replay_cli.c hamlet_world.c $roll_c hamlet_view.c $defs_c $dump_c $dump_l
 then
     printf 'create;dance\nn\n.\n\ntick 5\n' > "$dir/rs.in"
     printf 'create\nn;;e\ndance\n' > "$dir/rs2.in"
@@ -2095,7 +2099,7 @@ fi
 # and prints what the CLI's index is compared with below.
 fd_modes="geometry api"
 fd_ok=0
-if $hcc -I. -o "$dir/frame_dump" test/frame_dump.c hamlet_world.c hamlet_view.c $defs_c hamlet_dump.c hamlet_sha256.c -lm
+if $hcc -I. -o "$dir/frame_dump" test/frame_dump.c hamlet_world.c $roll_c hamlet_view.c $defs_c hamlet_dump.c hamlet_sha256.c -lm
 then
     fd_ok=1
     mkdir -p "$dir/fdapi"
@@ -2784,7 +2788,7 @@ fi
 # test/dump_cli.c stops a view's world and hands the view to the CLI's
 # own tail. The frames are written all the same, the title alone, and
 # the exit is 1 with the reason, as --time does it.
-if $hcc -I. -o "$dir/dump_cli" test/dump_cli.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
+if $hcc -I. -o "$dir/dump_cli" test/dump_cli.c hamlet_world.c $roll_c hamlet_view.c $defs_c $dump_c $dump_l
 then
     "$dir/world_error" titleppm "$dir/fdtitle.ppm" < /dev/null > /dev/null 2>&1
     HAMLET_DEFS="$HAMLET_DEFS" "$dir/dump_cli" stopped "$dir/fdstop" \
@@ -2862,7 +2866,7 @@ fi
 # its own tuned length (R01-1, as view-defs-retry has it on the
 # defaults). An open, a tune and two boundaries are four attempts.
 tune_modes="table same effect refuse view"
-if $hcc -I. -o "$dir/tuning" test/tuning.c hamlet_world.c hamlet_view.c $defs_c
+if $hcc -I. -o "$dir/tuning" test/tuning.c hamlet_world.c $roll_c hamlet_view.c $defs_c
 then
     for m in $tune_modes; do
         if HAMLET_DEFS="$HAMLET_DEFS" "$dir/tuning" "$m" \
@@ -2896,7 +2900,7 @@ fi
 # first step it then tried: a wall, the door cross, another creature,
 # the edge; nothing, for a step that was taken; and nothing at all for
 # the player's creature.
-if $hcc -I. -o "$dir/last_act" test/last_act.c hamlet_world.c $defs_c &&
+if $hcc -I. -o "$dir/last_act" test/last_act.c hamlet_world.c $roll_c $defs_c &&
     HAMLET_DEFS="$HAMLET_DEFS" "$dir/last_act" > "$dir/last.out" 2> "$dir/last.err" &&
     [ ! -s "$dir/last.out" ]
 then
@@ -2927,7 +2931,7 @@ fi
 #   stopped     a world that stops ends its cycle as an error
 #   rows        a rows file read back by its column names
 bu_modes="lead percentile stuck osc monitor conserve ends collect world stopped rows"
-if $hcc -I. -o "$dir/batch_unit" test/batch_unit.c hamlet_world.c hamlet_view.c $defs_c
+if $hcc -I. -o "$dir/batch_unit" test/batch_unit.c hamlet_world.c $roll_c hamlet_view.c $defs_c
 then
     mkdir -p "$dir/burows"
     for m in $bu_modes; do
@@ -3449,6 +3453,273 @@ if [ "$hok" -eq 1 ]; then
     pass batch-help
 else
     fail batch-help "--help is not the usage and the flags, or stdin was read"
+fi
+
+# Request 06: the world's dice are hamlet_roll, a pure function of a
+# draw's name, (seed, tick, who, why), and of n. test/roll.c holds the
+# function by itself, a law a mode:
+#   known   answers pinned before the C was written
+#   dist    criterion 5: the outcomes of n = 7 come up evenly as each
+#           argument counts up; n = 1; a large n
+#   pairs   a roll says nothing of the next tick's or the next id's
+#   bits    every bit of every argument counts; who is not why
+#   scale   n is not part of the name
+#   keys    scene and tile keys: distinct in their range, laid out and
+#           wrapping as hamlet_roll.h says
+roll_modes="known dist pairs bits scale keys"
+roll_built=0
+if [ -n "$roll_c" ] && $hcc -I. -o "$dir/roll" test/roll.c $roll_c
+then
+    roll_built=1
+    for m in $roll_modes; do
+        if "$dir/roll" "$m" > "$dir/roll.out" 2> "$dir/roll.err" &&
+            [ ! -s "$dir/roll.out" ]
+        then
+            pass "roll-$m"
+        else
+            fail "roll-$m" "harness exit $?"
+            sed -n '1,4p' "$dir/roll.err"
+        fi
+    done
+else
+    for m in $roll_modes; do
+        fail "roll-$m" "harness did not compile"
+    done
+fi
+
+# The model. hamlet_roll is worked out here once more, in another
+# language, from the words of hamlet_roll.h alone, for the names of
+# the known answers and 40,000 others: whole 64-bit words, small
+# numbers, and the names a world draws with over its whole life (any
+# seed, ticks to ten million, ids and keys, the six purposes). So are
+# 3,000 scene keys and tile keys, in the range, at its edges and past
+# them. The model's own mixer is first held to SplitMix64's published
+# outputs, so that the two do not simply agree on a mistake.
+cat > "$dir/roll_model.py" <<'PY'
+import sys
+M = (1 << 64) - 1
+
+def mix(z):
+    z = ((z ^ (z >> 30)) * 0xbf58476d1ce4e5b9) & M
+    z = ((z ^ (z >> 27)) * 0x94d049bb133111eb) & M
+    return z ^ (z >> 31)
+
+# SplitMix64 from state 0, its first three outputs (Vigna's
+# splitmix64.c): the state steps by the start constant, and mix is
+# what it puts out.
+x, outs = 0, []
+for _ in range(3):
+    x = (x + 0x9e3779b97f4a7c15) & M
+    outs.append(mix(x))
+if outs != [0xe220a8397b1dcdaf, 0x6e789e6aa1b965f4, 0x06c45d188009454f]:
+    sys.exit("the model's mixer is not SplitMix64's")
+
+def roll(seed, tick, who, why, n):
+    h = 0x9e3779b97f4a7c15
+    for word in (seed, tick & M, who, why):
+        h = mix(h ^ word)
+    return ((h >> 32) * n) >> 32
+
+# A key: 11 bits of sx, 11 of sy, and 10 for the part, which is 0 for
+# the scene and 1 + index for a tile; each simply cut to its bits.
+def key(sx, sy, part):
+    return ((sx & 0x7ff) << 21) | ((sy & 0x7ff) << 10) | (part & 0x3ff)
+
+lines = keys = bad = 0
+for line in open(sys.argv[1]):
+    f = line.rstrip("\n").split("\t")
+    if f[0] == "scene":
+        keys += 1
+        want = key(int(f[1]), int(f[2]), 0)
+    elif f[0] == "tile":
+        keys += 1
+        want = key(int(f[1]), int(f[2]), 1 + int(f[3]))
+    else:
+        seed, tick, who, why, n = (int(v) for v in f[:5])
+        lines += 1
+        if not (len(f) == 6 and 0 <= seed < 2**32 and -2**63 <= tick < 2**63 and
+                0 <= who < 2**32 and 0 <= why < 2**32 and 0 <= n < 2**32):
+            sys.exit("line %d is not a name and an n" % lines)
+        want = roll(seed, tick, who, why, n)
+    if want != int(f[-1]):
+        bad += 1
+        if bad <= 4:
+            sys.stderr.write("%s: the model says %d\n" % (line.rstrip("\n"), want))
+sys.exit(1 if bad or lines < 40000 or keys < 6000 else 0)
+PY
+: > "$dir/roll_model.err"
+if [ "$roll_built" -eq 1 ] && "$dir/roll" table > "$dir/roll.table" 2> /dev/null &&
+    python3 "$dir/roll_model.py" "$dir/roll.table" 2> "$dir/roll_model.err"
+then
+    pass roll-model
+else
+    fail roll-model "hamlet_roll is not what its header says, by the model"
+    sed -n '1,4p' "$dir/roll_model.err"
+fi
+
+# test/roll_world.c links the world to a hamlet_roll that writes each
+# draw down before it asks the real one, and holds the world's draws
+# from outside:
+#   recompute  criterion 4: every logged spawn of seeds 1..20 over
+#              2,000 ticks worked out again from the roll alone (gate,
+#              faction, and the pick among the tiles then free); an
+#              open gate with no spawn only on a full village; each
+#              step of a lone wanderer
+#   terrain    the village and the scenes east, north, north-east and
+#              west of it, tile for tile, from the two terrain whys;
+#              they differ; a scene let go and made again is the same
+#   names      no name is drawn twice, but by a scene made again;
+#              every draw is one of six kinds with its rule's n; every
+#              tick draws its gate; a full plate draws no more
+# The harness takes hamlet_roll.c in itself, under another name.
+rw_modes="recompute terrain names"
+rw_built=0
+if [ -n "$roll_c" ] &&
+    $hcc -I. -o "$dir/roll_world" test/roll_world.c hamlet_world.c hamlet_view.c $defs_c
+then
+    rw_built=1
+    for m in $rw_modes; do
+        if HAMLET_DEFS="$HAMLET_DEFS" "$dir/roll_world" "$m" \
+            > "$dir/rw.out" 2> "$dir/rw.err" && [ ! -s "$dir/rw.out" ]
+        then
+            pass "roll-$m"
+        else
+            fail "roll-$m" "harness exit $?"
+            sed -n '1,4p' "$dir/rw.err"
+        fi
+    done
+else
+    for m in $rw_modes; do
+        fail "roll-$m" "harness did not compile"
+    done
+fi
+
+# test/roll_static.c: the world draws through one function of its
+# own, and a roll with no outcomes, which no rule can ask for, stops
+# the world by name.
+: > "$dir/rz.err"
+if [ -n "$roll_c" ] &&
+    $hcc -I. -o "$dir/roll_static" test/roll_static.c $roll_c $defs_c 2> "$dir/rz.err" &&
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/roll_static" > "$dir/rz.out" 2> "$dir/rz.err" &&
+    [ ! -s "$dir/rz.out" ]
+then
+    pass roll-zero
+else
+    fail roll-zero "a roll with no outcomes did not stop the world"
+    sed -n '1,4p' "$dir/rz.err"
+fi
+
+# Criterion 3, independence. hamlet_world.c has one more draw in its
+# wander path, thrown away, behind HAMLET_ROLL_TEST_EXTRA, which no
+# build defines but this one. A world built with it makes those draws
+# (the names law, linked to it, sees them and objects to their
+# purpose), and its dumps for seeds 1..20 at 2,000 ticks are the plain
+# world's, byte for byte: a draw moves no other draw. (With the old
+# streams one more draw moved every later one.)
+iok=1
+idiff=0
+if $hcc -DHAMLET_ROLL_TEST_EXTRA -I. -o "$dir/hamlet_extra" \
+        $(sed -n 's/^SRC = //p' Makefile) -lm 2> "$dir/extra.err"
+then
+    for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        "$BIN" --seed "$s" --ticks 2000 < /dev/null > "$dir/ind.plain" 2> /dev/null
+        "$dir/hamlet_extra" --seed "$s" --ticks 2000 < /dev/null \
+            > "$dir/ind.extra" 2> /dev/null
+        [ -s "$dir/ind.plain" ] && cmp -s "$dir/ind.plain" "$dir/ind.extra" ||
+            idiff=$((idiff + 1))
+    done
+    [ "$idiff" -eq 0 ] || iok=0
+else
+    iok=0
+    idiff="none could be made"
+fi
+# The extra draw is really made, or the law above would hold of a
+# build that drew nothing more.
+imade=no
+if [ "$rw_built" -eq 1 ] &&
+    $hcc -DHAMLET_ROLL_TEST_EXTRA -I. -o "$dir/roll_world_extra" \
+        test/roll_world.c hamlet_world.c hamlet_view.c $defs_c 2>> "$dir/extra.err"
+then
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/roll_world_extra" names \
+        > /dev/null 2> "$dir/extra.names"
+    [ $? -eq 8 ] && imade=yes
+fi
+[ "$imade" = yes ] || iok=0
+if [ "$iok" -eq 1 ]; then
+    pass roll-independence
+else
+    fail roll-independence "one more draw moved the others: of 20 dumps, $idiff differ (the extra draw seen by the names law: $imade)"
+    sed -n '1,4p' "$dir/extra.err"
+fi
+
+# The plate must fit the key: hamlet_world.c will not compile with
+# more tiles than a key can name. With a copy of the header that says
+# 33 by 31 (1,023 tiles, the most) it compiles; with 32 by 32, one
+# tile more, it stops at the guard, by name.
+plate() {
+    rm -rf "$dir/plate"
+    mkdir -p "$dir/plate" &&
+        cp hamlet_world.c hamlet_roll.h hamlet_defs.h "$dir/plate/" 2> /dev/null &&
+        sed "s/HAMLET_W = 11,/HAMLET_W = $1,/; s/HAMLET_H = 11,/HAMLET_H = $2,/" \
+            hamlet_world.h > "$dir/plate/hamlet_world.h" &&
+        grep -q "HAMLET_W = $1," "$dir/plate/hamlet_world.h" &&
+        grep -q "HAMLET_H = $2," "$dir/plate/hamlet_world.h" || return 2
+    cc -std=c99 -D_POSIX_C_SOURCE=200809L -c -I"$dir/plate" -o "$dir/plate/w.o" \
+        "$dir/plate/hamlet_world.c" 2> "$dir/plate.err"
+}
+plate 33 31
+p1=$?
+plate 32 32
+p2=$?
+if [ "$p1" -eq 0 ] && [ "$p2" -ne 0 ] && [ "$p2" -ne 2 ] &&
+    grep -q 'plate_fits_the_tile_key' "$dir/plate.err"
+then
+    pass roll-plate
+else
+    fail roll-plate "a plate too large for the tile key compiles, or the largest that fits does not"
+fi
+rm -rf "$dir/plate"
+
+# Criterion 2, and design 5: the world has no generator left, and a
+# scene no state of one. Nor is there anywhere else to keep one: a
+# counter that outlived a call would be a generator by another name,
+# however late it began to tell. So every object that outlives a call
+# in hamlet_roll.c is a constant, and in hamlet_world.c a constant or
+# one of three it has long had (its count of refusals, and two table
+# lookups kept from init); and neither file shares data under a name
+# of its own. The seeds of the display's cycles are not the world's
+# draws and did not change (a non-goal): cycle 2 of base seed 1 and
+# cycle 3 of base seed 7 have the seeds they always had.
+# The one counter the world does keep, its refusals, is touched on
+# the seven lines it always was: no rule reads it.
+#   keeps FILE   the names of FILE's static objects that are not const
+#   shares FILE  how many data symbols FILE's object gives other files
+keeps() {
+    grep -E '^[[:space:]]*static[[:space:]]' "$1" |
+        grep -v -E '^static [^=;]*\(' | grep -v -E '^[[:space:]]*static const ' |
+        sed -e 's/[[:space:]]*\/\*.*//' -e 's/[[:space:]]*=.*//' -e 's/;$//' \
+            -e 's/.*[ *]//' | sort | tr '\n' ' '
+}
+shares() {
+    cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -c -o "$dir/state.o" "$1" 2> /dev/null &&
+        nm "$dir/state.o" | awk 'NF == 3 && $2 ~ /^[BDCGSR]$/ { n++ } END { print n + 0 }'
+}
+if [ -s hamlet_world.c ] && ! grep -q 'splitmix32' hamlet_world.c &&
+    ! grep -q -w 'rng' hamlet_world.c hamlet_world.h &&
+    [ -s hamlet_roll.c ] && [ -z "$(keeps hamlet_roll.c)" ] &&
+    [ -s hamlet_view.c ] && [ -z "$(keeps hamlet_view.c)" ] &&
+    [ "$(keeps hamlet_world.c)" = "g_glyph_brush g_kind_folk g_refused " ] &&
+    [ "$(grep -c 'g_refused' hamlet_world.c)" = 7 ] &&
+    [ "$(shares hamlet_roll.c)" = 0 ] && [ "$(shares hamlet_world.c)" = 0 ] &&
+    [ "$(shares hamlet_view.c)" = 0 ] &&
+    [ "$("$BIN" --seed 1 --time 150 < /dev/null 2> /dev/null | tr '\n' ' ')" = \
+        "base 1 cycle 2 seed 1614480030 tick 0 time 150.000 " ] &&
+    [ "$("$BIN" --seed 7 --time 300 < /dev/null 2> /dev/null | tr '\n' ' ')" = \
+        "base 7 cycle 3 seed 1285674393 tick 0 time 300.000 " ]
+then
+    pass roll-no-stream
+else
+    fail roll-no-stream "the world still has a generator, or somewhere to keep one"
 fi
 
 echo "== $p pass, $f fail"
