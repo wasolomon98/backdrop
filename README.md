@@ -134,7 +134,7 @@ and the next cycle starts as usual. `--time` and `--ppm` still write
 the frame and the meta, then exit 1 with the same
 `world stopped: <reason>` line. `--time`, `--ppm` and `--cycle-stats`
 also exit 1, saying `failed to load defs`, when the tables do not
-load. In the display view (vigil), a failed
+load; then no PPM is written. In the display view (vigil), a failed
 load is retried, and so logged, at most once per 600-tick cycle on
 the display clock, not on every frame.
 

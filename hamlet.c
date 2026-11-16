@@ -109,13 +109,16 @@ static int batch(hamlet_world *w, long long ticks, FILE *in)
  * path is given, print the frame meta. Returns the exit code: 1 if
  * the PPM could not be written, defs failed to load, or the world
  * stopped on an error (the reason goes to stderr), else 0. A frame
- * of the title alone is still a failure to report. */
+ * of the title alone is still a failure to report. When defs failed
+ * to load, no PPM is written. */
 static int display(hamlet_view *v, double tsec, const char *ppm_path)
 {
     const char *why;
 
     hamlet_view_seek_time(v, tsec);
-    if (ppm_path != NULL) {
+    /* No PPM when the tables did not load: a title-only file would
+     * look like a frame (R01-3). A stopped world still writes it. */
+    if (ppm_path != NULL && v->ready) {
         if (hamlet_view_write_ppm(v, ppm_path, 0.0, 0.0) != 0) {
             fprintf(stderr, "%s: write %s failed\n", prog, ppm_path);
             return 1;

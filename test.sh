@@ -1207,12 +1207,9 @@ map' 11 && [ "$at" = "0 5 1 0" ]
     done
 
     # --time/--ppm on a stopped world: the PPM is still written (the
-    # same bytes as the title-only frame of a world that never
-    # loaded), the frame meta still prints, the reason goes to stderr,
-    # and the exit is 1.
-    mkdir -p "$dir/nodefs"
-    HAMLET_DEFS="$dir/nodefs" "$BIN" --seed 1 --time 0 \
-        --ppm "$dir/title.ppm" > /dev/null 2>&1
+    # same bytes as the title-only frame of no view at all), the frame
+    # meta still prints, the reason goes to stderr, and the exit is 1.
+    "$dir/world_error" titleppm "$dir/title.ppm" < /dev/null > /dev/null 2>&1
     "$dir/world_error" show "$dir/stopped.ppm" < /dev/null \
         > "$dir/ve.out" 2> "$dir/ve.err"
     rc=$?
@@ -1270,6 +1267,19 @@ then
 else
     fail time-defs-fail "rc=$rc, want exit 1, 'failed to load defs' and the meta"
     sed -n '1,4p' "$dir/nd.err"
+fi
+# R01-3: with no tables, --ppm writes nothing (a title-only file would
+# pass for a frame).
+rm -f "$dir/nd.ppm"
+HAMLET_DEFS="$dir/nodefs" "$BIN" --seed 1 --time 5 --ppm "$dir/nd.ppm" \
+    > /dev/null 2> "$dir/nd.err"
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$dir/nd.ppm" ] &&
+    grep -q '^hamlet: failed to load defs$' "$dir/nd.err"
+then
+    pass ppm-defs-fail
+else
+    fail ppm-defs-fail "rc=$rc, want exit 1, 'failed to load defs' and no PPM"
 fi
 HAMLET_DEFS="$dir/nodefs" timeout 5 "$BIN" --seed 1 --cycle-stats \
     > "$dir/ns.out" 2> "$dir/ns.err"

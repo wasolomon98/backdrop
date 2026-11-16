@@ -415,6 +415,15 @@ static int mode_nodefs(const char *good)
     return 0;
 }
 
+/* The title-only frame of no view at all, as a PPM. */
+static int mode_notitle(const char *ppm_path)
+{
+    if (ppm_path == NULL ||
+        hamlet_view_write_ppm(NULL, ppm_path, 0.0, 0.0) != 0)
+        return fail(SETUP_FAILED, "could not write the title-only PPM");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -437,6 +446,8 @@ int main(int argc, char **argv)
         return mode_show(argc > 2 ? argv[2] : NULL);
     if (strcmp(mode, "nodefs") == 0)
         return mode_nodefs(argc > 2 ? argv[2] : NULL);
+    if (strcmp(mode, "titleppm") == 0)
+        return mode_notitle(argc > 2 ? argv[2] : NULL);
     return fail(BAD_MODE, "usage: world_error actors|slot|sticky|view|"
-                "blank|title|reroll|show [PPM]|nodefs DEFS");
+                "blank|title|reroll|show [PPM]|nodefs DEFS|titleppm PPM");
 }
