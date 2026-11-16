@@ -1,6 +1,7 @@
 /*
  * hamlet_world.c -- the seeded village sim (working name).
- * Provides: init, tick, command dispatch, and the text dump.
+ * Provides: init, tick, command dispatch, the event log, and the
+ * text dump.
  * Assumptions: ISO C99 and libc only; tiles are integer cells;
  * the same seed and the same commands yield byte-identical dumps.
  */
@@ -9,7 +10,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,32 +113,125 @@ static uint32_t scene_seed(uint32_t world_seed, int sx, int sy)
     return splitmix32(&s);
 }
 
+/* The word each verb's raw line starts with, and the fields that
+ * follow it. */
+enum {
+    RAW_SUBJ = 0,               /* verb subj */
+    RAW_PAIR,                   /* verb subj obj */
+    RAW_SPAWN,                  /* verb subj faction x y */
+    RAW_SCENE                   /* verb sx sy */
+};
+
+static const struct {
+    const char *name;
+    int shape;
+} VERBS[HAMLET_NVERB] = {
+    [HAMLET_VERB_SPAWN] = { "spawn", RAW_SPAWN },
+    [HAMLET_VERB_CREATE] = { "create", RAW_SUBJ },
+    [HAMLET_VERB_FIGHT] = { "fight", RAW_PAIR },
+    [HAMLET_VERB_DIE] = { "die", RAW_SUBJ },
+    [HAMLET_VERB_GROW] = { "grow", RAW_SUBJ },
+    [HAMLET_VERB_EVICT] = { "evict", RAW_SCENE },
+    [HAMLET_VERB_EAT] = { "eat", RAW_SUBJ },
+    [HAMLET_VERB_SLEEP] = { "sleep", RAW_SUBJ },
+    [HAMLET_VERB_FLEE] = { "flee", RAW_SUBJ }
+};
+
 /* A line over the cap keeps its head and ends in LOG_CUT, so the event
- * still shows and the world goes on. No format in this file comes
- * near the cap. */
+ * still shows and the world goes on. No event comes near the cap of a
+ * ring slot. */
 #define LOG_CUT "..."
 
-static void add_log(world *w, const char *fmt, ...)
+/* The raw line of an event: the words and numbers the string log
+ * printed, made from the record. cap must hold LOG_CUT. */
+static void render_raw(char *buf, size_t cap, const hamlet_log_event *e)
 {
-    va_list ap;
-    char buf[LOG_LEN];
+    const char *name = VERBS[e->verb].name;
     int n;
 
-    va_start(ap, fmt);
-    n = vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    if (n < 0) {
-        memcpy(buf, LOG_CUT, sizeof LOG_CUT);
-        n = (int)sizeof LOG_CUT - 1;
-    } else if ((size_t)n >= sizeof buf) {
-        n = (int)sizeof buf - 1;
-        memcpy(buf + n - (sizeof LOG_CUT - 1), LOG_CUT, sizeof LOG_CUT);
+    switch (VERBS[e->verb].shape) {
+    case RAW_SPAWN:
+        n = snprintf(buf, cap, "%s %d %d %d %d",
+                     name, e->subj, e->subj_faction, e->x, e->y);
+        break;
+    case RAW_PAIR:
+        n = snprintf(buf, cap, "%s %d %d", name, e->subj, e->obj);
+        break;
+    case RAW_SCENE:
+        n = snprintf(buf, cap, "%s %d %d", name, e->sx, e->sy);
+        break;
+    default:
+        n = snprintf(buf, cap, "%s %d", name, e->subj);
+        break;
     }
-    memcpy(w->logv[w->log_head], buf, (size_t)n + 1);
+    if (n < 0)
+        memcpy(buf, LOG_CUT, sizeof LOG_CUT);
+    else if ((size_t)n >= cap)
+        memcpy(buf + cap - sizeof LOG_CUT, LOG_CUT, sizeof LOG_CUT);
+}
+
+/* The next ring slot, counted in. It is zeroed first, so nothing of
+ * the event it held before is left, then stamped with the verb, the
+ * tick and the seq; every other field is marked as having nothing to
+ * say. */
+static hamlet_log_event *next_log(world *w, int verb)
+{
+    hamlet_log_event *e = &w->logv[w->log_head];
+
+    memset(e, 0, sizeof *e);
+    e->tick = w->tick;
+    e->seq = w->nlog_all;
+    e->verb = verb;
+    e->subj_faction = -1;
+    e->obj_faction = -1;
+    e->subj_kind = -1;
+    e->obj_kind = -1;
+    e->x = -1;
+    e->y = -1;
     w->log_head = (w->log_head + 1) % MAX_LOG;
     if (w->nlog < MAX_LOG)
         w->nlog++;
     w->nlog_all++;
+    return e;
+}
+
+/* Log what an actor did, as it stands now: who it is and where. obj
+ * is the actor it did it to, or NULL. */
+static void add_log(world *w, int verb, const actor *subj, const actor *obj)
+{
+    hamlet_log_event *e = next_log(w, verb);
+
+    e->subj = subj->id;
+    e->subj_faction = subj->faction;
+    e->subj_kind = subj->kind;
+    e->sx = subj->sx;
+    e->sy = subj->sy;
+    e->x = subj->x;
+    e->y = subj->y;
+    if (obj != NULL) {
+        e->obj = obj->id;
+        e->obj_faction = obj->faction;
+        e->obj_kind = obj->kind;
+    }
+    render_raw(e->raw, sizeof e->raw, e);
+}
+
+/* Log what happened to a scene: no subject and no tile. */
+static void add_log_scene(world *w, int verb, int sx, int sy)
+{
+    hamlet_log_event *e = next_log(w, verb);
+
+    e->sx = sx;
+    e->sy = sy;
+    render_raw(e->raw, sizeof e->raw, e);
+}
+
+/* Ring entry i, oldest first; NULL outside 0..nlog-1. */
+static const hamlet_log_event *log_at(const world *w, int i)
+{
+    if (i < 0 || i >= w->nlog)
+        return NULL;
+    return &w->logv[(w->log_head - w->nlog + i + MAX_LOG) % MAX_LOG];
 }
 
 /* --------------------------------------------------------------------------- */
@@ -549,7 +642,8 @@ static void evict_lru(world *w)
         set_error(w, HAMLET_ERR_EVICT);
         return;
     }
-    add_log(w, "evict %d %d", w->scenes[best].sx, w->scenes[best].sy);
+    add_log_scene(w, HAMLET_VERB_EVICT,
+                  w->scenes[best].sx, w->scenes[best].sy);
     evict_actors(w, w->scenes[best].sx, w->scenes[best].sy);
     w->scenes[best].used = 0;
 }
@@ -932,7 +1026,7 @@ static void ai_move(world *w, actor *a)
 
     if (act == ACT_FLEE && e != NULL) {
         step_away(w, a, e);
-        add_log(w, "flee %d", a->id);
+        add_log(w, HAMLET_VERB_FLEE, a, NULL);
         return;
     }
     if (act == ACT_EAT) {
@@ -940,21 +1034,21 @@ static void ai_move(world *w, actor *a)
             a->x == fx && a->y == fy) {
             a->need[HAMLET_NEED_HUNGER] =
                 clamp_need(a->need[HAMLET_NEED_HUNGER] - 40);
-            add_log(w, "eat %d", a->id);
+            add_log(w, HAMLET_VERB_EAT, a, NULL);
             return;
         }
         step_toward(w, a, fx, fy);
         if (is_food_glyph(s->tile[a->y][a->x])) {
             a->need[HAMLET_NEED_HUNGER] =
                 clamp_need(a->need[HAMLET_NEED_HUNGER] - 40);
-            add_log(w, "eat %d", a->id);
+            add_log(w, HAMLET_VERB_EAT, a, NULL);
         }
         return;
     }
     if (act == ACT_SLEEP) {
         a->need[HAMLET_NEED_REST] =
             clamp_need(a->need[HAMLET_NEED_REST] - 30);
-        add_log(w, "sleep %d", a->id);
+        add_log(w, HAMLET_VERB_SLEEP, a, NULL);
         return;
     }
     if (act == ACT_FIGHT && e != NULL) {
@@ -995,7 +1089,7 @@ static void grow_scene(world *w, int sx, int sy)
         new_str = STR_START + a->age / GROW_EVERY;
         if (new_str != a->str) {
             a->str = new_str;
-            add_log(w, "grow %d", a->id);
+            add_log(w, HAMLET_VERB_GROW, a, NULL);
         }
     }
 }
@@ -1019,7 +1113,7 @@ static void fight_scene(world *w, int sx, int sy)
                 continue;
             dmg[i] += b->str;
             dmg[j] += a->str;
-            add_log(w, "fight %d %d", a->id, b->id);
+            add_log(w, HAMLET_VERB_FIGHT, a, b);
         }
     }
     for (i = 0; i < n; i++) {
@@ -1028,7 +1122,7 @@ static void fight_scene(world *w, int sx, int sy)
             continue;
         a->hp -= dmg[i];
         if (a->hp <= 0) {
-            add_log(w, "die %d", a->id);
+            add_log(w, HAMLET_VERB_DIE, a, NULL);
             if (w->player == a->id)
                 w->player = 0;
             a->alive = 0;
@@ -1086,7 +1180,7 @@ static void spawn_scene(world *w, scene *s)
                 return;
             if (place_actor(w, a, faction, s->sx, s->sy, x, y) != 0)
                 return;
-            add_log(w, "spawn %d %d %d %d", a->id, faction, x, y);
+            add_log(w, HAMLET_VERB_SPAWN, a, NULL);
             return;
         }
     }
@@ -1175,7 +1269,7 @@ static void cmd_create(world *w)
         return;
     a->traits |= HAMLET_TRAIT_AWAKE;
     w->player = a->id;
-    add_log(w, "create %d", a->id);
+    add_log(w, HAMLET_VERB_CREATE, a, NULL);
 }
 
 static void cmd_possess(world *w, int id)
@@ -1239,7 +1333,7 @@ static void dump_world(const world *w, FILE *out)
     int i, n, x, y;
     int ids[MAX_ACTORS];
     int xs[MAX_SCENES], ys[MAX_SCENES];
-    int start, code;
+    int code;
     char row[W + 1];
 
     fprintf(out, "seed %d\n", w->seed);
@@ -1304,9 +1398,8 @@ static void dump_world(const world *w, FILE *out)
     if (w->nlog_all > (long long)w->nlog)
         fprintf(out, "log truncated %lld\n",
                 w->nlog_all - (long long)w->nlog);
-    start = (w->log_head - w->nlog + MAX_LOG) % MAX_LOG;
     for (i = 0; i < w->nlog; i++)
-        fprintf(out, "%s\n", w->logv[(start + i) % MAX_LOG]);
+        fprintf(out, "%s\n", log_at(w, i)->raw);
 }
 
 /* Padding and command separators are space and tab only. CR is a
@@ -1525,12 +1618,31 @@ int hamlet_log_len(const hamlet_world *w)
 
 const char *hamlet_log_entry(const hamlet_world *w, int i)
 {
-    int start;
+    const hamlet_log_event *e = log_at(w, i);
 
-    if (i < 0 || i >= w->nlog)
-        return NULL;
-    start = (w->log_head - w->nlog + MAX_LOG) % MAX_LOG;
-    return w->logv[(start + i) % MAX_LOG];
+    return e != NULL ? e->raw : NULL;
+}
+
+int hamlet_log_event_at(const hamlet_world *w, int i, hamlet_log_event *out)
+{
+    const hamlet_log_event *e = log_at(w, i);
+
+    if (e == NULL || out == NULL)
+        return -1;
+    *out = *e;
+    return 0;
+}
+
+long long hamlet_log_seq_first(const hamlet_world *w)
+{
+    return w->nlog_all - (long long)w->nlog;
+}
+
+const char *hamlet_log_verb_name(int verb)
+{
+    if (verb < 0 || verb >= HAMLET_NVERB)
+        return "?";
+    return VERBS[verb].name;
 }
 
 void hamlet_world_space_village(hamlet_world *w)

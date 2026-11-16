@@ -2,8 +2,9 @@
  * hamlet_world.h -- seeded village sim used by the batch CLI and the
  * vigil hamlet scene. Working name.
  *
- * Provides: the world types, init/tick/dump, command dispatch, and
- * a few read accessors for the display path. ISO C99 and libc only.
+ * Provides: the world types, init/tick/dump, command dispatch, the
+ * event log and its records, and a few read accessors for the display
+ * path. ISO C99 and libc only.
  */
 #ifndef HAMLET_WORLD_H
 #define HAMLET_WORLD_H
@@ -42,6 +43,21 @@ enum {
     HAMLET_ERR_INIT             /* world not initialised */
 };
 
+/* What a log event did. The numbers are append-only: readers and
+ * saved logs keep them. */
+enum {
+    HAMLET_VERB_SPAWN = 0,
+    HAMLET_VERB_CREATE,
+    HAMLET_VERB_FIGHT,
+    HAMLET_VERB_DIE,
+    HAMLET_VERB_GROW,
+    HAMLET_VERB_EVICT,
+    HAMLET_VERB_EAT,
+    HAMLET_VERB_SLEEP,
+    HAMLET_VERB_FLEE,
+    HAMLET_NVERB
+};
+
 typedef struct {
     int id;
     int faction;
@@ -71,6 +87,33 @@ typedef struct {
     char tile[HAMLET_H][HAMLET_W];
 } hamlet_scene;
 
+/* One log event: who did what, where and when, beside the text line
+ * the log has always held. It is filled in when the event happens and
+ * never changed. A field with nothing to say holds the "none" value
+ * given below; a scene coordinate has no such value (scene -1 exists),
+ * so sx and sy are always set.
+ *
+ * tick and seq count from the last hamlet_world_init. An event of a
+ * tick carries that tick's number; one a command makes between ticks
+ * (create, and the evict a step can cause) carries the number of the
+ * tick already completed. */
+typedef struct {
+    long long tick;             /* world tick when it was logged */
+    long long seq;              /* events logged before it; first is 0 */
+    int verb;                   /* HAMLET_VERB_ */
+    int subj;                   /* actor id; 0 = none (evict) */
+    int obj;                    /* actor id; 0 = none (all but fight) */
+    int subj_faction;           /* at the time; -1 = none */
+    int obj_faction;
+    int subj_kind;              /* defs kind id at the time; -1 = none */
+    int obj_kind;
+    int sx;                     /* scene: the subject's, or the one evicted */
+    int sy;
+    int x;                      /* tile: the subject's; -1 -1 = none (evict) */
+    int y;
+    char raw[HAMLET_LOG_LEN];   /* the text line, as hamlet_log_entry */
+} hamlet_log_event;
+
 typedef struct {
     int seed;
     long long tick;
@@ -85,7 +128,7 @@ typedef struct {
     int err;                    /* first broken invariant; 0 = none */
     hamlet_scene scenes[HAMLET_MAX_SCENES];
     hamlet_actor actors[HAMLET_MAX_ACTORS];
-    char logv[HAMLET_MAX_LOG][HAMLET_LOG_LEN];
+    hamlet_log_event logv[HAMLET_MAX_LOG];
 } hamlet_world;
 
 int hamlet_eq(const char *a, const char *b);
@@ -117,8 +160,42 @@ int hamlet_village_alive(const hamlet_world *w);
 const hamlet_scene *hamlet_find_scene(const hamlet_world *w, int sx, int sy);
 const hamlet_actor *hamlet_actor_at(const hamlet_world *w,
                                    int sx, int sy, int x, int y);
+
+/* The log is a ring of the newest HAMLET_MAX_LOG events. Entry 0 is
+ * the oldest still held, entry hamlet_log_len - 1 the newest. */
 int hamlet_log_len(const hamlet_world *w);
+/* The text line of entry i, borrowed from the world until the event
+ * is dropped; NULL outside the ring. */
 const char *hamlet_log_entry(const hamlet_world *w, int i);
+/* Copy entry i into *out. 0; or -1, with *out untouched, if i is
+ * outside the ring or out is NULL. Reading never stops the world. */
+int hamlet_log_event_at(const hamlet_world *w, int i, hamlet_log_event *out);
+/* The seq of entry 0. For an empty ring it is the seq the next event
+ * will get, so first + len is always the number of events so far.
+ *
+ * To take every event once, keep the seq you expect next (0 to begin
+ * with) and, as often as you like:
+ *     first = hamlet_log_seq_first(w);  len = hamlet_log_len(w);
+ *     if (first + len < next)  next = 0;       the world began again
+ *     if (first > next)        next = first;   first - next were dropped
+ *     read entries next - first .. len - 1;  next = first + len;
+ * hamlet_world_init starts tick and seq at 0 again, and what the old
+ * world logged after the reader's last look is gone with it. The
+ * first test above sees a new world only until it has logged as many
+ * events as the reader had taken, so a reader that knows of a new
+ * world sets next = 0 itself.
+ *
+ * A hamlet_view (hamlet_view.h) starts a new world at every cycle,
+ * inside the seek that runs the old cycle's last tick, and again from
+ * its first cycle when it is sought backwards. A reader that follows
+ * one (the world is v->w) sets next = 0 when v->cycle changes and
+ * after any backward seek. It can never read the events of a cycle's
+ * last tick, and it loses nothing else only if it looks after every
+ * tick. A reader that needs whole cycles drives the world itself. */
+long long hamlet_log_seq_first(const hamlet_world *w);
+/* The word a verb's text line starts with, or "?" for a number that
+ * is not a verb. */
+const char *hamlet_log_verb_name(int verb);
 
 /* Display-only: move the two lowest-id villagers onto a farthest
  * pair of floor tiles so they do not clash in the first ticks. */
