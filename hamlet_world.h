@@ -144,6 +144,9 @@ int hamlet_refused(void);
 int hamlet_world_init(hamlet_world *w, int seed);
 void hamlet_world_tick(hamlet_world *w);
 void hamlet_world_dump(const hamlet_world *w, FILE *out);
+/* Run one command line, as the batch CLI reads them: 1 to keep
+ * reading, 0 on `quit`. A refused line is still 1; hamlet_refused
+ * tells. line is edited in place. */
 int hamlet_world_command(hamlet_world *w, char *line);
 
 /* 0 while the world is sound. Otherwise a HAMLET_ERR_ code: the first
