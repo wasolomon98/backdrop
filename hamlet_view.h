@@ -5,8 +5,9 @@
  * Provides: a clocked view over hamlet_world that rerolls the village
  * every HAMLET_CYCLE_TICKS (or when it is empty), and draws a 1920x1080
  * Graphite frame. Chrome (title, cycle, seed, tick, log) sits outside
- * the Super+Enter write-panel box at (480, 280) 960x520. ISO C99, libc
- * only; the same seed and time yield the same pixels.
+ * the Super+Enter write-panel box at (480, 280) 960x520. ISO C99 plus
+ * POSIX open for the seed file; the same seed and time yield the same
+ * pixels.
  */
 #ifndef HAMLET_VIEW_H
 #define HAMLET_VIEW_H

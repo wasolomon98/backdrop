@@ -1,8 +1,10 @@
 /*
  * hamlet_view.c -- Graphite village frame and cycle reroll (working name).
  * Provides: a deterministic clocked view and a 1920x1080 PPM writer.
- * Assumptions: ISO C99 and libc only; colours are Graphite roles;
+ * Assumptions: ISO C99 and libc; colours are Graphite roles;
  * chrome stays out of the 960x520 write-panel box at (480, 280).
+ * The seed file is opened with POSIX open(O_NONBLOCK) so a FIFO
+ * cannot freeze the display; only a regular file is read.
  */
 
 /* Standard Headers */
@@ -12,6 +14,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* Local Headers */
 #include "hamlet_view.h"
@@ -135,26 +141,38 @@ int hamlet_cycle_seed(int base, int cycle)
     return (int)(splitmix32(&s) & 0x7fffffffu);
 }
 
-/* 0 on a usable seed written to *out, -1 to keep the fallback. */
+/* 0 on a usable seed written to *out, -1 to keep the fallback.
+ * open(O_NONBLOCK) and S_ISREG so a FIFO or directory cannot block. */
 static int read_seed_file(const char *path, int *out)
 {
-    FILE *fp;
-    char buf[128], *end, *nl;
+    int fd, saved;
+    struct stat st;
+    char buf[128], *end, *cut;
     long long v;
+    ssize_t n;
 
     if (!path || !out)
         return -1;
-    fp = fopen(path, "r");
-    if (!fp)
+    fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
         return -1;
-    if (fgets(buf, sizeof buf, fp) == NULL) {
-        fclose(fp);
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        saved = errno;
+        close(fd);
+        errno = saved;
         return -1;
     }
-    fclose(fp);
-    nl = strchr(buf, '\n');
-    if (nl)
-        *nl = '\0';
+    n = read(fd, buf, (size_t)(sizeof buf - 1));
+    saved = errno;
+    close(fd);
+    if (n <= 0) {
+        errno = saved;
+        return -1;
+    }
+    buf[n] = '\0';
+    cut = strpbrk(buf, "\r\n");
+    if (cut)
+        *cut = '\0';
     if (buf[0] == '\0' || buf[0] == '+' || buf[0] == ' ' || buf[0] == '\t')
         return -1;
     errno = 0;

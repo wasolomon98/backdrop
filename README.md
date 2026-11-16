@@ -108,16 +108,21 @@ the cycle number; cycle 1 keeps the base seed) after 600 ticks or when
 no one is left alive, whichever is first.
 
 If `--seed` is omitted, the display path reads `hamlet.seed` in the
-current directory (a single non-negative integer, or ignored if missing
-or bad) at each cycle start, so a running vigil can be re-seeded
-without a rebuild. `--seed N` pins the base and ignores the file.
+current directory (a single non-negative integer) at each cycle start,
+so a running vigil can be re-seeded without a rebuild. Only a regular
+file is read: a FIFO, directory, or other special file is ignored, as
+is a missing or bad file (including a leading `+`). A trailing CR is
+stripped. Missing or ignored files keep the current base (1 at first
+open). `--seed N` pins the base and ignores the file.
 
 The header shows `THE GARDEN`, the cycle, the current seed, and the
 tick; the event log sits in the bottom band, worded for reading
-(`A3 fights B1`, `B2 grows`, `A14 arrives`). Those labels stay outside
-the Super+Enter write-panel box at (480, 280) 960x520. The frame never
-shows a host name, IP, user name, or path. The 25 s still is pinned by
-sha256 in `test/gold/seed1-time25.ppm.sha256`.
+(`A3 fights B1`, `B2 grows`, `A14 arrives`). A reused founder slot
+can show as A2: `faction_of` looks up the live actor by id and falls
+back to faction 0 (letter A) when that id is gone. Those labels stay
+outside the Super+Enter write-panel box at (480, 280) 960x520. The
+frame never shows a host name, IP, user name, or path. The 25 s still
+is pinned by sha256 in `test/gold/seed1-time25.ppm.sha256`.
 
 The still is Graphite (`bg` `#FAFAFA`, crimson accent only on the title)
 with 8-point layout and 4-point detail spacing.
