@@ -94,7 +94,7 @@ else
     pass seed-differs
 fi
 
-# A dump has the expected headers and an 11x11 map of # and glyphs.
+# A dump has the expected headers and a 21x15 map of # and glyphs.
 if [ -s "$dir/a" ] &&
     grep -q '^seed 1$' "$dir/a" &&
     grep -q '^tick 20$' "$dir/a" &&
@@ -108,10 +108,11 @@ then
     maps=$(awk '/^map$/{p=1;next} p&&/^chars$/{exit} p' "$dir/a" | wc -l)
     # wc may pad with spaces
     maps=$(echo "$maps" | tr -d ' ')
-    if [ "$maps" -eq 11 ]; then
+    wid=$(awk '/^map$/{p=1;next} p{print length; exit}' "$dir/a" | tr -d ' ')
+    if [ "$maps" -eq 15 ] && [ "$wid" -eq 21 ]; then
         pass dump-shape
     else
-        fail dump-shape "map rows=$maps want 11"
+        fail dump-shape "map ${wid}x${maps} want 21x15"
     fi
 else
     fail dump-shape "missing headers"
@@ -149,11 +150,11 @@ dies move-without-player  sh -c "echo e | $BIN --seed 1 --ticks 0"
 
 # Live-scene cap: the village at (0,0) stays live and does not count
 # toward the 3-scene cap (default, open to Solomon's ruling).
-# 6+11+11=28 east enters (3,0) with the village still held.
+# 11+21+21=53 east enters (3,0) with the village still held.
 {
     echo create
     i=0
-    while [ "$i" -lt 28 ]; do
+    while [ "$i" -lt 53 ]; do
         echo e
         i=$((i+1))
     done
@@ -171,7 +172,7 @@ fi
 {
     echo create
     i=0
-    while [ "$i" -lt 39 ]; do
+    while [ "$i" -lt 74 ]; do
         echo e
         i=$((i+1))
     done
@@ -202,22 +203,22 @@ fi
 {
     echo create
     i=0
-    while [ "$i" -lt 28 ]; do
+    while [ "$i" -lt 53 ]; do
         echo e
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 12 ]; do
+    while [ "$i" -lt 22 ]; do
         echo w
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 5 ]; do
+    while [ "$i" -lt 10 ]; do
         echo w
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 8 ]; do
         echo s
         i=$((i+1))
     done
@@ -250,37 +251,37 @@ fi
 {
     echo create
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 11 ]; do
         echo e
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 5 ]; do
+    while [ "$i" -lt 10 ]; do
         echo e
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 8 ]; do
         echo s
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 5 ]; do
+    while [ "$i" -lt 7 ]; do
         echo s
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 11 ]; do
         echo w
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 5 ]; do
+    while [ "$i" -lt 10 ]; do
         echo w
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 8 ]; do
         echo s
         i=$((i+1))
     done
@@ -304,7 +305,7 @@ fi
 {
     echo create
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 11 ]; do
         echo e
         i=$((i+1))
     done
@@ -312,7 +313,7 @@ fi
 {
     echo create
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 11 ]; do
         echo e
         i=$((i+1))
     done
@@ -328,24 +329,24 @@ else
 fi
 
 # Terrain of a first visit to (1,0) vs a regenerate after eviction.
-# Path: 6 east into (1,0); 33 more east (3*11) into (4,0) evicts (1,0);
-# 23 west (1+11+11) regenerates (1,0). The village stays live.
+# Path: 11 east into (1,0); 63 more east (3*21) into (4,0) evicts (1,0);
+# 43 west (1+21+21) regenerates (1,0). The village stays live.
 {
     echo create
     i=0
-    while [ "$i" -lt 39 ]; do
+    while [ "$i" -lt 74 ]; do
         echo e
         i=$((i+1))
     done
     i=0
-    while [ "$i" -lt 23 ]; do
+    while [ "$i" -lt 43 ]; do
         echo w
         i=$((i+1))
     done
 } | "$BIN" --seed 1 --ticks 0 > "$dir/regen" 2>/dev/null
 
 terrain() {
-    awk '/^map$/{p=1;next} p&&/^chars$/{exit} p' "$1" | tr '@A-Za-z0-9' '.'
+    awk '/^map$/{p=1;next} p&&/^chars$/{exit} p' "$1" | tr '@%?' '.'
 }
 
 if grep -q '^view 1 0$' "$dir/regen"; then
@@ -364,11 +365,11 @@ else
 fi
 
 # Two different rooms must not share a terrain (the scene seed uses both
-# coordinates). 17 east enters (2,0).
+# coordinates). 32 east enters (2,0).
 {
     echo create
     i=0
-    while [ "$i" -lt 17 ]; do
+    while [ "$i" -lt 32 ]; do
         echo e
         i=$((i+1))
     done
@@ -381,7 +382,7 @@ if grep -q '^view 2 0$' "$dir/east17"; then
         pass rooms-differ
     fi
 else
-    fail rooms-differ "17 east did not reach view 2 0"
+    fail rooms-differ "32 east did not reach view 2 0"
     cat "$dir/east17"
 fi
 
@@ -445,7 +446,7 @@ fi
 
 # NPCs never stand on the door corridors.
 "$BIN" --seed 1 --ticks 200 < /dev/null > "$dir/corr" 2>/dev/null
-if awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && ($6==5 || $7==5){bad=1} END{exit bad?1:0}' "$dir/corr"
+if awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && ($6==10 || $7==7){bad=1} END{exit bad?1:0}' "$dir/corr"
 then
     pass no-corridor
 else
@@ -489,7 +490,7 @@ fi
 {
     echo create
     i=0
-    while [ "$i" -lt 6 ]; do
+    while [ "$i" -lt 11 ]; do
         echo e
         i=$((i+1))
     done
@@ -501,7 +502,7 @@ else
     {
         echo create
         i=0
-        while [ "$i" -lt 6 ]; do
+        while [ "$i" -lt 11 ]; do
             echo e
             i=$((i+1))
         done
@@ -845,8 +846,8 @@ for y in range(h):
             sys.exit('non-graphite at %d,%d %s' % (x, y, pix(x, y)))
 
 # Grid origin is a wall (border). A 124 px shift would land on bg.
-if pix(696, 176) != (0xD0, 0xD0, 0xD4):
-    sys.exit('grid origin %s' % (pix(696, 176),))
+if pix(456, 80) != (0xD0, 0xD0, 0xD4):
+    sys.exit('grid origin %s' % (pix(456, 80),))
 
 # Log body (below the "log" label) must have fg ink.
 fg = (0x20, 0x21, 0x24)
@@ -878,6 +879,21 @@ then
     pass map-kind-glyphs
 else
     fail map-kind-glyphs "want kind glyph @, not faction letters"; printf '%s\n' "$map"
+fi
+
+# Village plate uses the tiles.txt marks (door, grass, path, water,
+# tree, rubble or ruin, brush).
+if printf '%s\n' "$map" | grep -q '/' &&
+   printf '%s\n' "$map" | grep -q ',' &&
+   printf '%s\n' "$map" | grep -q ':' &&
+   printf '%s\n' "$map" | grep -q '[~=]' &&
+   printf '%s\n' "$map" | grep -q '*' &&
+   printf '%s\n' "$map" | grep -q '[x&]' &&
+   printf '%s\n' "$map" | grep -q ';'
+then
+    pass village-tiles
+else
+    fail village-tiles "map missing door/grass/path/water/tree/rubble/brush"; printf '%s\n' "$map"
 fi
 
 # Over 8 display hours, both factions should usually last the cycle
