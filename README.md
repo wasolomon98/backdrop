@@ -132,7 +132,9 @@ on an error (`hamlet_world_error()` says which), the frame shows only
 `THE GARDEN` until that cycle's 600 ticks are up on the display clock,
 and the next cycle starts as usual. `--time` and `--ppm` still write
 the frame and the meta, then exit 1 with the same
-`world stopped: <reason>` line.
+`world stopped: <reason>` line. `--time`, `--ppm` and `--cycle-stats`
+also exit 1, saying `failed to load defs`, when the tables do not
+load.
 
 If `--seed` is omitted, the display path reads `hamlet.seed` in the
 current directory (a single non-negative integer) at each cycle start,

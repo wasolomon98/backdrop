@@ -271,6 +271,8 @@ int hamlet_view_cycle_stats(int seed, long long ticks,
     last = v.cycle;
     while (v.total_ticks < ticks) {
         hamlet_view_seek(&v, v.total_ticks + 1);
+        if (!v.ready)
+            return -1;          /* no world, so no clock to count on */
         life++;
         if (v.cycle != last) {
             n++;

@@ -107,8 +107,9 @@ static int batch(hamlet_world *w, long long ticks, FILE *in)
 
 /* The display run on an open view: seek to tsec, write the PPM if a
  * path is given, print the frame meta. Returns the exit code: 1 if
- * the PPM could not be written or the world stopped on an error (the
- * reason goes to stderr), else 0. */
+ * the PPM could not be written, defs failed to load, or the world
+ * stopped on an error (the reason goes to stderr), else 0. A frame
+ * of the title alone is still a failure to report. */
 static int display(hamlet_view *v, double tsec, const char *ppm_path)
 {
     const char *why;
@@ -125,7 +126,11 @@ static int display(hamlet_view *v, double tsec, const char *ppm_path)
     printf("seed %d\n", v->w.seed);
     printf("tick %lld\n", v->w.tick);
     printf("time %.3f\n", tsec);
-    if (v->ready && hamlet_world_error(&v->w, &why) != 0) {
+    if (!v->ready) {
+        fprintf(stderr, "%s: failed to load defs\n", prog);
+        return 1;
+    }
+    if (hamlet_world_error(&v->w, &why) != 0) {
         fprintf(stderr, "%s: world stopped: %s\n", prog, why);
         return 1;
     }
@@ -224,8 +229,11 @@ int main(int argc, char **argv)
     if (have_stats) {
         if (!have_seed)
             seed = 1;
-        hamlet_view_cycle_stats(seed, HAMLET_STATS_TICKS,
-                                &st_cycles, &st_short, &st_full);
+        if (hamlet_view_cycle_stats(seed, HAMLET_STATS_TICKS,
+                                    &st_cycles, &st_short, &st_full) != 0) {
+            fprintf(stderr, "%s: failed to load defs\n", prog);
+            return 1;
+        }
         printf("cycles %d\n", st_cycles);
         printf("short10 %d\n", st_short);
         printf("full %d\n", st_full);

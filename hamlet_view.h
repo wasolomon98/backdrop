@@ -71,7 +71,8 @@ void hamlet_view_seek(hamlet_view *v, long long total_ticks);
 void hamlet_view_seek_time(hamlet_view *v, double t_sec);
 
 /* Run `ticks` display ticks from a pinned seed and count cycle lengths.
- * short10 is the number of cycles that ended within 10 ticks. */
+ * short10 is the number of cycles that ended within 10 ticks. Returns
+ * 0, or -1 with nothing counted if the tables do not load. */
 int hamlet_view_cycle_stats(int seed, long long ticks,
                             int *cycles, int *short10, int *full);
 void hamlet_view_draw(const hamlet_view *v, uint32_t *px, int w, int h,
