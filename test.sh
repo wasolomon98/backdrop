@@ -58,9 +58,27 @@ if [ ! -f hamlet_defs_embed.h ]; then
     }
 fi
 
-USAGE="usage: hamlet [--seed N] [--ticks N] [--replay] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
-want help-stdout "$USAGE" "$BIN" --help
-want help-h      "$USAGE" "$BIN" -h
+# --help prints one usage line for each form of the command and then
+# says that the forms do not mix; a misuse gets the usage lines alone,
+# on stderr, after its complaint.
+USAGE="usage: hamlet [--seed N] [--ticks N] [--replay] [--events]
+       hamlet [--seed N] [--time SEC] [--ppm PATH]
+       hamlet [--seed N] (--from SEC --to SEC --every SEC | --at SEC[,SEC...])
+              [--frames-out DIR] [--sheet PATH] [--drift X,Y | --drift vigil]
+              [--dim F] [--max-frames N]
+       hamlet [--seed N] --cycle-stats
+       hamlet -h | --help"
+HELP="$USAGE
+The forms do not mix. The first reads commands on stdin (with
+--replay, input frames) and prints the state dump, then the
+table of --events. The second draws one display frame. The
+third dumps display frames at the times named: an index of
+them on stdout, or with --frames-out in DIR beside the frames,
+and a contact sheet with --sheet. The display steps four times
+a second, so times less than 0.25 apart repeat a frame. The
+fourth counts display cycles."
+want help-stdout "$HELP" "$BIN" --help
+want help-h      "$HELP" "$BIN" -h
 
 dies unknown-flag "$BIN" -x
 dies unknown-long "$BIN" --foo
@@ -873,6 +891,11 @@ esac
 mkdir -p "$dir/cyclecwd"
 defs_c=
 [ -f hamlet_defs.c ] && defs_c=hamlet_defs.c
+# Request 04: hamlet.c calls the frame dump, which needs libm. A
+# harness that includes hamlet.c is given both when they are there.
+dump_c=
+dump_l=
+[ -f hamlet_dump.c ] && dump_c="hamlet_dump.c hamlet_sha256.c" && dump_l=-lm
 
 # Combat math: two trapped, willing hostiles trade blows (hp 6,
 # strength 2). Both die on the third clash. The old "they rush and
@@ -1067,10 +1090,11 @@ else
     fail defs-embed "binary exited without defs/ in cwd"
 fi
 
-# N115: every source compiles without a warning under the build's flags.
+# N115: every source the Makefile builds compiles without a warning
+# under the build's flags.
 wok=1
 : > "$dir/warn.err"
-for src in hamlet.c hamlet_world.c hamlet_view.c hamlet_defs.c; do
+for src in $(sed -n 's/^SRC = //p' Makefile); do
     $hcc -Werror -c -o "$dir/warn.o" "$src" 2>> "$dir/warn.err" || wok=0
 done
 if [ "$wok" -eq 1 ] && [ ! -s "$dir/warn.err" ]; then
@@ -1142,7 +1166,7 @@ werr_show() {
     sed -n '1,10p' "$dir/we.out"
 }
 
-if $hcc -I. -o "$dir/world_error" test/world_error.c hamlet_world.c hamlet_view.c $defs_c
+if $hcc -I. -o "$dir/world_error" test/world_error.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
 then
     # The village is regenerated with every actor slot taken. A later
     # look still dumps, and the dump still says why.
@@ -1621,7 +1645,7 @@ fi
 # stopped: the view scene of a world is unloaded after a create. The
 # batch tail prints the dump, then the table all the same, and exits
 # 1 with the reason.
-if $hcc -I. -o "$dir/events_cli" test/events_cli.c hamlet_world.c hamlet_view.c $defs_c
+if $hcc -I. -o "$dir/events_cli" test/events_cli.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
 then
     HAMLET_DEFS="$HAMLET_DEFS" "$dir/events_cli" names > "$dir/en.out" 2> "$dir/en.err"
     rc=$?
@@ -1989,7 +2013,7 @@ fi
 # all the same, and the exit is 1 with the reason. The lines are still
 # read and judged: a bad one is named, ends the replay, and the reason
 # for the stop still comes last.
-if $hcc -I. -o "$dir/replay_cli" test/replay_cli.c hamlet_world.c hamlet_view.c $defs_c
+if $hcc -I. -o "$dir/replay_cli" test/replay_cli.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
 then
     printf 'create;dance\nn\n.\n\ntick 5\n' > "$dir/rs.in"
     printf 'create\nn;;e\ndance\n' > "$dir/rs2.in"
@@ -2018,6 +2042,805 @@ hamlet: world stopped: view scene missing" ] &&
     fi
 else
     fail replay-stopped "harness did not compile"
+fi
+
+# Request 04: the frame dump, and the hash its index is made with.
+# test/sha256.c is hamlet_sha256 alone: FIPS 180-4's examples, and one
+# message taken in pieces of every size (kat); and the digest of a
+# file, which is compared with sha256sum's at 0 to 1,000,000 bytes, at
+# the lengths where the padding changes shape, read whole and in sevens.
+# The harness is built with the compiler's undefined-behaviour checks
+# where it has them, so that a rule of the standard broken with nothing
+# to show for it (a NULL handed to memcpy with nothing to copy) fails
+# the check as well; without them it is built plain.
+shaok=0
+if $hcc -fsanitize=undefined -fno-sanitize-recover=undefined -I. \
+        -o "$dir/sha256" test/sha256.c hamlet_sha256.c 2> /dev/null ||
+    $hcc -I. -o "$dir/sha256" test/sha256.c hamlet_sha256.c
+then
+    shaok=1
+    if "$dir/sha256" kat > "$dir/sha.out" 2> "$dir/sha.err" && [ ! -s "$dir/sha.out" ]
+    then
+        pass sha256-kat
+    else
+        fail sha256-kat "harness exit $?"
+        sed -n '1,4p' "$dir/sha.err"
+    fi
+else
+    fail sha256-kat "harness did not compile"
+fi
+awk 'BEGIN { for (i = 0; i < 1000000; i++) printf "%c", 33 + (i * 7) % 94 }' > "$dir/sha.big"
+for n in 0 3 55 56 63 64 65 119 120 1000000; do
+    : > "$dir/sha.in"
+    [ "$n" -gt 0 ] && dd if="$dir/sha.big" of="$dir/sha.in" bs="$n" count=1 2> /dev/null
+    exp=$(sha256sum < "$dir/sha.in" | awk '{ print $1 }')
+    [ "$(wc -c < "$dir/sha.in" | tr -d ' ')" = "$n" ] &&
+        [ "$("$dir/sha256" file "$dir/sha.in" 4096 2> /dev/null)" = "$exp" ] &&
+        [ "$("$dir/sha256" file "$dir/sha.in" 7 2> /dev/null)" = "$exp" ] || shaok=0
+done
+if [ "$shaok" -eq 1 ]; then
+    pass sha256-known
+else
+    fail sha256-known "hamlet_sha256 and sha256sum disagree (last length $n)"
+fi
+
+# test/frame_dump.c holds what no command line can reach, one law per
+# mode:
+#   geometry  vigil's drift at known times; the contact sheet's size;
+#             the dump's limits
+#   api       hamlet_dump_run over views no flag can make, and what a
+#             refused dump leaves behind
+# and prints what the CLI's index is compared with below.
+fd_modes="geometry api"
+fd_ok=0
+if $hcc -I. -o "$dir/frame_dump" test/frame_dump.c hamlet_world.c hamlet_view.c $defs_c hamlet_dump.c hamlet_sha256.c -lm
+then
+    fd_ok=1
+    mkdir -p "$dir/fdapi"
+    for m in $fd_modes; do
+        if HAMLET_DEFS="$HAMLET_DEFS" "$dir/frame_dump" "$m" "$dir/fdapi" \
+            > "$dir/fd.out" 2> "$dir/fd.err" && [ ! -s "$dir/fd.out" ]
+        then
+            pass "dump-$m"
+        else
+            fail "dump-$m" "harness exit $?"
+            sed -n '1,4p' "$dir/fd.err"
+        fi
+    done
+    rm -rf "$dir/fdapi"
+else
+    for m in $fd_modes; do
+        fail "dump-$m" "harness did not compile"
+    done
+fi
+
+# The dump form of the command: frames of the display at a list of
+# times, an index row for each, and a contact sheet.
+#   fd_run NAME ARGS   run it; stdout to $dir/NAME.out, stderr to
+#                      $dir/NAME.err, the exit code to $rc
+#   fd_col FILE N      column N of an index, without its header
+#   fd_refused MSG ARGS   0 if those flags exit 1 with exactly MSG and
+#                         write nothing: no stdout, no directory, no
+#                         sheet
+#   fd_refused_out MSG ARGS   the same for a dump that was to write
+#                             frames and a sheet: neither is made
+FDHDR=$(printf 'n\tt_sec\tcycle\tseed\ttick\tstate_hash\tframe_sha256\tdrift\tdim\ttile')
+fd_run() {
+    fdn=$dir/$1
+    shift
+    "$BIN" "$@" < /dev/null > "$fdn.out" 2> "$fdn.err"
+    rc=$?
+}
+fd_col() {
+    awk -F'\t' -v c="$2" 'NR > 1 { print $c }' "$1"
+}
+fd_refused() {
+    fdmsg=$1
+    shift
+    rm -rf "$dir/fdno" "$dir/fdno.sheet"
+    "$BIN" "$@" < /dev/null > "$dir/fdr.out" 2> "$dir/fdr.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/fdr.out" ] && [ ! -e "$dir/fdno" ] &&
+        [ ! -e "$dir/fdno.sheet" ] && [ "$(cat "$dir/fdr.err")" = "$fdmsg" ]
+}
+fd_refused_out() {
+    fdmsg=$1
+    shift
+    fd_refused "$fdmsg" "$@" --frames-out "$dir/fdno" --sheet "$dir/fdno.sheet"
+}
+goldppm_sha=$(tr -d ' \t\r\n' < test/gold/seed1-time25.ppm.sha256)
+absbin=$BIN
+case $BIN in /*) ;; *) absbin=$(pwd)/$BIN ;; esac
+
+# Criterion 2, and the two hashes of the index. Nine frames around
+# t = 25 s: the row at 25.000 names the gold frame, and so does
+# sha256sum of its file. Every row's frame_sha256 is sha256sum of its
+# file; every state_hash is the sha256 of hamlet_world_dump for the
+# world at that row's tick, which a harness prints; and no two of the
+# nine states or the nine frames are the same.
+fd_run fda --seed 1 --from 24 --to 26 --every 0.25 --frames-out "$dir/fda" --sheet "$dir/fda.sheet"
+fdidx=$dir/fda/index.tsv
+row25=$(awk -F'\t' '$2 == "25.000" { print $1, $3, $4, $5, $7, $8, $9 }' "$fdidx" 2> /dev/null)
+gold_rc=$rc
+# With neither --frames-out nor --sheet the index is all there is, on
+# stdout: one row, and it names the gold frame too.
+( cd "$dir" && mkdir -p fdq && cd fdq && "$absbin" --seed 1 --at 25 < /dev/null > ../fdq.out 2> ../fdq.err )
+rc=$?
+if [ "$gold_rc" -eq 0 ] && [ ! -s "$dir/fda.out" ] && [ ! -s "$dir/fda.err" ] &&
+    [ "$row25" = "4 1 1 100 $goldppm_sha 0,0 1.000" ] &&
+    [ "$(sha256sum < "$dir/fda/frame-00004.ppm" | awk '{ print $1 }')" = "$goldppm_sha" ] &&
+    [ "$rc" -eq 0 ] && [ ! -s "$dir/fdq.err" ] && [ -z "$(ls "$dir/fdq")" ] &&
+    [ "$(sed -n '1p' "$dir/fdq.out")" = "$FDHDR" ] &&
+    [ "$(sed -n '2,$p' "$dir/fdq.out" | cut -f1-5,7-10)" = "$(printf '0\t25.000\t1\t1\t100\t%s\t0,0\t1.000\t-' "$goldppm_sha")" ]
+then
+    pass dump-gold
+else
+    fail dump-gold "rc=$gold_rc and $rc, the frame at t = 25.0 is not the gold frame: [$row25]"
+    cat "$dir/fda.err" "$dir/fdq.err"
+fi
+hok=$fd_ok
+[ "$(sed -n '1p' "$fdidx" 2> /dev/null)" = "$FDHDR" ] || hok=0
+[ "$(awk 'END { print NR }' "$fdidx" 2> /dev/null)" = 10 ] || hok=0
+[ "$(ls "$dir/fda" 2> /dev/null | wc -l | tr -d ' ')" = 10 ] || hok=0
+i=0
+while [ "$i" -lt 9 ]; do
+    line=$((i + 2))
+    tick=$(awk -F'\t' -v l="$line" 'NR == l { print $5 }' "$fdidx" 2> /dev/null)
+    st=$(awk -F'\t' -v l="$line" 'NR == l { print $6 }' "$fdidx" 2> /dev/null)
+    fr=$(awk -F'\t' -v l="$line" 'NR == l { print $7 }' "$fdidx" 2> /dev/null)
+    [ "$tick" = $((96 + i)) ] &&
+        [ "$(sha256sum < "$dir/fda/frame-0000$i.ppm" | awk '{ print $1 }')" = "$fr" ] &&
+        [ "$("$dir/frame_dump" state 1 "$tick" 2> /dev/null | sha256sum | awk '{ print $1 }')" = "$st" ] || hok=0
+    i=$((i + 1))
+done
+[ "$(fd_col "$fdidx" 6 | sort -u | wc -l | tr -d ' ')" = 9 ] || hok=0
+[ "$(fd_col "$fdidx" 7 | sort -u | wc -l | tr -d ' ')" = 9 ] || hok=0
+if [ "$hok" -eq 1 ]; then
+    pass dump-hashes
+else
+    fail dump-hashes "a row's hash is not sha256sum of its frame or of its world's dump"
+fi
+
+# Criterion 3, first half: a dumped frame is the frame --time and --ppm
+# write for the same time and seed, byte for byte. Five of the nine,
+# and three more across the first cycle boundary, at 150 s.
+fok=1
+for pair in 0:24 2:24.5 4:25 6:25.500 8:26; do
+    "$BIN" --seed 1 --time "${pair#*:}" --ppm "$dir/fd1.ppm" > /dev/null 2>&1
+    cmp -s "$dir/fd1.ppm" "$dir/fda/frame-0000${pair%%:*}.ppm" || fok=0
+done
+fd_run fdb --seed 1 --at 149.75,150,150.25 --frames-out "$dir/fdb"
+for pair in 0:149.75 1:150 2:150.25; do
+    "$BIN" --seed 1 --time "${pair#*:}" --ppm "$dir/fd1.ppm" > /dev/null 2>&1
+    [ -s "$dir/fd1.ppm" ] && cmp -s "$dir/fd1.ppm" "$dir/fdb/frame-0000${pair%%:*}.ppm" || fok=0
+done
+if [ "$fok" -eq 1 ] && [ "$rc" -eq 0 ]; then
+    pass dump-frames
+else
+    fail dump-frames "a dumped frame is not the frame of --time and --ppm (rc=$rc)"
+fi
+
+# Criterion 3, second half, over a range that has a cycle boundary in
+# it (0 to 30 s has none): 149 to 151 s is ticks 596 to 599 of cycle 1
+# and ticks 0 to 4 of cycle 2, whose seed is the cycle seed. --to is
+# inclusive. With no --frames-out the index is on stdout, and nothing
+# but the sheet is written. An index on stdout is the index that is
+# written beside the frames, hashes and all, but for its tiles.
+c2=$("$dir/frame_dump" cycle-seed 1 2 2> /dev/null)
+fd_run fdc --seed 1 --from 149 --to 151 --every 0.25 --sheet "$dir/fdc.sheet"
+{
+    printf 'n\tt_sec\tcycle\tseed\ttick\n'
+    i=0
+    for t in 149.000 149.250 149.500 149.750; do
+        printf '%s\t%s\t1\t1\t%s\n' "$i" "$t" $((596 + i))
+        i=$((i + 1))
+    done
+    for t in 150.000 150.250 150.500 150.750 151.000; do
+        printf '%s\t%s\t2\t%s\t%s\n' "$i" "$t" "$c2" $((i - 4))
+        i=$((i + 1))
+    done
+} > "$dir/fdc.want"
+cut -f1-5 "$dir/fdc.out" > "$dir/fdc.got"
+idx_rc=$rc
+fd_run fdc2 --seed 1 --from 24 --to 26 --every 0.25
+cut -f1-9 "$dir/fdc2.out" > "$dir/fdc2.got"
+cut -f1-9 "$dir/fda/index.tsv" > "$dir/fdc2.want"
+if [ "$idx_rc" -eq 0 ] && [ ! -s "$dir/fdc.err" ] && [ -n "$c2" ] && [ "$c2" != 1 ] &&
+    [ "$rc" -eq 0 ] && [ -s "$dir/fdc2.got" ] && cmp -s "$dir/fdc2.got" "$dir/fdc2.want" &&
+    [ "$(fd_col "$dir/fdc2.out" 10 | sort -u)" = "-" ] &&
+    [ "$(sed -n '1p' "$dir/fdc.out")" = "$FDHDR" ] &&
+    cmp -s "$dir/fdc.got" "$dir/fdc.want" &&
+    [ "$(fd_col "$dir/fdc.out" 8 | sort -u)" = "0,0" ] &&
+    [ "$(fd_col "$dir/fdc.out" 9 | sort -u)" = "1.000" ] &&
+    [ "$(fd_col "$dir/fdc.out" 10 | tr '\n' ' ')" = "0 1 2 3 4 5 6 7 8 " ] &&
+    awk -F'\t' 'NF != 10 { bad = 1 } END { exit bad }' "$dir/fdc.out"
+then
+    pass dump-index
+else
+    fail dump-index "rc=$idx_rc and $rc, the rows across the cycle boundary are not as worked out"
+    cat "$dir/fdc.err"
+    cut -f1-5 "$dir/fdc.out" | sed -n '1,11p'
+fi
+
+# Criterion 4: a second run gives the same index, frames and sheet.
+fd_run fdd --seed 1 --from 24 --to 26 --every 0.25 --frames-out "$dir/fdd" --sheet "$dir/fdd.sheet"
+dok=1
+cmp -s "$dir/fda/index.tsv" "$dir/fdd/index.tsv" || dok=0
+cmp -s "$dir/fda.sheet" "$dir/fdd.sheet" || dok=0
+for i in 0 1 2 3 4 5 6 7 8; do
+    cmp -s "$dir/fda/frame-0000$i.ppm" "$dir/fdd/frame-0000$i.ppm" || dok=0
+done
+if [ "$dok" -eq 1 ] && [ "$rc" -eq 0 ] && [ -s "$dir/fdd.sheet" ]; then
+    pass dump-determinism
+else
+    fail dump-determinism "two runs of the same dump differ"
+fi
+rm -rf "$dir/fdd" "$dir/fdd.sheet"
+
+# Criterion 5: with no --seed the base seed is read from hamlet.seed at
+# each cycle start, as on the display path: 7, and then cycle 2's seed
+# for a base of 7. With --seed the file is not read.
+mkdir -p "$dir/fdseed"
+echo 7 > "$dir/fdseed/hamlet.seed"
+c72=$("$dir/frame_dump" cycle-seed 7 2 2> /dev/null)
+( cd "$dir/fdseed" && "$absbin" --from 149 --to 151 --every 0.25 --sheet s.ppm \
+    < /dev/null > idx 2> err )
+rc=$?
+( cd "$dir/fdseed" && "$absbin" --seed 1 --at 149.75,150 --sheet s1.ppm \
+    < /dev/null > idx1 2> /dev/null )
+if [ "$rc" -eq 0 ] && [ -n "$c72" ] && [ "$c72" != "$c2" ] &&
+    [ "$(fd_col "$dir/fdseed/idx1" 4 | tr '\n' ' ')" = "1 $c2 " ] &&
+    [ "$(fd_col "$dir/fdseed/idx" 4 | tr '\n' ' ')" = "7 7 7 7 $c72 $c72 $c72 $c72 $c72 " ] &&
+    [ "$(fd_col "$dir/fdseed/idx" 3 | tr '\n' ' ')" = "1 1 1 1 2 2 2 2 2 " ]
+then
+    pass dump-seed-file
+else
+    fail dump-seed-file "rc=$rc, hamlet.seed was not read at the cycle starts"
+    cat "$dir/fdseed/err"
+fi
+
+# Times are decimals with at most three places, kept as whole
+# milliseconds, so the grid never drifts: 0 to 2 s every 0.1 s is 21
+# frames, and each is the tick --time draws for the time its row
+# prints. A step that does not divide the range stops short of --to:
+# 0 to 1 every 0.3 ends at 0.9. Anything else is refused by name and
+# nothing is written: a sign, an exponent, hex, nan, inf, a blank, a
+# bare or missing point, a fourth decimal, a time past 2,500,000 s or
+# too long for any number, a step of nothing, and a range that runs
+# backwards. 2,500,000 itself is taken as a time and as a step: the
+# refusals below come after it has been read, and draw nothing.
+fd_run fdt --seed 1 --from 0 --to 2 --every 0.1 --sheet "$dir/fdt.sheet"
+tok=1
+[ "$rc" -eq 0 ] && [ "$(awk 'END { print NR }' "$dir/fdt.out")" = 22 ] || tok=0
+[ "$(fd_col "$dir/fdt.out" 2 | tr '\n' ' ')" = "0.000 0.100 0.200 0.300 0.400 0.500 0.600 0.700 0.800 0.900 1.000 1.100 1.200 1.300 1.400 1.500 1.600 1.700 1.800 1.900 2.000 " ] || tok=0
+[ "$(fd_col "$dir/fdt.out" 5 | tr '\n' ' ')" = "0 0 0 1 1 2 2 2 3 3 4 4 4 5 5 6 6 6 7 7 8 " ] || tok=0
+for t in $(fd_col "$dir/fdt.out" 2); do
+    [ "$("$BIN" --seed 1 --time "$t" 2> /dev/null | awk '$1 == "tick" { print $2 }')" = \
+        "$(awk -F'\t' -v t="$t" '$2 == t { print $5 }' "$dir/fdt.out")" ] || tok=0
+done
+fd_run fdt2 --seed 1 --from 0 --to 1 --every 0.3
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdt2.out" 2 | tr '\n' ' ')" = "0.000 0.300 0.600 0.900 " ] || tok=0
+fd_run fdt2 --seed 1 --from 0 --to 0 --every 2500000
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdt2.out" 2)" = "0.000" ] || tok=0
+fd_refused_out "hamlet: --from 2500000 is after --to 0" --seed 1 --from 2500000 --to 0 --every 1 || tok=0
+fd_refused_out "hamlet: 2500001 frames is over the limit of 5 (--max-frames)" \
+    --seed 1 --from 0 --to 2500000 --every 1 --max-frames 5 || tok=0
+fd_refused_out "hamlet: 2 frames is over the limit of 1 (--max-frames)" \
+    --seed 1 --at 0,2500000 --max-frames 1 || tok=0
+for bad in nan inf -1 +1 1e3 0x10 ' 1' '1 ' 1. .5 1.2345 2500000.001 3000000 \
+    99999999999999999999999 ''; do
+    fd_refused_out "hamlet: bad time: $bad" --seed 1 --from 0 --to "$bad" --every 1 || tok=0
+    fd_refused_out "hamlet: bad time: $bad" --seed 1 --from "$bad" --to 9 --every 1 || tok=0
+done
+for bad in 0 0.000 0.0001 nan -1 ''; do
+    fd_refused_out "hamlet: bad step: $bad" --seed 1 --from 0 --to 1 --every "$bad" || tok=0
+done
+fd_refused_out "hamlet: --from 2 is after --to 1.999" --seed 1 --from 2 --to 1.999 --every 1 || tok=0
+if [ "$tok" -eq 1 ]; then
+    pass dump-times
+else
+    fail dump-times "the time grid or a refusal at the time border is wrong"
+    cat "$dir/fdr.err"
+fi
+
+# --at names the times one by one: what requests 07 and 09 to 11 need
+# and a range cannot give. The frames are those of --time. The times
+# must ascend, strictly; --at and a range do not go together. A time
+# may be written at any length.
+fd_run fde --seed 1 --at 0,25,60,150 --frames-out "$dir/fde"
+aok=1
+[ "$rc" -eq 0 ] &&
+    [ "$(fd_col "$dir/fde/index.tsv" 2 | tr '\n' ' ')" = "0.000 25.000 60.000 150.000 " ] &&
+    [ "$(fd_col "$dir/fde/index.tsv" 5 | tr '\n' ' ')" = "0 100 240 0 " ] &&
+    [ "$(fd_col "$dir/fde/index.tsv" 3 | tr '\n' ' ')" = "1 1 1 2 " ] || aok=0
+for pair in 0:0 1:25 2:60 3:150; do
+    "$BIN" --seed 1 --time "${pair#*:}" --ppm "$dir/fd1.ppm" > /dev/null 2>&1
+    cmp -s "$dir/fd1.ppm" "$dir/fde/frame-0000${pair%%:*}.ppm" || aok=0
+done
+rm -rf "$dir/fde"
+fd_run fde --seed 1 --at 0000000000000000000000000000000000.5,1
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fde.out" 2 | tr '\n' ' ')" = "0.500 1.000 " ] || aok=0
+for bad in 25,25 25,10 '' , 1, ,1 1,,2 1,x 1,2.0005 '1, 2' 0,2500000.001; do
+    fd_refused_out "hamlet: bad time list: $bad" --seed 1 --at "$bad" || aok=0
+done
+fd_refused_out "hamlet: use --at, or --from, --to and --every, not both" \
+    --seed 1 --at 1 --from 0 || aok=0
+fd_refused_out "hamlet: use --at, or --from, --to and --every, not both" \
+    --seed 1 --every 1 --at 1 || aok=0
+fd_refused_out "hamlet: use --at, or --from, --to and --every, not both" \
+    --seed 1 --at 1 --to 5 || aok=0
+# What is echoed from the command line is escaped (CONTRACT 14): a
+# list with a line end in it cannot forge a second line of complaint.
+fd_refused_out 'hamlet: bad time list: 1\012hamlet: forged' \
+    --seed 1 --at "$(printf '1\nhamlet: forged')" || aok=0
+if [ "$aok" -eq 1 ]; then
+    pass dump-at
+else
+    fail dump-at "rc=$rc, --at did not dump the named times, or took a bad list"
+    cat "$dir/fdr.err"
+fi
+
+# Drift. Vigil moves every scene on an 8 px circle, and its own dump
+# of this scene at t = 25.0 (Audit's record) is the frame moved by
+# 8,0: --drift 8,0 gives that file, and so does --drift vigil, which
+# works the offset out from the time. The index names the pixels. No
+# drift, a drift of 0,0 and a dim of 1 are the same dump. A drift is
+# two whole numbers of pixels, each 64 at most either way, or the word
+# vigil, whose offset turns with the milliseconds: 8,0 at 30 s and 8,1
+# a quarter second on. (That a drifted frame is the view's own frame
+# with that drift is in dump-api.)
+vigil25=38ee7b5a669061302d5db7e729a945946950a92d6a60ee8260b503fb68c54dfe
+fd_run fdf --seed 1 --at 25 --drift 8,0 --frames-out "$dir/fdf"
+fd_run fdg --seed 1 --at 25,240 --drift vigil --frames-out "$dir/fdg"
+fd_run fdh --seed 1 --at 25 --drift 0,0 --dim 1 --frames-out "$dir/fdh"
+fd_run fdi --seed 1 --at 25 --drift -64,64 --dim 1.000 --sheet "$dir/fdi.sheet"
+rok=1
+[ "$(sha256sum < "$dir/fdf/frame-00000.ppm" | awk '{ print $1 }')" = "$vigil25" ] &&
+    [ "$(fd_col "$dir/fdf/index.tsv" 7)" = "$vigil25" ] &&
+    [ "$(fd_col "$dir/fdf/index.tsv" 8)" = "8,0" ] &&
+    cmp -s "$dir/fdf/frame-00000.ppm" "$dir/fdg/frame-00000.ppm" &&
+    [ "$(fd_col "$dir/fdg/index.tsv" 8 | tr '\n' ' ')" = "8,0 7,4 " ] &&
+    cmp -s "$dir/fdh/frame-00000.ppm" "$dir/fda/frame-00004.ppm" &&
+    [ "$(sed -n '2p' "$dir/fdh/index.tsv" | cut -f2-9)" = "$(sed -n '6p' "$dir/fda/index.tsv" | cut -f2-9)" ] &&
+    [ "$(fd_col "$dir/fdi.out" 8)" = "-64,64" ] &&
+    [ "$(fd_col "$dir/fdi.out" 7)" != "$goldppm_sha" ] || rok=0
+rm -rf "$dir/fdf" "$dir/fdg" "$dir/fdh"
+fd_run fdi2 --seed 1 --at 1 --drift 0,-5
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdi2.out" 8)" = "0,-5" ] || rok=0
+fd_run fdi2 --seed 1 --at 1 --drift 64,-64
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdi2.out" 8)" = "64,-64" ] || rok=0
+fd_run fdi2 --seed 1 --at 30,30.25 --drift vigil
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdi2.out" 8 | tr '\n' ' ')" = "8,0 8,1 " ] || rok=0
+for bad in 65,0 0,65 -65,0 0,-65 1 1, ,1 1,2,3 a,b 1.5,0 ' 1,2' 1,+2 vigil2 Vigil ''; do
+    fd_refused_out "hamlet: bad drift: $bad" --seed 1 --at 25 --drift "$bad" || rok=0
+done
+if [ "$rok" -eq 1 ]; then
+    pass dump-drift
+else
+    fail dump-drift "a drifted frame, its index row or a refusal is wrong"
+    cat "$dir/fdr.err"
+fi
+
+# Dim, a preview of the monitor at night: each channel of each pixel
+# is multiplied by the factor and rounded to nearest, halves up, so
+# bg_alt EEEEEF becomes 646464 at 0.42, in the frames and in the
+# sheet's gutters. The tiles are made from the dimmed frame, and the
+# row's hash is the dimmed frame's. The index says so. Other factors
+# pin the rounding: 0.25 puts EE on a half (3C), 0.3 parts EE from EF
+# (47 and 48), 0.95 is nearly none, and 0.001, the least, is black. A
+# factor is a decimal over 0 and at most 1.
+fd_run fdj --seed 1 --at 25 --dim 0.42 --frames-out "$dir/fdj" --sheet "$dir/fdj.sheet"
+mok=1
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdj/index.tsv" 9)" = "0.420" ] &&
+    [ "$(fd_col "$dir/fdj/index.tsv" 7)" = "$(sha256sum < "$dir/fdj/frame-00000.ppm" | awk '{ print $1 }')" ] || mok=0
+fd_run fdj3 --seed 1 --at 25 --dim 0.95 --frames-out "$dir/fdj3"
+[ "$rc" -eq 0 ] || mok=0
+python3 - "$dir/fda/frame-00004.ppm" "$dir/fdj/frame-00000.ppm" "$dir/fdj3/frame-00000.ppm" "$dir/fdj.sheet" <<'PY' || mok=0
+import sys
+head = b'P6\n1920 1080\n255\n'
+plain = open(sys.argv[1], 'rb').read()
+if not plain.startswith(head):
+    sys.exit('header')
+for path, milli in ((sys.argv[2], 420), (sys.argv[3], 950)):
+    dimmed = open(path, 'rb').read()
+    table = bytes((c * milli + 500) // 1000 for c in range(256))
+    if not dimmed.startswith(head) or dimmed[len(head):] != plain[len(head):].translate(table):
+        sys.exit('a channel is not its 0.%03d, rounded' % milli)
+dimmed = open(sys.argv[2], 'rb').read()[len(head):]
+if bytes((0x64, 0x64, 0x64)) not in dimmed:
+    sys.exit('bg_alt is not 646464 at 0.42')
+sheet = open(sys.argv[4], 'rb').read()
+shead = b'P6\n1960 286\n255\n'
+if not sheet.startswith(shead):
+    sys.exit('the dimmed sheet is not 1960x286')
+px = sheet[len(shead):]
+if px[:1960 * 8 * 3] != bytes((0x64, 0x64, 0x64)) * (1960 * 8):
+    sys.exit('the dimmed sheet has a margin that is not 646464')
+for i in range(4000):
+    x, y = (i * 7919) % 480, (i * 104729) % 270
+    for ch in range(3):
+        t = 0
+        for j in range(4):
+            o = ((4 * y + j) * 1920 + 4 * x) * 3 + ch
+            t += dimmed[o] + dimmed[o + 3] + dimmed[o + 6] + dimmed[o + 9]
+        if px[((8 + y) * 1960 + 8 + x) * 3 + ch] != (t + 8) >> 4:
+            sys.exit('a dimmed tile is not made from the dimmed frame')
+PY
+rm -rf "$dir/fdj" "$dir/fdj3"
+for pair in 0.25:3c3c3c 0.3:474748 0.001:000000 1:eeeeef; do
+    fd_run fdj2 --seed 1 --at 25 --dim "${pair%%:*}" --sheet "$dir/fdj2.sheet"
+    [ "$rc" -eq 0 ] && [ "$(od -An -tx1 -j16 -N3 "$dir/fdj2.sheet" | tr -d ' \n')" = "${pair#*:}" ] || mok=0
+done
+[ "$(fd_col "$dir/fdj2.out" 9)" = "1.000" ] || mok=0
+fd_run fdj2 --seed 1 --at 25 --dim 0.001
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdj2.out" 9)" = "0.001" ] || mok=0
+for bad in 0 0.000 1.001 2 x -0.5 .5 0.4205 ''; do
+    fd_refused_out "hamlet: bad dim: $bad" --seed 1 --at 25 --dim "$bad" || mok=0
+done
+if [ "$mok" -eq 1 ]; then
+    pass dump-dim
+else
+    fail dump-dim "a dimmed frame, its index row or a refusal is wrong"
+    cat "$dir/fdr.err"
+fi
+
+# Criterion 6, the contact sheet: a PPM 1960 wide with an 8 px margin
+# and 8 px gutters of bg_alt, and each tile a quarter-size copy of its
+# frame, every pixel the rounded mean of a 4x4 block. Nine frames are
+# three rows: 842 high, with three cells left empty. With more than 16
+# frames only every Kth gets a tile, from the first, and the index says
+# which: 31 frames is every second, 16 tiles, four full rows, 1120
+# high. Both sheets are checked whole for their margins, gutters and
+# empty cells, and every tile against a box filter worked here,
+# independently, on a spread of its pixels; the second against the
+# frames its index names, the ten-thousandth name's digits included
+# (frame-00030).
+cat > "$dir/sheetcheck.py" <<'PY'
+import sys
+sheet, frames, n, every = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+tiles = (n + every - 1) // every
+rows = (tiles + 3) // 4
+W, H, TW, TH, G = 1960, 8 + 278 * rows, 480, 270, 8
+data = open(sheet, 'rb').read()
+head = b'P6\n%d %d\n255\n' % (W, H)
+if not data.startswith(head):
+    sys.exit('the sheet is not %dx%d' % (W, H))
+px = data[len(head):]
+if len(px) != W * H * 3:
+    sys.exit('the sheet is not its size')
+alt = bytes((0xEE, 0xEE, 0xEF))
+def row(y, x0, x1):
+    return px[(y * W + x0) * 3:(y * W + x1) * 3]
+for y in range(H):
+    if y < G or (y - G) % (TH + G) >= TH:
+        if row(y, 0, W) != alt * W:
+            sys.exit('a gutter row is not bg_alt at y=%d' % y)
+        continue
+    for c in range(5):
+        x0 = c * (TW + G)
+        if row(y, x0, x0 + G) != alt * G:
+            sys.exit('a gutter column is not bg_alt at %d,%d' % (x0, y))
+    r = (y - G) // (TH + G)
+    for c in range(4):
+        if r * 4 + c >= tiles:
+            x0 = G + c * (TW + G)
+            if row(y, x0, x0 + TW) != alt * TW:
+                sys.exit('an empty cell is not bg_alt at %d,%d' % (x0, y))
+fh = b'P6\n1920 1080\n255\n'
+for t in range(tiles):
+    f = open('%s/frame-%05d.ppm' % (frames, t * every), 'rb').read()[len(fh):]
+    ox, oy = G + (t % 4) * (TW + G), G + (t // 4) * (TH + G)
+    pts = [(0, 0), (TW - 1, 0), (0, TH - 1), (TW - 1, TH - 1)]
+    pts += [((i * 7919) % TW, (i * 104729) % TH) for i in range(3000)]
+    for x, y in pts:
+        for ch in range(3):
+            s = 0
+            for j in range(4):
+                o = ((4 * y + j) * 1920 + 4 * x) * 3 + ch
+                s += f[o] + f[o + 3] + f[o + 6] + f[o + 9]
+            if px[((oy + y) * W + ox + x) * 3 + ch] != (s + 8) >> 4:
+                sys.exit('tile %d pixel %d,%d is not the mean of its block' % (t, x, y))
+PY
+sok=0
+python3 "$dir/sheetcheck.py" "$dir/fda.sheet" "$dir/fda" 9 1 || sok=1
+fd_run fdk --seed 1 --from 10 --to 17.5 --every 0.25 --frames-out "$dir/fdk" --sheet "$dir/fdk.sheet"
+tilewant=
+i=0
+while [ "$i" -lt 31 ]; do
+    if [ $((i % 2)) -eq 0 ]; then tilewant="$tilewant$((i / 2)) "; else tilewant="$tilewant- "; fi
+    i=$((i + 1))
+done
+[ "$rc" -eq 0 ] && [ "$(fd_col "$dir/fdk/index.tsv" 10 | tr '\n' ' ')" = "$tilewant" ] &&
+    [ "$(ls "$dir/fdk" | wc -l | tr -d ' ')" = 32 ] && [ -s "$dir/fdk/frame-00030.ppm" ] &&
+    [ "$(fd_col "$dir/fda/index.tsv" 10 | tr '\n' ' ')" = "0 1 2 3 4 5 6 7 8 " ] &&
+    python3 "$dir/sheetcheck.py" "$dir/fdk.sheet" "$dir/fdk" 31 2 || sok=1
+rm -rf "$dir/fdk"
+if [ "$sok" -eq 0 ]; then
+    pass dump-sheet
+else
+    fail dump-sheet "the contact sheet's size, gutters, tiles or tile column is wrong"
+fi
+
+# The forms of the command do not mix: the dump's flags are refused by
+# name beside a batch, display or stats flag, and nothing is written.
+# A dump needs its times. A flag with no value is named. And the dump
+# reads no stdin: a script there changes nothing.
+fdmix="hamlet: the frame dump (--from, --to, --every, --at, --frames-out, --sheet, --drift, --dim, --max-frames) cannot be combined with --ticks, --replay, --events, --time, --ppm or --cycle-stats"
+xok=1
+for other in '--ticks 5' --replay --events '--time 1' "--ppm $dir/fdno.ppm" --cycle-stats; do
+    fd_refused "$fdmix" --seed 1 --at 1 --frames-out "$dir/fdno" $other || xok=0
+    fd_refused "$fdmix" $other --sheet "$dir/fdno" || xok=0
+done
+for one in '--from 1' '--to 1' '--every 1' '--at 1' "--frames-out $dir/fdno" \
+    "--sheet $dir/fdno.sheet" '--drift 1,1' '--dim 0.5' '--max-frames 5'; do
+    fd_refused "$fdmix" --seed 1 --time 1 $one || xok=0
+done
+[ ! -e "$dir/fdno.ppm" ] || xok=0
+fd_refused_out "hamlet: the frame dump needs --from, --to and --every, or --at" \
+    --seed 1 --from 1 --to 2 || xok=0
+fd_refused_out "hamlet: the frame dump needs --from, --to and --every, or --at" \
+    --seed 1 --to 2 --every 1 || xok=0
+fd_refused_out "hamlet: the frame dump needs --from, --to and --every, or --at" \
+    --seed 1 --from 1 --every 1 || xok=0
+fd_refused_out "hamlet: the frame dump needs --from, --to and --every, or --at" \
+    --seed 1 || xok=0
+for flag in --from --to --every --at --frames-out --sheet --drift --dim --max-frames; do
+    fd_refused "hamlet: missing value for $flag" --seed 1 $flag || xok=0
+done
+printf 'create\nlook\nbogus\n' > "$dir/fdl.in"
+"$BIN" --seed 1 --from 149 --to 151 --every 0.25 --sheet "$dir/fdl.sheet" \
+    < "$dir/fdl.in" > "$dir/fdl.out" 2> "$dir/fdl.err"
+[ $? -eq 0 ] && [ ! -s "$dir/fdl.err" ] && cmp -s "$dir/fdl.out" "$dir/fdc.out" &&
+    cmp -s "$dir/fdl.sheet" "$dir/fdc.sheet" || xok=0
+# Not one byte of it is read: what follows the dump on the same stdin
+# still finds the whole script there.
+( "$BIN" --seed 1 --at 1 > /dev/null 2>&1; cat ) < "$dir/fdl.in" > "$dir/fdl.left"
+cmp -s "$dir/fdl.left" "$dir/fdl.in" || xok=0
+if [ "$xok" -eq 1 ]; then
+    pass dump-flags
+else
+    fail dump-flags "a mix of forms was taken, or a refusal is not by name"
+    cat "$dir/fdr.err"
+fi
+
+# A dump makes its directory and its files, and replaces none of them:
+# a directory that already holds an index.tsv is refused and left as
+# it was, and so is the sheet that was there. The sheet may go into
+# the new directory. A name that is a file, a directory that cannot be
+# made and a sheet that cannot be written are refused before anything
+# is written, and the directory made for the dump is taken back. A
+# frame that is already there stops the dump, by name, and is left
+# alone. A misuse prints the usage lines, and only those, after its
+# complaint.
+fd_run fdm --seed 1 --at 1 --frames-out "$dir/fdm/" --sheet "$dir/fdm/sheet.ppm"
+iok=1
+[ "$rc" -eq 0 ] && [ -s "$dir/fdm/index.tsv" ] && [ -s "$dir/fdm/frame-00000.ppm" ] &&
+    [ "$(sed -n '2p' "$dir/fdm/sheet.ppm")" = "1960 286" ] &&
+    [ "$(ls "$dir/fdm" | wc -l | tr -d ' ')" = 3 ] || iok=0
+cp "$dir/fdm/index.tsv" "$dir/fdm.keep"
+echo keep > "$dir/fdold.sheet"
+"$BIN" --seed 1 --at 2,3 --frames-out "$dir/fdm" --sheet "$dir/fdold.sheet" \
+    < /dev/null > "$dir/fdr.out" 2> "$dir/fdr.err"
+[ $? -eq 1 ] && [ ! -s "$dir/fdr.out" ] &&
+    [ "$(cat "$dir/fdr.err")" = "hamlet: already holds a dump: $dir/fdm" ] &&
+    [ "$(cat "$dir/fdold.sheet")" = keep ] &&
+    cmp -s "$dir/fdm/index.tsv" "$dir/fdm.keep" && [ ! -e "$dir/fdm/frame-00001.ppm" ] || iok=0
+: > "$dir/fdfile"
+"$BIN" --seed 1 --at 1 --frames-out "$dir/fdfile" < /dev/null > "$dir/fdr.out" 2> "$dir/fdr.err"
+[ $? -eq 1 ] && [ ! -s "$dir/fdr.out" ] && [ ! -s "$dir/fdfile" ] &&
+    [ "$(cat "$dir/fdr.err")" = "hamlet: not a directory: $dir/fdfile" ] || iok=0
+"$BIN" --seed 1 --at 1 --frames-out "$dir/fdfile/sub/deep" < /dev/null > "$dir/fdr.out" 2> "$dir/fdr.err"
+[ $? -eq 1 ] && [ ! -s "$dir/fdr.out" ] &&
+    [ "$(cat "$dir/fdr.err")" = "hamlet: cannot make directory: $dir/fdfile/sub/deep" ] || iok=0
+"$BIN" --seed 1 --at 1 --sheet "$dir/fdfile/s.ppm" < /dev/null > "$dir/fdr.out" 2> "$dir/fdr.err"
+[ $? -eq 1 ] && [ ! -s "$dir/fdr.out" ] &&
+    [ "$(cat "$dir/fdr.err")" = "hamlet: cannot write sheet: $dir/fdfile/s.ppm" ] || iok=0
+fd_refused "hamlet: cannot write sheet: $dir/fdfile/s.ppm" \
+    --seed 1 --at 1 --frames-out "$dir/fdno" --sheet "$dir/fdfile/s.ppm" || iok=0
+fd_refused "hamlet: the sheet is the index: $dir/fdno/index.tsv" \
+    --seed 1 --at 1 --frames-out "$dir/fdno" --sheet "$dir/fdno/index.tsv" || iok=0
+fd_refused "hamlet: cannot write sheet: $dir/fd\\012no/s.ppm" \
+    --seed 1 --at 1 --sheet "$dir/fd$(printf '\nno')/s.ppm" || iok=0
+mkdir -p "$dir/fdstale"
+echo keep > "$dir/fdstale/frame-00001.ppm"
+"$BIN" --seed 1 --at 1,2,3 --frames-out "$dir/fdstale" < /dev/null > "$dir/fdr.out" 2> "$dir/fdr.err"
+[ $? -eq 1 ] && [ ! -s "$dir/fdr.out" ] &&
+    [ "$(cat "$dir/fdr.err")" = "hamlet: already there: $dir/fdstale/frame-00001.ppm" ] &&
+    [ "$(cat "$dir/fdstale/frame-00001.ppm")" = keep ] &&
+    [ -s "$dir/fdstale/frame-00000.ppm" ] && [ ! -e "$dir/fdstale/frame-00002.ppm" ] || iok=0
+# The directory and the files in it are made as other tools make
+# theirs: open to all, less the umask.
+( umask 022; "$BIN" --seed 1 --at 1 --frames-out "$dir/fdperm" < /dev/null > /dev/null 2>&1 )
+[ "$(ls -ld "$dir/fdperm" | cut -c1-10)" = drwxr-xr-x ] &&
+    [ "$(ls -l "$dir/fdperm/index.tsv" | cut -c1-10)" = -rw-r--r-- ] &&
+    [ "$(ls -l "$dir/fdperm/frame-00000.ppm" | cut -c1-10)" = -rw-r--r-- ] || iok=0
+rm -rf "$dir/fdm" "$dir/fdstale" "$dir/fdperm"
+"$BIN" --foo > "$dir/fdu.out" 2> "$dir/fdu.err"
+[ $? -eq 1 ] && [ ! -s "$dir/fdu.out" ] &&
+    [ "$(cat "$dir/fdu.err")" = "hamlet: unknown flag: --foo
+$USAGE" ] || iok=0
+if [ "$iok" -eq 1 ]; then
+    pass dump-dir
+else
+    fail dump-dir "a directory was not made, was written to twice, or a refusal is wrong"
+    cat "$dir/fdr.err"
+fi
+
+# No more than 2,400 frames (four full cycles, about 15 GB) unless
+# --max-frames says so; it takes 1 to 99,999, the width of a frame's
+# number. The count is checked before anything is opened or drawn.
+kok=1
+fd_refused "hamlet: 2401 frames is over the limit of 2400 (--max-frames)" \
+    --seed 1 --from 0 --to 600 --every 0.25 --sheet "$dir/fdno" || kok=0
+fd_refused_out "hamlet: 10 frames is over the limit of 9 (--max-frames)" \
+    --seed 1 --from 0 --to 9 --every 1 --max-frames 9 || kok=0
+fd_refused_out "hamlet: 3 frames is over the limit of 2 (--max-frames)" \
+    --seed 1 --at 1,2,3 --max-frames 2 || kok=0
+fd_refused_out "hamlet: out of range: 100000" --seed 1 --at 1 --max-frames 100000 || kok=0
+fd_refused_out "hamlet: out of range: 0" --seed 1 --at 1 --max-frames 0 || kok=0
+fd_run fdn --seed 1 --from 0 --to 8 --every 1 --max-frames 9 --sheet "$dir/fdn.sheet"
+[ "$rc" -eq 0 ] && [ "$(awk 'END { print NR }' "$dir/fdn.out")" = 10 ] || kok=0
+fd_run fdn --seed 1 --at 1 --max-frames 99999 --sheet "$dir/fdn.sheet"
+[ "$rc" -eq 0 ] && [ "$(awk 'END { print NR }' "$dir/fdn.out")" = 2 ] || kok=0
+if [ "$kok" -eq 1 ]; then
+    pass dump-max-frames
+else
+    fail dump-max-frames "the limit on frames is not held, or not by name"
+    cat "$dir/fdr.err"
+fi
+
+# The forms do not mix, whichever two flags it is: a batch flag
+# (--ticks, --replay, --events), a display flag (--time, --ppm) and
+# --cycle-stats are each refused beside one of another form, in either
+# order, with one line on stderr, nothing on stdout and no frame
+# written. Until this request --ticks beside --ppm alone was taken,
+# and --ticks ignored.
+fmok=1
+fm_refused() {
+    "$BIN" --seed 1 "$@" < /dev/null > "$dir/fdx.out" 2> "$dir/fdx.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/fdx.out" ] && [ ! -e "$dir/fdno.ppm" ] &&
+        [ "$(awk 'END { print NR }' "$dir/fdx.err")" = 1 ]
+}
+for a in '--ticks 5' --replay --events; do
+    for b in '--time 1' "--ppm $dir/fdno.ppm" --cycle-stats; do
+        fm_refused $a $b || fmok=0
+        fm_refused $b $a || fmok=0
+    done
+done
+for b in '--time 1' "--ppm $dir/fdno.ppm"; do
+    fm_refused $b --cycle-stats || fmok=0
+    fm_refused --cycle-stats $b || fmok=0
+done
+fm_refused --ticks 5 --ppm "$dir/fdno.ppm" &&
+    [ "$(cat "$dir/fdx.err")" = "hamlet: --ppm cannot be combined with --ticks" ] || fmok=0
+if [ "$fmok" -eq 1 ]; then
+    pass forms-do-not-mix
+else
+    fail forms-do-not-mix "two flags of different forms were taken together"
+    cat "$dir/fdx.err"
+fi
+
+# A disk that fills: a frame, the sheet or the index cannot be written
+# whole, and the dump stops there, by name. A frame that was cut short
+# is not left behind. The index, which is written row by row, stops at
+# the row that did not fit. A limit on the size of a file stands in for
+# the full disk (the signal it raises is ignored, so the write fails as
+# it would there): 1,000 blocks is less than a frame or a sheet, and one
+# block is less than an index of a hundred rows.
+( trap '' XFSZ; ulimit -f 1; dd if=/dev/zero of="$dir/fdlimit" bs=1024 count=8 ) > /dev/null 2>&1
+wok=1
+[ "$(wc -c < "$dir/fdlimit" | tr -d ' ')" -lt 8192 ] || wok=0
+( trap '' XFSZ; ulimit -f 1000
+  "$BIN" --seed 1 --at 1,2 --frames-out "$dir/fdfull" < /dev/null > "$dir/fdf1.out" 2> "$dir/fdf1.err" )
+[ $? -eq 1 ] && [ ! -s "$dir/fdf1.out" ] &&
+    [ "$(cat "$dir/fdf1.err")" = "hamlet: cannot write frame: $dir/fdfull/frame-00000.ppm" ] &&
+    [ "$(ls "$dir/fdfull")" = index.tsv ] &&
+    [ "$(cat "$dir/fdfull/index.tsv")" = "$FDHDR" ] || wok=0
+( trap '' XFSZ; ulimit -f 1000
+  "$BIN" --seed 1 --at 1 --sheet "$dir/fdfull.sheet" < /dev/null > "$dir/fdf2.out" 2> "$dir/fdf2.err" )
+[ $? -eq 1 ] && [ "$(cat "$dir/fdf2.err")" = "hamlet: cannot write sheet: $dir/fdfull.sheet" ] &&
+    [ "$(awk 'END { print NR }' "$dir/fdf2.out")" = 2 ] || wok=0
+( trap '' XFSZ; ulimit -f 1
+  "$BIN" --seed 1 --from 0 --to 25 --every 0.25 < /dev/null > "$dir/fdf3.out" 2> "$dir/fdf3.err" )
+[ $? -eq 1 ] && [ "$(cat "$dir/fdf3.err")" = "hamlet: cannot write the index" ] &&
+    [ "$(sed -n '1p' "$dir/fdf3.out")" = "$FDHDR" ] &&
+    [ "$(awk 'END { print NR }' "$dir/fdf3.out")" -lt 12 ] || wok=0
+rm -rf "$dir/fdfull" "$dir/fdfull.sheet" "$dir/fdlimit"
+if [ "$wok" -eq 1 ]; then
+    pass dump-full-disk
+else
+    fail dump-full-disk "a write that failed was not named, or left a cut frame behind"
+    cat "$dir/fdf1.err" "$dir/fdf2.err" "$dir/fdf3.err"
+fi
+
+# A row of the index is written out as soon as its frame is, so a
+# dump can be watched and one that is cut short names what it wrote.
+# The second time here is 2,500,000 s of display away, over a minute
+# of work: the first row is in the index long before, while the dump
+# is still running. It is then stopped.
+"$BIN" --seed 1 --at 1,2500000 < /dev/null > "$dir/fdw.out" 2> /dev/null &
+fdw=$!
+i=0
+while [ "$i" -lt 30 ] && [ "$(awk 'END { print NR }' "$dir/fdw.out")" -lt 2 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+wok=0
+kill -0 "$fdw" 2> /dev/null &&
+    [ "$(sed -n '2p' "$dir/fdw.out" | cut -f1-2)" = "$(printf '0\t1.000')" ] && wok=1
+kill "$fdw" 2> /dev/null
+wait "$fdw" 2> /dev/null
+if [ "$wok" -eq 1 ] && [ "$(awk 'END { print NR }' "$dir/fdw.out")" = 2 ]; then
+    pass dump-watch
+else
+    fail dump-watch "the first row was not out while the dump was running"
+fi
+
+# A dump of a world that has stopped: no flag can make one, so
+# test/dump_cli.c stops a view's world and hands the view to the CLI's
+# own tail. The frames are written all the same, the title alone, and
+# the exit is 1 with the reason, as --time does it.
+if $hcc -I. -o "$dir/dump_cli" test/dump_cli.c hamlet_world.c hamlet_view.c $defs_c $dump_c $dump_l
+then
+    "$dir/world_error" titleppm "$dir/fdtitle.ppm" < /dev/null > /dev/null 2>&1
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/dump_cli" stopped "$dir/fdstop" \
+        > "$dir/fds.out" 2> "$dir/fds.err"
+    rc=$?
+    if [ "$rc" -eq 1 ] && [ ! -s "$dir/fds.out" ] &&
+        [ "$(cat "$dir/fds.err")" = "hamlet: world stopped: no scene to evict" ] &&
+        [ "$(awk 'END { print NR }' "$dir/fdstop/index.tsv")" = 3 ] &&
+        [ -s "$dir/fdtitle.ppm" ] && cmp -s "$dir/fdstop/frame-00001.ppm" "$dir/fdtitle.ppm"
+    then
+        pass dump-stopped
+    else
+        fail dump-stopped "rc=$rc, want the title-only frames, exit 1 and the reason"
+        cat "$dir/fds.err"
+    fi
+    rm -rf "$dir/fdstop"
+else
+    fail dump-stopped "harness did not compile"
+fi
+
+# The dump and the hash are the CLI's own files, but other tools will
+# link them, so they too never end the process (the method of
+# no-exit-in-lib above). And the three files vigil vendors still need
+# nothing from libm: none includes <math.h>, and they link with no
+# -lm behind a main that does nothing (a whole object is linked, used
+# or not), with the optimizer and the compiler's built-in functions
+# off, so that no call is folded away. Only the dump needs libm, for
+# vigil's drift: its object asks for lround.
+dxok=1
+: > "$dir/exits"
+for src in hamlet_dump.c hamlet_sha256.c; do
+    [ -s "$src" ] || dxok=0
+    grep -n -E "$ends" "$src" >> "$dir/exits" 2> /dev/null
+    [ $? -eq 1 ] || dxok=0
+    if cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -c -o "$dir/lib.o" "$src" \
+        2> /dev/null && nm -u "$dir/lib.o" > "$dir/lib.sym"
+    then
+        awk '{ print $NF }' "$dir/lib.sym" | grep -x -E \
+            '_?exit|_Exit|quick_exit|abort|__assert_fail|__assert' \
+            >> "$dir/exits" && dxok=0
+    else
+        dxok=0
+    fi
+done
+if [ "$dxok" -eq 1 ]; then
+    pass dump-no-exit
+else
+    fail dump-no-exit "the dump or the hash can end the process"
+    cat "$dir/exits"
+fi
+printf 'int main(void) { return 0; }\n' > "$dir/stub.c"
+if ! grep -l '<math\.h>' $lib > "$dir/stub.err" &&
+    cc -std=c99 -D_POSIX_C_SOURCE=200809L -O0 -fno-builtin -o "$dir/stub" "$dir/stub.c" $lib 2>> "$dir/stub.err" &&
+    [ -s hamlet_dump.c ] &&
+    cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -c -o "$dir/lib.o" hamlet_dump.c 2> /dev/null &&
+    nm -u "$dir/lib.o" | awk '{ print $NF }' | grep -q -x 'lround'
+then
+    pass lib-no-libm
+else
+    fail lib-no-libm "a vendored file needs libm, or the dump no longer does"
+    sed -n '1,4p' "$dir/stub.err"
 fi
 
 echo "== $p pass, $f fail"
