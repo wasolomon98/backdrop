@@ -1,27 +1,43 @@
 /*
- * test/defs_load.c -- the lexicon tables load and resolve to ids.
+ * test/defs_load.c -- the lexicon tables load and resolve to ids, and
+ * bad tables are refused by name.
  * Compiled by test.sh; not part of the hamlet binary.
+ *
+ * The loader keeps the first tables that load, so a process can test
+ * one good load only. Refusals leave nothing loaded and may be
+ * repeated; each mode below ends in at most one good load.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "hamlet_defs.h"
 
 static const char *g_src;
 static char g_tmp[256];
+static char g_err[4096];        /* what the last load wrote to stderr */
 
-static int write_file(const char *path, const char *body)
+static int write_file(const char *path, const char *mode, const char *body)
 {
-    FILE *fp = fopen(path, "w");
+    FILE *fp = fopen(path, mode);
 
     if (fp == NULL)
         return -1;
     fputs(body, fp);
-    fclose(fp);
-    return 0;
+    return fclose(fp) == 0 ? 0 : -1;
+}
+
+/* dst = dir "/" name tail. 0 if it fit, -1 if it was cut short. */
+static int join(char *dst, size_t cap, const char *dir, const char *name,
+                const char *tail)
+{
+    int n = snprintf(dst, cap, "%s/%s%s", dir, name, tail);
+
+    return (n < 0 || (size_t)n >= cap) ? -1 : 0;
 }
 
 static int copy_one(const char *src_dir, const char *dst_dir, const char *name)
@@ -30,8 +46,9 @@ static int copy_one(const char *src_dir, const char *dst_dir, const char *name)
     FILE *in, *out;
     size_t n;
 
-    snprintf(from, sizeof from, "%s/%s", src_dir, name);
-    snprintf(to, sizeof to, "%s/%s", dst_dir, name);
+    if (join(from, sizeof from, src_dir, name, "") != 0 ||
+        join(to, sizeof to, dst_dir, name, "") != 0)
+        return -1;
     in = fopen(from, "r");
     out = fopen(to, "w");
     if (in == NULL || out == NULL) {
@@ -65,45 +82,198 @@ static int clone_defs(const char *dst)
     return 0;
 }
 
-/* Load a cloned tree after a single-file replacement. Must refuse. */
-static int must_refuse(const char *tag, const char *file, const char *body)
+/* hamlet_defs_load(dir) with its stderr kept in g_err, so a refusal
+ * can be checked for the reason it gives and not only for failing. */
+static int load_captured(const char *dir, const char *tag)
+{
+    char path[256];
+    FILE *fp;
+    size_t n;
+    int saved, fd, rc;
+
+    g_err[0] = '\0';
+    if (join(path, sizeof path, g_tmp, tag, ".err") != 0)
+        return -2;
+    fflush(stderr);
+    saved = dup(STDERR_FILENO);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (saved < 0 || fd < 0 || dup2(fd, STDERR_FILENO) < 0) {
+        if (saved >= 0)
+            close(saved);
+        if (fd >= 0)
+            close(fd);
+        return -2;
+    }
+    close(fd);
+    rc = hamlet_defs_load(dir);
+    fflush(stderr);
+    if (dup2(saved, STDERR_FILENO) < 0)
+        rc = -2;                /* stderr is lost; nothing can be said */
+    close(saved);
+
+    fp = fopen(path, "r");
+    if (fp == NULL)
+        return -2;
+    n = fread(g_err, 1, sizeof g_err - 1, fp);
+    g_err[n] = '\0';
+    fclose(fp);
+    return rc;
+}
+
+/* Load a cloned tree after replacing one file. The load must be
+ * refused, and the complaint must contain `want`. */
+static int must_refuse(const char *tag, const char *file, const char *body,
+                       const char *want)
 {
     char dir[256], path[256];
+    int rc;
 
-    snprintf(dir, sizeof dir, "%s/%s", g_tmp, tag);
-    if (clone_defs(dir) != 0) {
+    if (join(dir, sizeof dir, g_tmp, tag, "") != 0 || clone_defs(dir) != 0) {
         fprintf(stderr, "defs_load: cannot clone for %s\n", tag);
         return -1;
     }
-    snprintf(path, sizeof path, "%s/%s", dir, file);
-    if (write_file(path, body) != 0)
+    if (join(path, sizeof path, dir, file, "") != 0 ||
+        write_file(path, "w", body) != 0)
         return -1;
-    if (hamlet_defs_load(dir) == 0) {
+    rc = load_captured(dir, tag);
+    if (rc == -2) {
+        fprintf(stderr, "defs_load: cannot capture stderr for %s\n", tag);
+        return -1;
+    }
+    if (rc == 0) {
         fprintf(stderr, "defs_load: %s should have been refused\n", tag);
+        return -1;
+    }
+    if (strstr(g_err, want) == NULL) {
+        fprintf(stderr, "defs_load: %s was refused, but not by name:\n"
+                "  want: %s\n  got:  %s", tag, want,
+                g_err[0] != '\0' ? g_err : "(nothing)\n");
         return -1;
     }
     return 0;
 }
 
-int main(void)
+/* A kind record whose name is n characters long. */
+static void kinds_with_name(char *body, size_t cap, char *name, int n)
+{
+    int i;
+
+    for (i = 0; i < n; i++)
+        name[i] = 'n';
+    name[n] = '\0';
+    snprintf(body, cap,
+             "\nkind        %s\nparent      tabula_rasa\nglyph       z\n",
+             name);
+}
+
+/* N106/N108: a name of exactly HAMLET_DEFS_NAME characters leaves no
+ * room for the NUL. It must be refused at the name, with the name. */
+static int mode_name32(void)
+{
+    char name[HAMLET_DEFS_NAME + 8];
+    char rec[256], body[512], want[128];
+
+    kinds_with_name(rec, sizeof rec, name, HAMLET_DEFS_NAME);
+    snprintf(body, sizeof body,
+             "kind        tabula_rasa\nparent      -\nglyph       ?\n%s", rec);
+    snprintf(want, sizeof want, "bad kind name '%s'", name);
+    if ((int)strlen(name) != HAMLET_DEFS_NAME)
+        return 97;
+    if (must_refuse("name32", "kinds.txt", body, want) != 0)
+        return 98;
+    return 0;
+}
+
+/* The longest name that fits loads and resolves under that name. */
+static int mode_name31(void)
+{
+    char name[HAMLET_DEFS_NAME + 8];
+    char rec[256], dir[256], path[256];
+    const hamlet_kind *k;
+    int id;
+
+    kinds_with_name(rec, sizeof rec, name, HAMLET_DEFS_NAME - 1);
+    if (join(dir, sizeof dir, g_tmp, "name31", "") != 0 || clone_defs(dir) != 0)
+        return 90;
+    if (join(path, sizeof path, dir, "kinds.txt", "") != 0 ||
+        write_file(path, "a", rec) != 0)
+        return 90;
+    if (load_captured(dir, "name31") != 0) {
+        fprintf(stderr, "defs_load: a %d-character kind name was refused:\n"
+                "  %s", HAMLET_DEFS_NAME - 1, g_err);
+        return 1;
+    }
+    id = hamlet_defs_kind_id(name);
+    k = hamlet_defs_kind(id);
+    if (id < 0 || k == NULL || strcmp(k->name, name) != 0)
+        return 2;
+    if (k->glyph != 'z' || k->parent != hamlet_defs_kind_id("tabula_rasa"))
+        return 3;
+    if (hamlet_defs_kind_id("folk") < 0)
+        return 4;
+    return 0;
+}
+
+/* N110: an over-long line is reported with the file it is in, in
+ * every table. A comment is enough: the length is checked first. */
+static int mode_longline(void)
+{
+    static const char *files[] = {
+        "categories.txt", "kinds.txt", "flags.txt", "materials.txt",
+        "tiles.txt", "feats.txt", "callings.txt", NULL
+    };
+    char longline[600], body[1024], want[64], tag[32];
+    int i;
+
+    memset(longline, 'x', 530);
+    longline[530] = '\0';
+    snprintf(body, sizeof body, "# %s\n", longline);
+    for (i = 0; files[i] != NULL; i++) {
+        snprintf(want, sizeof want, "line too long in %s", files[i]);
+        snprintf(tag, sizeof tag, "long%d", i);
+        if (must_refuse(tag, files[i], body, want) != 0)
+            return 1 + i;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     int folk, leftover, blank, hide, tender, flesh, wall, grass, deep;
     const hamlet_kind *k;
     const hamlet_tile *t;
     const hamlet_category *c;
-    char name32[HAMLET_DEFS_NAME + 8];
     char longline[600];
     char body[2048];
-    int i;
+    const char *tmp;
 
     g_src = getenv("HAMLET_DEFS");
     if (g_src == NULL || g_src[0] == '\0')
         g_src = "defs";
-    snprintf(g_tmp, sizeof g_tmp, "out/defs_bad");
-    if (mkdir("out", 0777) != 0 && errno != EEXIST)
+    /* The sheet names a folder inside its own scratch, which it
+     * removes; run by hand, the copies stay under out/. */
+    tmp = getenv("HAMLET_TEST_TMP");
+    if (tmp == NULL || tmp[0] == '\0') {
+        tmp = "out/defs_bad";
+        if (mkdir("out", 0777) != 0 && errno != EEXIST)
+            return 90;
+    }
+    if (strlen(tmp) >= sizeof g_tmp)
         return 90;
+    memcpy(g_tmp, tmp, strlen(tmp) + 1);
     if (mkdir(g_tmp, 0777) != 0 && errno != EEXIST)
         return 90;
+
+    if (argc > 1) {
+        if (strcmp(argv[1], "name32") == 0)
+            return mode_name32();
+        if (strcmp(argv[1], "name31") == 0)
+            return mode_name31();
+        if (strcmp(argv[1], "longline") == 0)
+            return mode_longline();
+        fprintf(stderr, "usage: defs_load [name32|name31|longline]\n");
+        return 89;
+    }
 
     /* C27: folk <-> leftover parent cycle must refuse by name. */
     if (must_refuse("cycle", "kinds.txt",
@@ -118,7 +288,8 @@ int main(void)
                     "\n"
                     "kind        leftover\n"
                     "parent      folk\n"
-                    "glyph       %\n") != 0)
+                    "glyph       %\n",
+                    "kind 'folk' parent cycle") != 0)
         return 91;
 
     /* N105: duplicate kind, bad number, overflow, unknown key, long line. */
@@ -133,7 +304,8 @@ int main(void)
                     "\n"
                     "kind        folk\n"
                     "parent      tabula_rasa\n"
-                    "glyph       @\n") != 0)
+                    "glyph       @\n",
+                    "duplicate kind 'folk'") != 0)
         return 92;
     if (must_refuse("badnum", "materials.txt",
                     "material        stone\n"
@@ -142,19 +314,22 @@ int main(void)
                     "weight          6\n"
                     "edge            1\n"
                     "flammability    0\n"
-                    "plant           0\n") != 0)
+                    "plant           0\n",
+                    "bad hardness for 'stone'") != 0)
         return 93;
     if (must_refuse("overflow", "kinds.txt",
                     "kind        tabula_rasa\n"
                     "parent      -\n"
                     "glyph       ?\n"
-                    "size        99999999999999999999\n") != 0)
+                    "size        99999999999999999999\n",
+                    "bad size for 'tabula_rasa'") != 0)
         return 94;
     if (must_refuse("unknown", "kinds.txt",
                     "kind        tabula_rasa\n"
                     "parent      -\n"
                     "glyph       ?\n"
-                    "colour      blue\n") != 0)
+                    "colour      blue\n",
+                    "unknown key 'colour' in kind 'tabula_rasa'") != 0)
         return 95;
 
     memset(longline, 'x', 520);
@@ -162,22 +337,22 @@ int main(void)
     snprintf(body, sizeof body,
              "kind        tabula_rasa\nparent      -\nglyph       ?\nnote        %s\n",
              longline);
-    if (must_refuse("longline", "kinds.txt", body) != 0)
+    if (must_refuse("longline", "kinds.txt", body,
+                    "line too long in kinds.txt") != 0)
         return 96;
 
-    /* N106: a name of exactly HAMLET_DEFS_NAME chars must be refused
-     * (the buffer has no room for a trailing NUL). */
-    for (i = 0; i < HAMLET_DEFS_NAME; i++)
-        name32[i] = 'n';
-    name32[HAMLET_DEFS_NAME] = '\0';
-    snprintf(body, sizeof body,
-             "kind        tabula_rasa\nparent      -\nglyph       ?\n\n"
-             "kind        %s\nparent      tabula_rasa\nglyph       z\n",
-             name32);
-    if ((int)strlen(name32) != HAMLET_DEFS_NAME)
-        return 97;
-    if (must_refuse("name32", "kinds.txt", body) != 0)
-        return 98;
+    /* N110 split the record word from the file name: these two
+     * refusals still speak of the record ("feat"), not of feats.txt. */
+    if (must_refuse("dupfeat", "feats.txt",
+                    "feat        alpha\n"
+                    "\n"
+                    "feat        alpha\n",
+                    "duplicate feat 'alpha'") != 0)
+        return 87;
+    if (must_refuse("loosefeat", "feats.txt",
+                    "hook        memory\n",
+                    "feat field 'hook' outside a record") != 0)
+        return 88;
 
     if (hamlet_defs_load(0) != 0) {
         fprintf(stderr, "defs_load: failed to load defs\n");

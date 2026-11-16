@@ -4,6 +4,13 @@
 p=0; f=0
 BIN=${BIN:-bin/hamlet}
 
+# Under make sanitize, a sanitizer report must not look like a refusal
+# (exit 1) or pass unseen (UBSan carries on by default): either one
+# stops the run with a code no check expects.
+ASAN_OPTIONS=${ASAN_OPTIONS:-exitcode=97}
+UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:exitcode=97}
+export ASAN_OPTIONS UBSAN_OPTIONS
+
 pass() { echo "PASS $1"; p=$((p+1)); }
 fail() { echo "FAIL $1   $2"; f=$((f+1)); }
 
@@ -19,10 +26,12 @@ want() {
     fi
 }
 
+# stdin is closed, so a run that should have been refused at its flags
+# cannot sit waiting for commands instead.
 dies() {
     name=$1
     shift
-    "$@" >/dev/null 2>&1
+    "$@" >/dev/null 2>&1 </dev/null
     if [ $? -eq 1 ]; then
         pass "$name"
     else
@@ -80,6 +89,56 @@ dies stats-and-time sh -c "$BIN --seed 1 --time 0 --cycle-stats"
 mkdir -p out
 dir=$(mktemp -d out/test.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
+
+# CONTRACT 3: a refused flag value is named on stderr, nothing is
+# dumped, and the exit is 1. The largest seed is still a seed.
+fv() {
+    "$BIN" "$@" < /dev/null > "$dir/fv.out" 2> "$dir/fv.err"
+    rc=$?
+    [ "$rc" -eq 1 ] && [ ! -s "$dir/fv.out" ] &&
+        [ "$(cat "$dir/fv.err")" = "$fv_want" ]
+}
+fv_ok=1
+fv_want="hamlet: not a number: abc"; fv --seed abc || fv_ok=0
+fv_want="hamlet: not a number: +1"; fv --seed +1 || fv_ok=0
+fv_want="hamlet: out of range: 2147483648"; fv --seed 2147483648 || fv_ok=0
+fv_want="hamlet: out of range: 10000001"; fv --ticks 10000001 || fv_ok=0
+"$BIN" --seed 2147483647 --ticks 0 < /dev/null > "$dir/fv.out" 2> "$dir/fv.err"
+rc=$?
+if [ "$fv_ok" -eq 1 ] && [ "$rc" -eq 0 ] && [ ! -s "$dir/fv.err" ] &&
+    grep -q '^seed 2147483647$' "$dir/fv.out"
+then
+    pass flag-refusal-voice
+else
+    fail flag-refusal-voice "want exit 1, no dump and the value named; seed 2147483647 accepted"
+    cat "$dir/fv.err"
+fi
+
+# An over-long command line ends the run from the CLI, by name.
+awk 'BEGIN { for (i = 0; i < 300; i++) printf "x"; printf "\n" }' |
+    "$BIN" --seed 1 > "$dir/ll.out" 2> "$dir/ll.err"
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -s "$dir/ll.out" ] &&
+    [ "$(cat "$dir/ll.err")" = "hamlet: line too long" ]
+then
+    pass line-too-long
+else
+    fail line-too-long "rc=$rc, want exit 1, no dump, 'hamlet: line too long'"
+    cat "$dir/ll.err"
+fi
+
+# quit stops the reading: a command after it does not run.
+printf 'quit\ncreate\n' | "$BIN" --seed 1 --ticks 0 > "$dir/quit" 2> "$dir/quit.err"
+rc=$?
+if [ "$rc" -eq 0 ] && [ ! -s "$dir/quit.err" ] &&
+    grep -q '^player 0$' "$dir/quit" && ! grep -q '^create ' "$dir/quit"
+then
+    pass quit-stops
+else
+    fail quit-stops "rc=$rc, a command after quit ran"
+    cat "$dir/quit.err"
+fi
+
 "$BIN" --seed 1 --ticks 20 < /dev/null > "$dir/a" 2>"$dir/a.err"
 rc=$?
 if [ "$rc" -ne 0 ]; then
@@ -906,7 +965,7 @@ fi
 # C27/N105/N106 refuse cases run inside the harness before the good load.
 if $hcc -I. -o "$dir/defs_load" test/defs_load.c hamlet_defs.c
 then
-    if HAMLET_DEFS="$HAMLET_DEFS" "$dir/defs_load"
+    if HAMLET_DEFS="$HAMLET_DEFS" HAMLET_TEST_TMP="$dir/defs_bad" "$dir/defs_load"
     then
         pass defs-load
     else
@@ -915,6 +974,27 @@ then
 else
     fail defs-load "harness did not compile"
 fi
+
+# N108: a kind name of exactly 32 characters is refused at the name,
+# with the name; 31 characters load. N110: an over-long line names
+# its file, in each of the seven tables. One good load per process,
+# so each case is its own run.
+for m in name32 name31 longline; do
+    case $m in
+        name32) name=defs-name-32 ;;
+        name31) name=defs-name-31 ;;
+        *) name=defs-line-file ;;
+    esac
+    if [ ! -x "$dir/defs_load" ]; then
+        fail "$name" "harness did not compile"
+    elif HAMLET_DEFS="$HAMLET_DEFS" HAMLET_TEST_TMP="$dir/defs_bad" \
+        "$dir/defs_load" "$m"
+    then
+        pass "$name"
+    else
+        fail "$name" "harness exit $?"
+    fi
+done
 
 # N107: needs cap at 100; hunger at the cap does no damage.
 if $hcc -I. -o "$dir/need_cap" test/need_cap.c hamlet_world.c hamlet_defs.c
@@ -943,6 +1023,241 @@ then
     fi
 else
     fail defs-embed "binary exited without defs/ in cwd"
+fi
+
+# N115: every source compiles without a warning under the build's flags.
+wok=1
+: > "$dir/warn.err"
+for src in hamlet.c hamlet_world.c hamlet_view.c hamlet_defs.c; do
+    $hcc -Werror -c -o "$dir/warn.o" "$src" 2>> "$dir/warn.err" || wok=0
+done
+if [ "$wok" -eq 1 ] && [ ! -s "$dir/warn.err" ]; then
+    pass build-no-warnings
+else
+    fail build-no-warnings "the build warns"
+    sed -n '1,12p' "$dir/warn.err"
+fi
+
+# N109: nothing in the files vigil links may end the process. Two
+# views of the same law: no call spelled in the source (a space before
+# the parenthesis counts), and no such symbol wanted by the objects.
+# The probe line shows the pattern can match, and a missing file or a
+# failed compile fails, so a clean result is a real one.
+lib="hamlet_world.c hamlet_view.c hamlet_defs.c"
+ends='(die|exit|_Exit|abort|assert)[[:space:]]*\('
+libok=1
+: > "$dir/exits"
+printf 'x = die ("y");\n' > "$dir/exit.probe"
+grep -q -E "$ends" "$dir/exit.probe" || libok=0
+for src in $lib; do
+    [ -s "$src" ] || libok=0
+    grep -n -E "$ends" "$src" >> "$dir/exits"
+    [ $? -eq 1 ] || libok=0
+    if cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -c -o "$dir/lib.o" "$src" \
+        2> /dev/null && nm -u "$dir/lib.o" > "$dir/lib.sym"
+    then
+        awk '{ print $NF }' "$dir/lib.sym" | grep -x -E \
+            '_?exit|_Exit|quick_exit|abort|__assert_fail|__assert' \
+            >> "$dir/exits" && libok=0
+    else
+        libok=0
+    fi
+done
+if [ "$libok" -eq 1 ]; then
+    pass no-exit-in-lib
+else
+    fail no-exit-in-lib "library code can end the process"
+    cat "$dir/exits"
+fi
+
+# N109: a broken world invariant stops the world; it does not end the
+# process. No command script can break one, so test/world_error.c sets
+# a trap in the world's public fields and lets the script on stdin
+# spring it through the CLI's own batch tail.
+#   werr_run MODE SCRIPT          run one mode; stdout, stderr and $rc kept
+#   werr_ok STDERR HEAD ROWS      exit 1, exactly STDERR on stderr (it
+#                                 ends in the reason), a dump that opens
+#                                 with HEAD (which holds the frozen tick
+#                                 and the error line in its place) and
+#                                 has ROWS map rows
+werr_run() {
+    printf '%b' "$2" | "$dir/world_error" "$1" > "$dir/we.out" 2> "$dir/we.err"
+    rc=$?
+}
+werr_ok() {
+    nhead=$(printf '%s\n' "$2" | wc -l | tr -d ' ')
+    rows=$(awk '/^map$/{p=1;next} p&&/^chars$/{exit} p' "$dir/we.out" | wc -l | tr -d ' ')
+    [ "$rc" -eq 1 ] &&
+        [ "$(cat "$dir/we.err")" = "$1" ] &&
+        [ "$(sed -n "1,${nhead}p" "$dir/we.out")" = "$2" ] &&
+        [ "$rows" -eq "$3" ] &&
+        grep -q '^chars$' "$dir/we.out" &&
+        grep -q '^log$' "$dir/we.out"
+}
+werr_show() {
+    echo "rc=$rc"
+    cat "$dir/we.err"
+    sed -n '1,10p' "$dir/we.out"
+}
+
+if $hcc -I. -o "$dir/world_error" test/world_error.c hamlet_world.c hamlet_view.c $defs_c
+then
+    # The village is regenerated with every actor slot taken. A later
+    # look still dumps, and the dump still says why.
+    werr_run actors 'w\nlook\n'
+    if werr_ok 'hamlet: world stopped: out of actors' 'seed 1
+tick 6
+view 1 0
+player 3
+live 2 0,0 1,0
+error out of actors
+map' 11 && [ "$(grep -c '^error out of actors$' "$dir/we.out")" -eq 2 ]
+    then
+        pass world-error-actors
+    else
+        fail world-error-actors "want exit 1 and 'error out of actors' in both dumps"
+        werr_show
+    fi
+
+    # Every scene slot is a transient and the village needs one.
+    werr_run slot 'w\n'
+    if werr_ok 'hamlet: world stopped: no scene slot' 'seed 1
+tick 6
+view 1 0
+player 3
+live 4 1,0 5,5 6,6 7,7
+error no scene slot
+map' 11
+    then
+        pass world-error-slot
+    else
+        fail world-error-slot "want exit 1 and 'error no scene slot' in the dump"
+        werr_show
+    fi
+
+    # The view scene is not loaded: the dump has no map rows to print.
+    # Nothing stores this stop (a reader finds it), and it holds all
+    # the same: possessing a villager would bring the view back.
+    werr_run view 'create\npossess 1\ne\ntick 5\n'
+    if werr_ok 'hamlet: world stopped: view scene missing' 'seed 1
+tick 0
+view 9 9
+player 0
+live 1 0,0
+error view scene missing
+map
+chars' 0
+    then
+        pass world-error-view
+    else
+        fail world-error-view "want exit 1, 'error view scene missing' and an empty map"
+        werr_show
+    fi
+
+    # A world that init left zeroed has no scene at all, and says so.
+    werr_run blank 'create\ntick 3\n'
+    if werr_ok 'hamlet: world stopped: world not initialised' 'seed 0
+tick 0
+view 0 0
+player 0
+live 0
+error world not initialised
+map
+chars' 0
+    then
+        pass world-error-blank
+    else
+        fail world-error-blank "want exit 1 and 'error world not initialised'"
+        werr_show
+    fi
+
+    # Once stopped, the world stays stopped: no new character, no
+    # tick, no step, no possession. Commands are still read and
+    # checked, so a bad one is still refused, and the reason for the
+    # stop comes last on stderr.
+    werr_run sticky 'w\ncreate\ntick 50\ne\npossess 1063\ne x\npossess abc\ntick 1 2\nbogus\n'
+    at=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==3{print $6, $7, $8, $9}' "$dir/we.out")
+    if werr_ok 'hamlet: unexpected operand: x
+hamlet: not a number: abc
+hamlet: unexpected operand: 2
+hamlet: unknown command: bogus
+hamlet: world stopped: no scene slot' 'seed 1
+tick 6
+view 1 0
+player 3
+live 4 1,0 5,5 6,6 7,7
+error no scene slot
+map' 11 && [ "$at" = "0 5 1 0" ]
+    then
+        pass world-error-sticky
+    else
+        fail world-error-sticky "the world changed after the error; player at [$at]"
+        werr_show
+    fi
+
+    # The display path: a stopped world is the title-only frame until
+    # the cycle boundary, and the next cycle starts clean.
+    for m in title reroll; do
+        if "$dir/world_error" "$m" < /dev/null > /dev/null 2> "$dir/ve.err"
+        then
+            pass "view-error-$m"
+        else
+            fail "view-error-$m" "harness exit $?: $(cat "$dir/ve.err")"
+        fi
+    done
+
+    # --time/--ppm on a stopped world: the PPM is still written (the
+    # same bytes as the title-only frame of a world that never
+    # loaded), the frame meta still prints, the reason goes to stderr,
+    # and the exit is 1.
+    mkdir -p "$dir/nodefs"
+    HAMLET_DEFS="$dir/nodefs" "$BIN" --seed 1 --time 0 \
+        --ppm "$dir/title.ppm" > /dev/null 2>&1
+    "$dir/world_error" show "$dir/stopped.ppm" < /dev/null \
+        > "$dir/ve.out" 2> "$dir/ve.err"
+    rc=$?
+    if [ "$rc" -eq 1 ] &&
+        [ "$(cat "$dir/ve.err")" = "hamlet: world stopped: out of actors" ] &&
+        [ "$(cat "$dir/ve.out")" = "base 1
+cycle 1
+seed 1
+tick 106
+time 37.500" ] &&
+        [ -s "$dir/title.ppm" ] && cmp -s "$dir/title.ppm" "$dir/stopped.ppm"
+    then
+        pass view-error-exit
+    else
+        fail view-error-exit "rc=$rc, want exit 1, the reason, the meta and a title-only PPM"
+        cat "$dir/ve.err" "$dir/ve.out"
+    fi
+else
+    for name in world-error-actors world-error-slot world-error-view \
+        world-error-blank world-error-sticky view-error-title \
+        view-error-reroll view-error-exit
+    do
+        fail "$name" "harness did not compile"
+    done
+fi
+
+# The former exit sites no public call can reach, called directly.
+if $hcc -I. -o "$dir/world_static" test/world_static.c $defs_c
+then
+    for m in evict kind logcut; do
+        case $m in
+            logcut) name=log-cut ;;
+            *) name=world-error-$m ;;
+        esac
+        if HAMLET_DEFS="$HAMLET_DEFS" "$dir/world_static" "$m" 2> "$dir/ws.err"
+        then
+            pass "$name"
+        else
+            fail "$name" "harness exit $?: $(cat "$dir/ws.err")"
+        fi
+    done
+else
+    for name in world-error-evict world-error-kind log-cut; do
+        fail "$name" "harness did not compile"
+    done
 fi
 
 echo "== $p pass, $f fail"
