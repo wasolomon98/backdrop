@@ -284,10 +284,79 @@ that adds look mode.
   Entering a fourth *other* room evicts the least recently visited
   non-village scene (tie: lower x, then lower y). An evicted scene is
   forgotten; walking back regenerates it from the seed and its
-  coordinates.
+  coordinates: its terrain is the same, tile for tile (see Rolls).
 - Other scenes start empty and do not spawn. NPCs cannot walk between
   scenes, and they cannot step onto the door corridors, so a creature
   lives and dies in the quarter of the village it was born in.
+
+## Rolls
+
+Everything the world leaves to chance is one call,
+`hamlet_roll(seed, tick, who, why, n)` (`hamlet_roll.h`): a whole
+number from 0 to n - 1 that depends on those five numbers and on
+nothing else. There is no generator and no state: a draw cannot move
+another draw, there is nothing of the dice to save, and any draw can
+be worked out again afterwards, on any machine. `hamlet_world.c`
+needs `hamlet_roll.c` wherever it is linked: a host that vendors the
+world, as vigil does, takes `hamlet_roll.c` and `hamlet_roll.h` too.
+
+A draw's name is the first four numbers. `seed` is the world's seed.
+`tick` is the tick being played, or 0 for terrain, which may not
+depend on when a scene is first walked into. `who` is whose draw it
+is, and `why` what it decides:
+
+| why | number | who | tick | n | the rule |
+| --- | --- | --- | --- | --- | --- |
+| `HAMLET_WHY_TERRAIN_WALL` | 1 | the tile's key | 0 | 7 | a tile off the edge and the door cross is a wall on 0 |
+| `HAMLET_WHY_TERRAIN_BRUSH` | 2 | the tile's key | 0 | 5 | a floor tile off the cross grows brush on 0 |
+| `HAMLET_WHY_WANDER_DIR` | 3 | the creature's id | the tick | 4 | a wanderer's step: 0 north, 1 south, 2 east, 3 west |
+| `HAMLET_WHY_SPAWN_GATE` | 4 | the village's key | the tick | `spawn_mod` | the village may spawn on 0 |
+| `HAMLET_WHY_SPAWN_PICK` | 5 | the village's key | the tick | the free tiles | which of them, counted in row order |
+| `HAMLET_WHY_SPAWN_FACTION` | 6 | the village's key | the tick | 2 | the newborn's faction |
+
+When each is drawn is the rules' business, as it always was:
+
+- The two founders' tiles of the village, (2,3) and (4,3), are floor
+  whatever their rolls say.
+- A creature whose mind chose to wander draws its step, unless an
+  enemy stands beside it: then it steps away from the enemy and draws
+  nothing (`last_act` says `wander` all the same).
+- The village's gate is drawn on every tick, before anything else is
+  asked. The pick and the faction are drawn only if the gate opened,
+  the village is under its cap and a tile is free. A tile is free if
+  it can be walked on (floor or brush), is off the door cross and has
+  no living creature on it, as the board stands after that tick's
+  moves and fights.
+
+The numbers only grow: a why is never given another purpose, or every
+world would change. `HAMLET_WHY_TEST` (255) is for tests. In unsigned
+32-bit arithmetic the key of scene (sx, sy) is `((sx & 0x7ff) << 21) |
+((sy & 0x7ff) << 10)`, and the key of its tile at x, y is that with
+`1 + y * 11 + x` in the low 10 bits (11 is the plate's width). Keys
+are distinct for scenes from -1024 to 1023 each way and up to 1,023
+tiles a scene, and wrap beyond: a scene 2,048 scenes away has the
+same terrain.
+
+`n` is not part of the name. It scales the same draw: the roll is the
+whole part of a fraction of n, and the fraction is the name's alone.
+A run under another `spawn_mod` therefore has the terrain it had, and
+every draw of the same name falls where it fell (who is there to draw
+it may differ, since other creatures are born). The gate itself
+nests: a tick on which it opens under one `spawn_mod` is a tick on
+which it opens under every smaller one. The header says how the number is worked out
+(SplitMix64's finaliser over the four words, then a multiply and a
+shift) in enough words to write it again; the sheet does, in Python.
+
+So "why did a creature appear there?" has an answer that can be
+checked. For seed 1 the village's gate first opens at tick 3
+(`hamlet_roll(1, 3, 0, 4, 8)` is 0), the newborn is of faction 1
+(`hamlet_roll(1, 3, 0, 6, 2)`), and its tile is the one
+`hamlet_roll(1, 3, 0, 5, k)` counts to among the k tiles then free.
+
+A world asks for its rolls in one place, and a roll with no outcomes
+(n of 0), which no rule can ask for, stops the world with `a roll
+with no outcomes`. The seeds of the display's cycles are still made
+by `hamlet_cycle_seed`, which was a pure function already.
 
 ## Tuning
 
@@ -513,8 +582,9 @@ rerolls the village from a fresh seed (derived from the base seed and
 the cycle number; cycle 1 keeps the base seed) after 600 ticks or when
 no one is left alive, whichever is first.
 
-`hamlet_world.c`, `hamlet_view.c` and `hamlet_defs.c` are the files
-vigil links, and nothing in them ends the process. If the world stops
+`hamlet_world.c`, `hamlet_roll.c`, `hamlet_view.c` and `hamlet_defs.c`
+are the files a host such as vigil links, and nothing in them ends
+the process. If the world stops
 on an error (`hamlet_world_error()` says which), the frame shows only
 `THE GARDEN` until that cycle's 600 ticks are up on the display clock,
 and the next cycle starts as usual. `--time` and `--ppm` still write
