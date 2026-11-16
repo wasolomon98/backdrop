@@ -8,6 +8,7 @@
 #ifndef HAMLET_WORLD_H
 #define HAMLET_WORLD_H
 
+#include "hamlet_defs.h"
 #include <stdio.h>
 #include <stdint.h>
 
@@ -41,6 +42,10 @@ typedef struct {
     int sx;
     int sy;
     int alive;
+    int kind;                   /* defs id */
+    unsigned traits;            /* bitset; systems check these */
+    int attr[HAMLET_NATTR];
+    int need[HAMLET_NNEED];
 } hamlet_actor;
 
 typedef struct {

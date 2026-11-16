@@ -41,6 +41,7 @@ typedef hamlet_world world;
 
 static const char *prog = "hamlet";
 static int g_refused;
+static int g_kind_folk = -1;
 
 /* --------------------------------------------------------------------------- */
 
@@ -273,6 +274,22 @@ static actor *alloc_actor(world *w)
     return NULL;
 }
 
+static void apply_kind(actor *a, int kind, unsigned extra)
+{
+    const hamlet_kind *k;
+    int i;
+
+    k = hamlet_defs_kind(kind);
+    if (k == NULL)
+        die("unknown kind id");
+    a->kind = kind;
+    a->traits = k->flags | extra;
+    for (i = 0; i < HAMLET_NATTR; i++)
+        a->attr[i] = k->attr[i];
+    for (i = 0; i < HAMLET_NNEED; i++)
+        a->need[i] = 0;
+}
+
 static void place_actor(actor *a, int faction, int sx, int sy, int x, int y)
 {
     a->faction = faction;
@@ -283,6 +300,9 @@ static void place_actor(actor *a, int faction, int sx, int sy, int x, int y)
     a->sy = sy;
     a->x = x;
     a->y = y;
+    /* Founders, spawns, and create are folk (grown). Combat still
+     * uses the existing str/hp constants so the gold dump is unchanged. */
+    apply_kind(a, g_kind_folk, 0);
 }
 
 static void sort_ints(int *v, int n)
@@ -448,6 +468,11 @@ static scene *ensure_scene(world *w, int sx, int sy)
 
 static void world_init(world *w, int seed)
 {
+    if (hamlet_defs_load(NULL) != 0)
+        die("failed to load defs");
+    g_kind_folk = hamlet_defs_kind_id("folk");
+    if (g_kind_folk < 0)
+        die("folk kind missing");
     memset(w, 0, sizeof *w);
     w->seed = seed;
     w->next_id = 1;
@@ -790,6 +815,7 @@ static void cmd_create(world *w)
         return;
     }
     place_actor(a, 0, s->sx, s->sy, px, py);
+    a->traits |= HAMLET_TRAIT_AWAKE;
     w->player = a->id;
     add_log(w, "create %d", a->id);
 }
@@ -812,6 +838,7 @@ static void cmd_possess(world *w, int id)
         return;
     }
     w->player = a->id;
+    a->traits |= HAMLET_TRAIT_POSSESSED;
     w->view_sx = a->sx;
     w->view_sy = a->sy;
     s = find_scene_mut(w, a->sx, a->sy);

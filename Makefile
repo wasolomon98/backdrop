@@ -7,8 +7,8 @@ CC     = cc
 CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Wpedantic \
          -Werror=implicit-function-declaration
 
-SRC = hamlet.c hamlet_world.c hamlet_view.c
-HDR = hamlet_world.h hamlet_view.h
+SRC = hamlet.c hamlet_world.c hamlet_view.c hamlet_defs.c
+HDR = hamlet_world.h hamlet_view.h hamlet_defs.h
 
 all: bin/hamlet
 
