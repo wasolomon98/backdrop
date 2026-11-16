@@ -889,6 +889,32 @@ else
     fail ppm-palette "ppm palette/grid/log checks failed"
 fi
 
+# Kind glyphs (not faction letters) on the batch map.
+"$BIN" --seed 1 --ticks 0 < /dev/null > "$dir/glyphs" 2>/dev/null
+map=$(awk '/^map$/{p=1;next} /^chars$/{exit} p' "$dir/glyphs")
+if printf '%s\n' "$map" | grep -q '@' &&
+   ! printf '%s\n' "$map" | grep -q 'A' &&
+   ! printf '%s\n' "$map" | grep -q 'B'
+then
+    pass map-kind-glyphs
+else
+    fail map-kind-glyphs "want kind glyph @, not faction letters"; printf '%s\n' "$map"
+fi
+
+# Over 8 display hours, both factions should usually last the cycle
+# and not be wiped in the first 50 ticks.
+if $hcc -I. -o "$dir/faction_cycle" test/faction_cycle.c hamlet_view.c hamlet_world.c $defs_c
+then
+    if HAMLET_DEFS="$HAMLET_DEFS" "$dir/faction_cycle" > "$dir/faction_cycle.out"
+    then
+        pass faction-cycle-8h
+    else
+        fail faction-cycle-8h "survival thresholds not met"; cat "$dir/faction_cycle.out"
+    fi
+else
+    fail faction-cycle-8h "harness did not compile"
+fi
+
 # Lexicon tables load from defs/ and resolve names to ids.
 if $hcc -I. -o "$dir/defs_load" test/defs_load.c hamlet_defs.c
 then
