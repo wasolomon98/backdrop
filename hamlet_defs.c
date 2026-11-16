@@ -386,42 +386,6 @@ static int parse_temper(const char *val, unsigned *mask, int *temper)
     return *mask != 0 ? 0 : -1;
 }
 
-static int parse_feat_tokens(const char *val, unsigned long long *add,
-                             unsigned long long *sub)
-{
-    char buf[256], *tok, *save;
-
-    *add = 0;
-    *sub = 0;
-    if (val == NULL || val[0] == '\0' || strcmp(val, "-") == 0)
-        return 0;
-    if (strlen(val) >= sizeof buf)
-        return -1;
-    memcpy(buf, val, strlen(val) + 1);
-    for (tok = strtok_r(buf, " 	", &save); tok != NULL;
-         tok = strtok_r(NULL, " 	", &save)) {
-        int rem = 0, id;
-        const char *nm = tok;
-        if (tok[0] == '-') {
-            rem = 1;
-            nm = tok + 1;
-        }
-        id = find_named(g_feat, g_nfeat, nm);
-        if (id < 0) {
-            /* Feats load after kinds; record the name as a pending
-             * token by leaving it unresolved only if the table is
-             * still empty. Callers resolve again after feats load. */
-            fprintf(stderr, "hamlet: unknown feat '%s'\n", tok);
-            return -1;
-        }
-        if (rem)
-            *sub |= 1ull << id;
-        else
-            *add |= 1ull << id;
-    }
-    return 0;
-}
-
 static int parse_flags(const char *val, unsigned *add, unsigned *sub)
 {
     char buf[256], *tok, *save;
