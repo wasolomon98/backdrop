@@ -753,6 +753,60 @@ else
     fail seed-file-bad "want fallback 1"; cat "$dir/badfile"
 fi
 
+# N49: a leading + is refused; a trailing CR is stripped.
+printf '+7\n' > "$dir/seedcwd/hamlet.seed"
+( cd "$dir/seedcwd" && "$abs" --time 0 > "../plusfile" 2>/dev/null )
+if grep -q '^base 1$' "$dir/plusfile" && grep -q '^seed 1$' "$dir/plusfile"
+then
+    pass seed-file-plus
+else
+    fail seed-file-plus "want fallback 1"; cat "$dir/plusfile"
+fi
+printf '7\r\n' > "$dir/seedcwd/hamlet.seed"
+( cd "$dir/seedcwd" && "$abs" --time 0 > "../crfile" 2>/dev/null )
+if grep -q '^base 7$' "$dir/crfile" && grep -q '^seed 7$' "$dir/crfile"
+then
+    pass seed-file-cr
+else
+    fail seed-file-cr "want base/seed 7"; cat "$dir/crfile"
+fi
+
+# R3: a FIFO named hamlet.seed must not block, and is ignored.
+mkdir -p "$dir/fifocwd"
+mkfifo "$dir/fifocwd/hamlet.seed"
+if timeout 2 sh -c "cd \"$dir/fifocwd\" && \"$abs\" --time 0 > \"../fiforun\" 2>/dev/null"
+then
+    if grep -q '^base 1$' "$dir/fiforun" && grep -q '^seed 1$' "$dir/fiforun"
+    then
+        pass seed-file-fifo
+    else
+        fail seed-file-fifo "want fallback 1"; cat "$dir/fiforun"
+    fi
+else
+    fail seed-file-fifo "blocked or failed (status $?)"
+fi
+
+# N48: changing hamlet.seed mid-cycle takes effect at the next cycle.
+hcc="cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Wpedantic"
+case $BIN in
+    *sanitize*)
+        hcc="cc -std=c99 -D_POSIX_C_SOURCE=200809L -O1 -g -Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer"
+        ;;
+esac
+mkdir -p "$dir/cyclecwd"
+if $hcc -I. -o "$dir/seed_cycle" test/seed_cycle.c hamlet_view.c hamlet_world.c
+then
+    hcyc=$(pwd)/$dir/seed_cycle
+    if ( cd "$dir/cyclecwd" && "$hcyc" )
+    then
+        pass seed-file-cycle
+    else
+        fail seed-file-cycle "harness exit $?"
+    fi
+else
+    fail seed-file-cycle "harness did not compile"
+fi
+
 # D1: gold sha of the 25 s PPM, palette-only, and the four frame mutants.
 goldppm=test/gold/seed1-time25.ppm.sha256
 "$BIN" --seed 1 --time 25 --ppm "$dir/still.ppm" > /dev/null 2>&1
