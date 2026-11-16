@@ -1239,6 +1239,36 @@ else
     done
 fi
 
+# The same honesty when the tables do not load. --time used to print
+# the meta of an empty world and exit 0, and --cycle-stats never
+# returned: it retried the load for ever.
+mkdir -p "$dir/nodefs"
+HAMLET_DEFS="$dir/nodefs" "$BIN" --seed 1 --time 0 > "$dir/nd.out" 2> "$dir/nd.err"
+rc=$?
+if [ "$rc" -eq 1 ] && grep -q '^hamlet: failed to load defs$' "$dir/nd.err" &&
+    [ "$(cat "$dir/nd.out")" = "base 1
+cycle 1
+seed 0
+tick 0
+time 0.000" ]
+then
+    pass time-defs-fail
+else
+    fail time-defs-fail "rc=$rc, want exit 1, 'failed to load defs' and the meta"
+    sed -n '1,4p' "$dir/nd.err"
+fi
+HAMLET_DEFS="$dir/nodefs" timeout 5 "$BIN" --seed 1 --cycle-stats \
+    > "$dir/ns.out" 2> "$dir/ns.err"
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -s "$dir/ns.out" ] &&
+    grep -q '^hamlet: failed to load defs$' "$dir/ns.err"
+then
+    pass stats-defs-fail
+else
+    fail stats-defs-fail "rc=$rc (124 is a hang), want exit 1 and 'failed to load defs'"
+    sed -n '1,4p' "$dir/ns.err"
+fi
+
 # The former exit sites no public call can reach, called directly.
 if $hcc -I. -o "$dir/world_static" test/world_static.c $defs_c
 then
