@@ -9,20 +9,26 @@ CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Wpedantic \
 
 SRC = hamlet.c hamlet_world.c hamlet_view.c hamlet_defs.c
 HDR = hamlet_world.h hamlet_view.h hamlet_defs.h
+EMBED = hamlet_defs_embed.h
+DEFS_TXT = defs/categories.txt defs/kinds.txt defs/flags.txt \
+           defs/materials.txt defs/tiles.txt defs/feats.txt defs/callings.txt
 
 all: bin/hamlet
 
 bin:
 	mkdir -p bin
 
-bin/hamlet: $(SRC) $(HDR) | bin
+$(EMBED): $(DEFS_TXT) scripts/embed_defs.py
+	python3 scripts/embed_defs.py defs $@
+
+bin/hamlet: $(SRC) $(HDR) $(EMBED) | bin
 	$(CC) $(CFLAGS) -o $@ $(SRC)
 
 test: all
 	sh test.sh
 
 # Optional; not part of make test. Memory-handling review under ASan (STYLE T6).
-sanitize: bin
+sanitize: bin $(EMBED)
 	$(CC) -std=c99 -D_POSIX_C_SOURCE=200809L -O1 -g -Wall -Wextra -Wpedantic \
 		-Werror=implicit-function-declaration \
 		-fsanitize=address,undefined -fno-omit-frame-pointer \
@@ -34,6 +40,6 @@ check:
 	@echo "make: dependencies present"
 
 clean:
-	rm -f bin/hamlet bin/hamlet-sanitize
+	rm -f bin/hamlet bin/hamlet-sanitize $(EMBED)
 
 .PHONY: all test sanitize check clean

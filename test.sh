@@ -41,6 +41,14 @@ if [ -z "$HAMLET_DEFS" ]; then
     export HAMLET_DEFS
 fi
 
+# C28: the loader also compiles against the embedded tables.
+if [ ! -f hamlet_defs_embed.h ]; then
+    python3 scripts/embed_defs.py defs hamlet_defs_embed.h || {
+        echo "test.sh: failed to generate hamlet_defs_embed.h" >&2
+        exit 1
+    }
+fi
+
 USAGE="usage: hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]"
 want help-stdout "$USAGE" "$BIN" --help
 want help-h      "$USAGE" "$BIN" -h
@@ -909,7 +917,7 @@ else
 fi
 
 # N107: needs cap at 100; hunger at the cap does no damage.
-if $hcc -I. -o "$dir/need_cap" test/need_cap.c hamlet_world.c hamlet_defs.c $defs_c
+if $hcc -I. -o "$dir/need_cap" test/need_cap.c hamlet_world.c hamlet_defs.c
 then
     if HAMLET_DEFS="$HAMLET_DEFS" "$dir/need_cap"
     then
@@ -923,14 +931,15 @@ fi
 
 # C28: embedded defs load with no path, no $HAMLET_DEFS, and no defs/ in cwd.
 absbin=$(CDPATH= cd -- "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
-mkdir -p "$dir/emptycwd"
-if ( cd "$dir/emptycwd" && env -u HAMLET_DEFS "$absbin" --seed 1 --ticks 0 < /dev/null > "$dir/embed.out" )
+absdir=$(CDPATH= cd -- "$dir" && pwd)
+mkdir -p "$absdir/emptycwd"
+if ( cd "$absdir/emptycwd" && env -u HAMLET_DEFS "$absbin" --seed 1 --ticks 0 < /dev/null > "$absdir/embed.out" )
 then
-    if grep -q '^seed 1$' "$dir/embed.out" && grep -q '^tick 0$' "$dir/embed.out"
+    if grep -q '^seed 1$' "$absdir/embed.out" && grep -q '^tick 0$' "$absdir/embed.out"
     then
         pass defs-embed
     else
-        fail defs-embed "dump missing seed/tick"; cat "$dir/embed.out"
+        fail defs-embed "dump missing seed/tick"; cat "$absdir/embed.out"
     fi
 else
     fail defs-embed "binary exited without defs/ in cwd"

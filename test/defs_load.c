@@ -95,7 +95,6 @@ int main(void)
     char longline[600];
     char body[2048];
     int i;
-    FILE *fp;
 
     g_src = getenv("HAMLET_DEFS");
     if (g_src == NULL || g_src[0] == '\0')

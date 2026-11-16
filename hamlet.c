@@ -193,7 +193,10 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    hamlet_world_init(&w, seed);
+    if (hamlet_world_init(&w, seed) != 0) {
+        fprintf(stderr, "%s: failed to load defs\n", prog);
+        return 1;
+    }
     if (ticks >= 0) {
         for (t = 0; t < ticks; t++)
             hamlet_world_tick(&w);

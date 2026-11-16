@@ -206,6 +206,9 @@ static int clamp_need(int v)
     return v;
 }
 
+/* Hunger and rest clamp at 100. A need stuck at the cap does
+ * not deal damage; starvation is not simulated yet (N107). */
+
 static char actor_glyph(const actor *a)
 {
     const hamlet_kind *k = hamlet_defs_kind(a->kind);
@@ -530,22 +533,23 @@ static scene *ensure_scene(world *w, int sx, int sy)
     return s;
 }
 
-static void world_init(world *w, int seed)
+static int world_init(world *w, int seed)
 {
+    memset(w, 0, sizeof *w);
     if (hamlet_defs_load(NULL) != 0)
-        die("failed to load defs");
+        return -1;
     g_kind_folk = hamlet_defs_kind_id("folk");
     if (g_kind_folk < 0)
-        die("folk kind missing");
+        return -1;
     {
         int brush = hamlet_defs_tile_id("brush");
         const hamlet_tile *t = hamlet_defs_tile(brush);
         g_glyph_brush = (t != NULL) ? t->glyph : '\0';
     }
-    memset(w, 0, sizeof *w);
     w->seed = seed;
     w->next_id = 1;
     ensure_scene(w, 0, 0);
+    return 0;
 }
 
 /* --------------------------------------------------------------------------- */
@@ -1397,9 +1401,9 @@ int hamlet_refused(void)
     return g_refused;
 }
 
-void hamlet_world_init(hamlet_world *w, int seed)
+int hamlet_world_init(hamlet_world *w, int seed)
 {
-    world_init(w, seed);
+    return world_init(w, seed);
 }
 
 void hamlet_world_tick(hamlet_world *w)

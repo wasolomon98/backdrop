@@ -4,11 +4,14 @@
  * blocks as described in hamlet-design/defs and lexicon.proposal.md.
  */
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "hamlet_defs.h"
+#include "hamlet_defs_embed.h"
 
 typedef struct {
     char name[HAMLET_DEFS_NAME];
@@ -53,6 +56,7 @@ typedef struct {
     int has_size, has_material, has_sense, has_life, has_grow;
     int has_faction, has_attitude;
     int resolved;
+    int resolving;
 } kind_raw;
 
 static int g_loaded;
@@ -85,6 +89,47 @@ static int skip_line(char *s)
 {
     trim(s);
     return s[0] == '\0' || s[0] == '#';
+}
+
+static int parse_int(const char *s, long min, long max, long *out)
+{
+    char *end;
+    long v;
+
+    if (s == NULL || s[0] == '\0')
+        return -1;
+    errno = 0;
+    v = strtol(s, &end, 10);
+    if (end == s || *end != '\0' || errno == ERANGE || v < min || v > max)
+        return -1;
+    *out = v;
+    return 0;
+}
+
+static int def_getline(FILE *fp, char *buf, int cap, const char *what)
+{
+    size_t n;
+
+    if (fgets(buf, cap, fp) == NULL)
+        return 0;
+    n = strlen(buf);
+    if (n == (size_t)cap - 1 && buf[n - 1] != '\n' && !feof(fp)) {
+        fprintf(stderr, "hamlet: line too long in %s\n",
+                what ? what : "defs");
+        return -1;
+    }
+    return 1;
+}
+
+static int known_key(const char *key, const char *const *keys)
+{
+    int i;
+
+    for (i = 0; keys[i] != NULL; i++) {
+        if (strcmp(key, keys[i]) == 0)
+            return 1;
+    }
+    return 0;
 }
 
 static int copy_name(char *dst, const char *src)
@@ -265,7 +310,12 @@ static int parse_need_line(const char *val, int *idx, hamlet_need_spec *out)
             tok = strtok_r(NULL, " 	", &save);
             if (tok == NULL)
                 return -1;
-            out->rate = atoi(tok);
+            {
+                long v;
+                if (parse_int(tok, 0, 100, &v) != 0)
+                    return -1;
+                out->rate = (int)v;
+            }
         } else if (strcmp(tok, "satisfied_by") == 0) {
             tok = strtok_r(NULL, " 	", &save);
             while (tok != NULL) {
@@ -323,7 +373,12 @@ static int parse_temper(const char *val, unsigned *mask, int *temper)
         num = strtok_r(NULL, " 	", &save);
         if (idx < 0 || num == NULL)
             return -1;
-        v = atoi(num);
+        {
+            long lv;
+            if (parse_int(num, -20, 20, &lv) != 0)
+                return -1;
+            v = (int)lv;
+        }
         temper[idx] = v;
         *mask |= 1u << idx;
         tok = strtok_r(NULL, " 	", &save);
@@ -416,9 +471,12 @@ static int parse_attr(const char *val, int *attr, unsigned *mask)
         num = strtok_r(NULL, " 	", &save);
         if (idx < 0 || num == NULL)
             return -1;
-        v = atoi(num);
-        if (v < 0 || v > 20)
-            return -1;
+        {
+            long lv;
+            if (parse_int(num, 0, 20, &lv) != 0)
+                return -1;
+            v = (int)lv;
+        }
         attr[idx] = v;
         *mask |= 1u << idx;
         seen++;
@@ -459,6 +517,15 @@ static int flush_kind(kind_raw *cur, int *open)
         fprintf(stderr, "hamlet: kind record missing name\n");
         return -1;
     }
+    {
+        int i;
+        for (i = 0; i < g_nkind; i++) {
+            if (strcmp(g_raw[i].name, cur->name) == 0) {
+                fprintf(stderr, "hamlet: duplicate kind '%s'\n", cur->name);
+                return -1;
+            }
+        }
+    }
     if (g_nkind >= HAMLET_DEFS_MAX) {
         fprintf(stderr, "hamlet: too many kinds\n");
         return -1;
@@ -474,10 +541,11 @@ static int parse_kinds(FILE *fp)
 {
     char line[512];
     kind_raw cur;
-    int open = 0;
+    int open = 0, rd = 0;
+    const char *what = "kinds.txt";
 
     memset(&cur, 0, sizeof cur);
-    while (fgets(line, sizeof line, fp) != NULL) {
+    while ((rd = def_getline(fp, line, sizeof line, what)) == 1) {
         char *key, *val;
         if (skip_line(line)) {
             if (flush_kind(&cur, &open) != 0)
@@ -552,6 +620,11 @@ static int parse_kinds(FILE *fp)
         } else if (strcmp(key, "skill_w") == 0) {
             cur.has_skill_w = 1;
         } else if (strcmp(key, "size") == 0) {
+            long v;
+            if (parse_int(val, 0, 1000, &v) != 0) {
+                fprintf(stderr, "hamlet: bad size for '%s'\n", cur.name);
+                return -1;
+            }
             cur.has_size = 1;
         } else if (strcmp(key, "material") == 0) {
             cur.has_material = 1;
@@ -565,11 +638,16 @@ static int parse_kinds(FILE *fp)
             cur.has_faction = 1;
         } else if (strcmp(key, "attitude") == 0) {
             cur.has_attitude = 1;
-        } else if (strcmp(key, "kind") != 0 && strcmp(key, "parent") != 0 &&
-                   strcmp(key, "note") != 0) {
-            /* Unknown keys are ignored so a later table can grow. */
+        } else if (strcmp(key, "note") == 0) {
+            /* annotation only */
+        } else if (strcmp(key, "kind") != 0 && strcmp(key, "parent") != 0) {
+            fprintf(stderr, "hamlet: unknown key '%s' in kind '%s'\n",
+                    key, cur.name[0] ? cur.name : "?");
+            return -1;
         }
     }
+    if (rd < 0)
+        return -1;
     return flush_kind(&cur, &open);
 }
 
@@ -594,8 +672,13 @@ static int resolve_kind(int id)
         return -1;
     if (g_raw[id].resolved)
         return 0;
+    if (g_raw[id].resolving) {
+        fprintf(stderr, "hamlet: kind '%s' parent cycle\n", g_raw[id].name);
+        return -1;
+    }
     r = &g_raw[id];
     k = &g_kind[id];
+    r->resolving = 1;
     memset(k, 0, sizeof *k);
     if (copy_name(k->name, r->name) != 0)
         return -1;
@@ -665,10 +748,10 @@ static int parse_named_file(FILE *fp, named *tab, int *n, const char *type,
 {
     char line[512];
     char cur[HAMLET_DEFS_NAME];
-    int open = 0;
+    int open = 0, rd = 0;
 
     cur[0] = '\0';
-    while (fgets(line, sizeof line, fp) != NULL) {
+    while ((rd = def_getline(fp, line, sizeof line, what)) == 1) {
         char *key, *val;
         if (skip_line(line)) {
             open = 0;
@@ -687,10 +770,27 @@ static int parse_named_file(FILE *fp, named *tab, int *n, const char *type,
             fprintf(stderr, "hamlet: %s field '%s' outside a record\n",
                     what, key);
             return -1;
+        } else if (strcmp(type, "feat") == 0) {
+            static const char *keys[] = {
+                "feat", "hook", "adds", "requires", "note", NULL
+            };
+            if (!known_key(key, keys)) {
+                fprintf(stderr, "hamlet: unknown key '%s' in feat\n", key);
+                return -1;
+            }
+        } else if (strcmp(type, "calling") == 0) {
+            static const char *keys[] = {
+                "calling", "feats", "attr_w", "skill_w", "note", NULL
+            };
+            if (!known_key(key, keys)) {
+                fprintf(stderr, "hamlet: unknown key '%s' in calling\n", key);
+                return -1;
+            }
         }
-        /* other keys ignored */
         (void)cur;
     }
+    if (rd < 0)
+        return -1;
     return 0;
 }
 
@@ -706,10 +806,11 @@ static int parse_categories(FILE *fp)
 {
     char line[512];
     hamlet_category cur;
-    int open = 0;
+    int open = 0, rd = 0;
+    const char *what = "categories.txt";
 
     memset(&cur, 0, sizeof cur);
-    while (fgets(line, sizeof line, fp) != NULL) {
+    while ((rd = def_getline(fp, line, sizeof line, what)) == 1) {
         char *key, *val;
         if (skip_line(line)) {
             if (open) {
@@ -741,8 +842,19 @@ static int parse_categories(FILE *fp)
                 fprintf(stderr, "hamlet: bad category glyph\n");
                 return -1;
             }
+        } else {
+            static const char *keys[] = {
+                "category", "status", "source", "members", "glyph", "note",
+                NULL
+            };
+            if (!known_key(key, keys)) {
+                fprintf(stderr, "hamlet: unknown key '%s' in category\n", key);
+                return -1;
+            }
         }
     }
+    if (rd < 0)
+        return -1;
     if (open) {
         if (g_ncat >= HAMLET_DEFS_MAX)
             return -1;
@@ -755,13 +867,14 @@ static int parse_tiles(FILE *fp)
 {
     char line[512];
     hamlet_tile cur;
-    int open = 0, has_mat = 0;
+    int open = 0, has_mat = 0, rd = 0;
     char matname[HAMLET_DEFS_NAME];
+    const char *what = "tiles.txt";
 
     memset(&cur, 0, sizeof cur);
     cur.material = -1;
     matname[0] = '\0';
-    while (fgets(line, sizeof line, fp) != NULL) {
+    while ((rd = def_getline(fp, line, sizeof line, what)) == 1) {
         char *key, *val;
         if (skip_line(line)) {
             if (open) {
@@ -816,8 +929,13 @@ static int parse_tiles(FILE *fp)
             if (copy_name(matname, val) != 0)
                 return -1;
             has_mat = 1;
+        } else if (strcmp(key, "note") != 0 && strcmp(key, "tile") != 0) {
+            fprintf(stderr, "hamlet: unknown key '%s' in tile\n", key);
+            return -1;
         }
     }
+    if (rd < 0)
+        return -1;
     if (open) {
         if (has_mat)
             cur.material = hamlet_defs_material_id(matname);
@@ -850,10 +968,11 @@ static int parse_flag_file(FILE *fp)
 {
     char line[512];
     flag_rec cur;
-    int open = 0;
+    int open = 0, rd = 0;
+    const char *what = "flags.txt";
 
     memset(&cur, 0, sizeof cur);
-    while (fgets(line, sizeof line, fp) != NULL) {
+    while ((rd = def_getline(fp, line, sizeof line, what)) == 1) {
         char *key, *val;
         if (skip_line(line)) {
             if (flush_flag(&cur, &open) != 0)
@@ -891,8 +1010,13 @@ static int parse_flag_file(FILE *fp)
             if (parse_actions(val, &acts) != 0)
                 return -1;
             cur.adds_action |= acts;
+        } else if (strcmp(key, "note") != 0 && strcmp(key, "flag") != 0) {
+            fprintf(stderr, "hamlet: unknown key '%s' in flag\n", key);
+            return -1;
         }
     }
+    if (rd < 0)
+        return -1;
     return flush_flag(&cur, &open);
 }
 
@@ -922,10 +1046,11 @@ static int parse_materials(FILE *fp)
 {
     char line[512];
     material_rec cur;
-    int open = 0;
+    int open = 0, rd = 0;
+    const char *what = "materials.txt";
 
     memset(&cur, 0, sizeof cur);
-    while (fgets(line, sizeof line, fp) != NULL) {
+    while ((rd = def_getline(fp, line, sizeof line, what)) == 1) {
         char *key, *val;
         if (skip_line(line)) {
             if (flush_mat(&cur, &open) != 0)
@@ -945,16 +1070,29 @@ static int parse_materials(FILE *fp)
                     key);
             return -1;
         } else if (strcmp(key, "plant") == 0) {
-            if (strcmp(val, "0") == 0)
-                cur.plant = 0;
-            else if (strcmp(val, "1") == 0)
-                cur.plant = 1;
-            else {
+            long v;
+            if (parse_int(val, 0, 1, &v) != 0) {
                 fprintf(stderr, "hamlet: bad plant for '%s'\n", cur.name);
                 return -1;
             }
+            cur.plant = (int)v;
+        } else if (strcmp(key, "hardness") == 0 ||
+                   strcmp(key, "weight") == 0 ||
+                   strcmp(key, "edge") == 0 ||
+                   strcmp(key, "flammability") == 0) {
+            long v;
+            if (parse_int(val, 0, 10, &v) != 0) {
+                fprintf(stderr, "hamlet: bad %s for '%s'\n", key, cur.name);
+                return -1;
+            }
+        } else if (strcmp(key, "phase") != 0 && strcmp(key, "note") != 0 &&
+                   strcmp(key, "material") != 0) {
+            fprintf(stderr, "hamlet: unknown key '%s' in material\n", key);
+            return -1;
         }
     }
+    if (rd < 0)
+        return -1;
     return flush_mat(&cur, &open);
 }
 
@@ -969,10 +1107,78 @@ static FILE *open_def(const char *dir, const char *file)
     return fopen(path, "r");
 }
 
+static int parse_feats(FILE *fp)
+{
+    return parse_named_file(fp, g_feat, &g_nfeat, "feat", "feat");
+}
+
+static int parse_callings(FILE *fp)
+{
+    return parse_named_file(fp, g_call, &g_ncall, "calling", "calling");
+}
+
+static int resolve_all(void)
+{
+    int i;
+
+    for (i = 0; i < g_nkind; i++) {
+        if (resolve_kind(i) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int load_mem(const char *what, const char *text, int (*parse)(FILE *))
+{
+    FILE *fp;
+    int rc;
+
+    if (text == NULL)
+        return -1;
+    fp = fmemopen((void *)text, strlen(text), "r");
+    if (fp == NULL) {
+        fprintf(stderr, "hamlet: cannot open embedded %s\n", what);
+        return -1;
+    }
+    rc = parse(fp);
+    fclose(fp);
+    return rc;
+}
+
+static void reset_tables(void)
+{
+    g_nkind = g_nmat = g_nfeat = g_ncall = g_ncat = g_ntile = g_nflag = 0;
+    memset(g_raw, 0, sizeof g_raw);
+    memset(g_kind, 0, sizeof g_kind);
+    memset(g_cat, 0, sizeof g_cat);
+    memset(g_tile, 0, sizeof g_tile);
+    memset(g_flag, 0, sizeof g_flag);
+    memset(g_mat, 0, sizeof g_mat);
+}
+
+static int load_embedded(void)
+{
+    reset_tables();
+    if (load_mem("categories.txt", hamlet_embed_categories, parse_categories) != 0)
+        return -1;
+    if (load_mem("kinds.txt", hamlet_embed_kinds, parse_kinds) != 0)
+        return -1;
+    if (load_mem("flags.txt", hamlet_embed_flags, parse_flag_file) != 0)
+        return -1;
+    if (load_mem("materials.txt", hamlet_embed_materials, parse_materials) != 0)
+        return -1;
+    if (load_mem("tiles.txt", hamlet_embed_tiles, parse_tiles) != 0)
+        return -1;
+    if (load_mem("feats.txt", hamlet_embed_feats, parse_feats) != 0)
+        return -1;
+    if (load_mem("callings.txt", hamlet_embed_callings, parse_callings) != 0)
+        return -1;
+    return resolve_all();
+}
+
 static int load_dir(const char *dir)
 {
     FILE *fp;
-    int i;
 
     g_nkind = g_nmat = g_nfeat = g_ncall = g_ncat = g_ntile = g_nflag = 0;
     memset(g_raw, 0, sizeof g_raw);
@@ -1059,22 +1265,7 @@ static int load_dir(const char *dir)
     }
     fclose(fp);
 
-    if (g_nkind < 1 || strcmp(g_raw[0].name, "tabula_rasa") != 0) {
-        fprintf(stderr, "hamlet: kinds.txt must start with tabula_rasa\n");
-        return -1;
-    }
-    for (i = 0; i < g_nkind; i++) {
-        if (!g_raw[i].has_feats)
-            continue;
-        if (parse_feat_tokens(g_raw[i].feats_line, &g_raw[i].feats,
-                              &g_raw[i].feats_remove) != 0)
-            return -1;
-    }
-    for (i = 0; i < g_nkind; i++) {
-        if (resolve_kind(i) != 0)
-            return -1;
-    }
-    return 0;
+    return resolve_all();
 }
 
 int hamlet_defs_load(const char *dir)
@@ -1087,8 +1278,14 @@ int hamlet_defs_load(const char *dir)
         env = getenv("HAMLET_DEFS");
         if (env != NULL && env[0] != '\0')
             dir = env;
-        else
-            dir = "defs";
+        else {
+            /* No path and no $HAMLET_DEFS: use the tables baked into
+             * the binary (C28). Vigil's cwd has no defs/. */
+            if (load_embedded() != 0)
+                return -1;
+            g_loaded = 1;
+            return 0;
+        }
     }
     if (load_dir(dir) != 0)
         return -1;

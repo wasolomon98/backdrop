@@ -82,7 +82,8 @@ int hamlet_parse_u(const char *s, long long max, long long *out, int cmd);
 int hamlet_parse_nonneg(const char *s);
 int hamlet_refused(void);
 
-void hamlet_world_init(hamlet_world *w, int seed);
+/* 0 on success, -1 if defs failed to load (w is left zeroed). */
+int hamlet_world_init(hamlet_world *w, int seed);
 void hamlet_world_tick(hamlet_world *w);
 void hamlet_world_dump(const hamlet_world *w, FILE *out);
 int hamlet_world_command(hamlet_world *w, char *line);

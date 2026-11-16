@@ -191,7 +191,11 @@ static void begin_cycle(hamlet_view *v)
     if (v->seed_from_file &&
         read_seed_file(HAMLET_SEED_FILE, &file_seed) == 0)
         v->base_seed = file_seed;
-    hamlet_world_init(&v->w, hamlet_cycle_seed(v->base_seed, v->cycle));
+    if (hamlet_world_init(&v->w, hamlet_cycle_seed(v->base_seed, v->cycle)) != 0) {
+        v->ready = 0;
+        return;
+    }
+    v->ready = 1;
     hamlet_world_space_village(&v->w);
 }
 
@@ -233,8 +237,9 @@ void hamlet_view_seek(hamlet_view *v, long long total_ticks)
     if (!v->ready || total_ticks < v->total_ticks) {
         v->cycle = 1;
         v->total_ticks = 0;
-        v->ready = 1;
         begin_cycle(v);
+        if (!v->ready)
+            return;
     }
     while (v->total_ticks < total_ticks) {
         hamlet_world_tick(&v->w);
@@ -242,6 +247,8 @@ void hamlet_view_seek(hamlet_view *v, long long total_ticks)
         if (cycle_done(v)) {
             v->cycle++;
             begin_cycle(v);
+            if (!v->ready)
+                return;
         }
     }
 }
@@ -488,6 +495,12 @@ void hamlet_view_draw(const hamlet_view *v, uint32_t *px, int w, int h,
     dy = iround(drift_y);
 
     fill_rect(px, w, h, stride_bytes, 0, 0, w, h, HAMLET_COL_BG);
+    if (!v || !v->ready) {
+        blit_text(px, w, h, stride_bytes,
+                  HAMLET_HEADER_X + dx, HAMLET_HEADER_Y + 8 + dy,
+                  3, "THE GARDEN", HAMLET_COL_ACCENT);
+        return;
+    }
 
     /* Header chrome in the top band (y < 280). Accent only on the title. */
     blit_text(px, w, h, stride_bytes,
