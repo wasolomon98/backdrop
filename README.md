@@ -9,7 +9,9 @@ still of the starting village for the 94rd3n monitor (via vigil).
 This is a batch program: it reads flags and a command script on stdin,
 then prints a state dump on stdout (and also on `look`). It is not a
 live terminal UI. There is no raw mode and no screen to restore. The
-same `--seed` and the same inputs produce byte-identical output.
+same `--seed` and the same inputs produce byte-identical output. A
+live input source drives a world through the library's input queue
+(see Input frames); `--replay` runs a recorded session of it.
 
 ## Build and test
 
@@ -21,15 +23,16 @@ scratch files under `out/` (gitignored).
 
 ## Usage
 
-    hamlet [--seed N] [--ticks N] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]
+    hamlet [--seed N] [--ticks N] [--replay] [--events] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]
 
 `--seed` defaults to 1. `--ticks N` runs N fixed ticks before reading
-commands, with N at most 10,000,000. `--events` prints the log's
-records after the final dump (see Event records). `--time SEC` and
-`--ppm PATH` are the display path (see below); they cannot be combined
-with `--ticks`, and `--events` cannot be combined with them or with
-`--cycle-stats`.
-Commands come on stdin, one per line, to EOF:
+commands, with N at most 10,000,000. `--replay` reads stdin as a
+replay log of input frames, not as commands (see Input frames).
+`--events` prints the log's records after the final dump (see Event
+records). `--time SEC` and `--ppm PATH` are the display path (see
+below); they cannot be combined with `--ticks`, and neither `--events`
+nor `--replay` can be combined with them or with `--cycle-stats`.
+Without `--replay`, commands come on stdin, one per line, to EOF:
 
 - `possess <id>` — take over an existing living character
 - `create` — make a new character in the current scene and possess it
@@ -180,6 +183,81 @@ as a backslash and three octal digits, and every other byte as it is.
 The table is printed once, after the last dump, whatever the exit
 code: also after a refused command, after `quit`, and for a world
 that stopped.
+
+## Input frames
+
+A live input source (a keyboard bridge) or a replay log drives a world
+a frame at a time, through the `hamlet_input` calls in
+`hamlet_world.h`. The stdin commands above do not go through them, and
+the library reads no device and no file.
+
+- `hamlet_input(w, cmd)` queues one command for the next frame. Each
+  world has its own queue of 32 (`HAMLET_INPUT_QMAX`). The spaces and
+  tabs around the command are dropped. It returns 0, or -1 with
+  nothing queued: for a text a frame's text could not carry (empty,
+  `.`, over 255 bytes, or holding `;` or a byte outside 0x20..0x7e),
+  or because 32 are waiting already. Only that last case counts in
+  `hamlet_input_dropped(w)`. What the command says is not looked at
+  until its frame.
+- `hamlet_input_tick(w)` is the frame step. It applies the waiting
+  commands in order, as the batch CLI would, empties the queue, and
+  then runs one tick if the clock did not move during the frame. So
+  an idle frame is one tick, a move is one tick, `tick 5` is five,
+  two moves are two, and a frame of nothing but refused commands is
+  one: the clock never freezes. It returns the ticks the frame
+  advanced. That is 0 only for a stopped world, whose waiting
+  commands are dropped unread. `hamlet_world_tick` never applies the
+  queue.
+- Three things the batch CLI allows are refused in a frame: `look`,
+  `quit`, and `tick N` with N over 600 (`HAMLET_FRAME_TICKS_MAX`). A
+  refused command complains on stderr and is skipped, and the rest of
+  its frame still runs. `hamlet_input_refused(w)` is how many commands
+  the last frame refused.
+- `hamlet_input_last_frame(w)` is the text of the last frame: the
+  commands it was handed, joined by `;`, or `.` for a frame with none.
+  A command the frame refused is in it, and so is one a stopped world
+  left unread; one a full queue turned away never was in a frame. It
+  is at most 8,191 bytes. One such line per frame is a replay log; the
+  caller writes it.
+- `hamlet_input_replay_frame(w, line)` runs one frame from such a
+  line. A blank line or `.` is an idle frame. A line that is not a
+  frame queues nothing, runs no frame and returns -1: one over 8,191
+  bytes, one with more than 32 commands, one with a command the queue
+  would turn away (an empty one too, as in `n;;e`), or any line while
+  commands are already waiting.
+
+The replay law: drive a world from `hamlet_world_init` by frames
+alone, and a second world from the same seed, handed each frame's text
+in order, is the same world, byte for byte. The one thing a replay
+does not give back is the count of dropped commands, since it is
+handed only what was queued. A tick or a command given to the first
+world outside a frame is in no text, and the law does not cover it.
+
+`--replay` reads stdin as a replay log, one frame a line, then prints
+the dump as after a command script:
+
+    printf 'create\n.\nn;n\ntick 5\n' | bin/hamlet --seed 1 --replay
+
+`--ticks N` runs first, and `--events` prints its table after the
+dump. A frame's refused commands are named on stderr and the exit is
+1, as for a refused command on stdin. A line that is not a frame is
+refused with its number and its text, as
+`hamlet: bad frame at line 3: n;;e`, and ends the replay there: the
+frames after it were recorded on a world this one no longer is. The
+dump of the frames before it is still printed, and the exit is 1. In
+that text a control byte or a backslash prints as a backslash and
+three octal digits. A line that holds a NUL byte is refused the same
+way, as `hamlet: NUL byte at line N`. A line over 8,191 bytes ends the
+run with `line too long` and no dump, as an over-long command line
+does. A CR before the newline is stripped. A last line with no
+newline is a frame, and so is a blank line, which is an idle one.
+
+All of this is for a world that is driven directly. The display
+(`hamlet_view`) runs its world from the display clock with
+`hamlet_world_tick`, and begins a new world at every cycle: a command
+queued on a view's world is never applied, and is gone at the next
+cycle. A frame step for the monitor's world belongs to the request
+that adds look mode.
 
 ## Defaults (first cut)
 
