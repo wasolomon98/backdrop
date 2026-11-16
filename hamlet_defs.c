@@ -558,7 +558,7 @@ static int parse_kinds(FILE *fp)
             if (flush_kind(&cur, &open) != 0)
                 return -1;
             if (copy_name(cur.name, val) != 0) {
-                fprintf(stderr, "hamlet: bad kind name\n");
+                fprintf(stderr, "hamlet: bad kind name '%s'\n", val);
                 return -1;
             }
             open = 1;
@@ -743,15 +743,17 @@ static int resolve_kind(int id)
     return 0;
 }
 
+/* type is the record word ("feat"); file is where it is read from
+ * ("feats.txt"), named when a line is too long (N110). */
 static int parse_named_file(FILE *fp, named *tab, int *n, const char *type,
-                            const char *what)
+                            const char *file)
 {
     char line[512];
     char cur[HAMLET_DEFS_NAME];
     int open = 0, rd = 0;
 
     cur[0] = '\0';
-    while ((rd = def_getline(fp, line, sizeof line, what)) == 1) {
+    while ((rd = def_getline(fp, line, sizeof line, file)) == 1) {
         char *key, *val;
         if (skip_line(line)) {
             open = 0;
@@ -761,14 +763,14 @@ static int parse_named_file(FILE *fp, named *tab, int *n, const char *type,
         if (!split_kv(line, &key, &val))
             continue;
         if (strcmp(key, type) == 0) {
-            if (add_named(tab, n, val, what) < 0)
+            if (add_named(tab, n, val, type) < 0)
                 return -1;
             if (copy_name(cur, val) != 0)
                 return -1;
             open = 1;
         } else if (!open) {
             fprintf(stderr, "hamlet: %s field '%s' outside a record\n",
-                    what, key);
+                    type, key);
             return -1;
         } else if (strcmp(type, "feat") == 0) {
             static const char *keys[] = {
@@ -1109,12 +1111,12 @@ static FILE *open_def(const char *dir, const char *file)
 
 static int parse_feats(FILE *fp)
 {
-    return parse_named_file(fp, g_feat, &g_nfeat, "feat", "feat");
+    return parse_named_file(fp, g_feat, &g_nfeat, "feat", "feats.txt");
 }
 
 static int parse_callings(FILE *fp)
 {
-    return parse_named_file(fp, g_call, &g_ncall, "calling", "calling");
+    return parse_named_file(fp, g_call, &g_ncall, "calling", "callings.txt");
 }
 
 static int resolve_all(void)
@@ -1248,7 +1250,7 @@ static int load_dir(const char *dir)
         fprintf(stderr, "hamlet: cannot open %s/feats.txt\n", dir);
         return -1;
     }
-    if (parse_named_file(fp, g_feat, &g_nfeat, "feat", "feat") != 0) {
+    if (parse_feats(fp) != 0) {
         fclose(fp);
         return -1;
     }
@@ -1259,7 +1261,7 @@ static int load_dir(const char *dir)
         fprintf(stderr, "hamlet: cannot open %s/callings.txt\n", dir);
         return -1;
     }
-    if (parse_named_file(fp, g_call, &g_ncall, "calling", "calling") != 0) {
+    if (parse_callings(fp) != 0) {
         fclose(fp);
         return -1;
     }
