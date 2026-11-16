@@ -41,6 +41,17 @@ stderr, is skipped, and later commands still run; the dump is still
 printed and the process exits 1. Flag and usage errors still exit 1
 without a dump.
 
+If the world finds one of its own invariants broken (for example, no
+free actor slot for a village founder), it stops; it does not end the
+process. A stopped world does not tick, and `create`, `possess` and
+moves do nothing. Commands are still read: a malformed one is still
+refused, and a well-formed one is skipped without a word. `look` and
+the final dump still print, with one
+`error <reason>` line. The last line on stderr is
+`hamlet: world stopped: <reason>` and the process exits 1. No command
+script can cause this today: these are the checks that used to end
+the process from inside the library.
+
 ## State dump
 
     seed 1
@@ -63,6 +74,11 @@ The map is the `view` scene: `#` wall, `.` floor, `@` the possessed
 character, `A`/`B`/… other living characters by faction. `live` lists
 every loaded scene, sorted by x then y.
 
+A stopped world adds one line, `error <reason>`, after `live` and
+before `map`. The reasons are `out of actors`, `no scene slot`,
+`no scene to evict`, `unknown kind id`, `view scene missing` and
+`world not initialised`; with the last two, `map` has no rows.
+
 The dump's log is a ring of the most recent 256 events. If any earlier
 event was dropped, the first line is `log truncated N`, where N is the
 number dropped. Log lines (one event each):
@@ -73,6 +89,9 @@ number dropped. Log lines (one event each):
 - `die ID`
 - `grow ID`
 - `evict sx sy`
+
+A line longer than 95 characters would be cut and end in `...`; no
+line comes near that today.
 
 ## Defaults (first cut)
 
@@ -106,6 +125,14 @@ tiles, so they do not wipe the village in the first ticks. A cycle
 rerolls the village from a fresh seed (derived from the base seed and
 the cycle number; cycle 1 keeps the base seed) after 600 ticks or when
 no one is left alive, whichever is first.
+
+`hamlet_world.c`, `hamlet_view.c` and `hamlet_defs.c` are the files
+vigil links, and nothing in them ends the process. If the world stops
+on an error (`hamlet_world_error()` says which), the frame shows only
+`THE GARDEN` until that cycle's 600 ticks are up on the display clock,
+and the next cycle starts as usual. `--time` and `--ppm` still write
+the frame and the meta, then exit 1 with the same
+`world stopped: <reason>` line.
 
 If `--seed` is omitted, the display path reads `hamlet.seed` in the
 current directory (a single non-negative integer) at each cycle start,
