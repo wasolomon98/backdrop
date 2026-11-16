@@ -10,6 +10,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,16 +32,42 @@
 #define INPUT_QMAX  HAMLET_INPUT_QMAX
 #define FRAME_CAP   HAMLET_FRAME_CAP
 #define FRAME_TICKS_MAX HAMLET_FRAME_TICKS_MAX
-#define HP_START    HAMLET_HP_START
-#define STR_START   HAMLET_STR_START
-#define GROW_EVERY  HAMLET_GROW_EVERY
-#define SPAWN_MOD   HAMLET_SPAWN_MOD
-#define VILLAGE_CAP HAMLET_VILLAGE_CAP
 #define TICKS_MAX   HAMLET_TICKS_MAX
 
 typedef hamlet_actor actor;
 typedef hamlet_scene scene;
 typedef hamlet_world world;
+
+/* The tunables: where each sits in hamlet_tuning, its range, and its
+ * default, which is the constant the rules used to read. One row for
+ * each field, in the struct's order. */
+static const struct {
+    const char *name;
+    size_t at;
+    int lo;
+    int hi;
+    int def;
+} TUNE[] = {
+    { "hp_start", offsetof(hamlet_tuning, hp_start), 1, 1000,
+      HAMLET_HP_START },
+    { "str_start", offsetof(hamlet_tuning, str_start), 0, 1000,
+      HAMLET_STR_START },
+    { "grow_every", offsetof(hamlet_tuning, grow_every), 1, 1000000,
+      HAMLET_GROW_EVERY },
+    { "spawn_mod", offsetof(hamlet_tuning, spawn_mod), 1, 1000000,
+      HAMLET_SPAWN_MOD },
+    { "village_cap", offsetof(hamlet_tuning, village_cap), 0,
+      HAMLET_MAX_ACTORS, HAMLET_VILLAGE_CAP },
+    { "agg_fight", offsetof(hamlet_tuning, agg_fight), 0, 101,
+      HAMLET_AGG_FIGHT },
+    { "cycle_ticks", offsetof(hamlet_tuning, cycle_ticks), 1,
+      HAMLET_TICKS_MAX, HAMLET_CYCLE_TICKS }
+};
+/* The table has a row for every field and the struct is nothing but
+ * those fields; a field added to one and not the other stops here. */
+typedef char tune_table_is_whole[
+    (sizeof TUNE / sizeof TUNE[0] == HAMLET_NTUNE &&
+     sizeof(hamlet_tuning) == HAMLET_NTUNE * sizeof(int)) ? 1 : -1];
 
 static const char *prog = "hamlet";
 static long long g_refused;       /* refusals so far, in this process */
@@ -482,8 +509,8 @@ static int place_actor(world *w, actor *a, int faction,
 {
     a->faction = faction;
     a->age = 0;
-    a->str = STR_START;
-    a->hp = HP_START;
+    a->str = w->tune.str_start;
+    a->hp = w->tune.hp_start;
     a->sx = sx;
     a->sy = sy;
     a->x = x;
@@ -686,9 +713,49 @@ static scene *ensure_scene(world *w, int sx, int sy)
     return s;
 }
 
-static int world_init(world *w, int seed)
+static int *tune_slot(hamlet_tuning *t, int i)
 {
+    return (int *)(void *)((char *)t + TUNE[i].at);
+}
+
+static int tune_get(const hamlet_tuning *t, int i)
+{
+    return *(const int *)(const void *)((const char *)t + TUNE[i].at);
+}
+
+static void tuning_default(hamlet_tuning *t)
+{
+    int i;
+
+    for (i = 0; i < HAMLET_NTUNE; i++)
+        *tune_slot(t, i) = TUNE[i].def;
+}
+
+static int tuning_check(const hamlet_tuning *t)
+{
+    int i;
+
+    for (i = 0; i < HAMLET_NTUNE; i++) {
+        if (tune_get(t, i) < TUNE[i].lo || tune_get(t, i) > TUNE[i].hi)
+            return i;
+    }
+    return -1;
+}
+
+/* given is NULL for the defaults. A tuning with a value out of range
+ * is refused before anything is made: a spawn_mod of 0 would divide
+ * by it. */
+static int world_init_tuned(world *w, int seed, const hamlet_tuning *given)
+{
+    hamlet_tuning tune;
+
+    if (given != NULL)
+        tune = *given;          /* it may be w's own */
+    else
+        tuning_default(&tune);
     memset(w, 0, sizeof *w);
+    if (tuning_check(&tune) >= 0)
+        return -1;
     if (hamlet_defs_load(NULL) != 0)
         return -1;
     g_kind_folk = hamlet_defs_kind_id("folk");
@@ -701,8 +768,14 @@ static int world_init(world *w, int seed)
     }
     w->seed = seed;
     w->next_id = 1;
+    w->tune = tune;
     ensure_scene(w, 0, 0);
     return 0;
+}
+
+static int world_init(world *w, int seed)
+{
+    return world_init_tuned(w, seed, NULL);
 }
 
 /* --------------------------------------------------------------------------- */
@@ -835,10 +908,8 @@ enum {
     ACT_SLEEP,
     ACT_FIGHT,
     ACT_WANDER,
-    ACT_N,
-    AGG_FIGHT = 50
+    ACT_N
 };
-
 static int nearest_food(const world *w, const actor *a, int *fx, int *fy)
 {
     const scene *s;
@@ -942,7 +1013,7 @@ static void tick_needs(world *w, actor *a)
                 clamp_need(a->need[HAMLET_NEED_REST] + r);
     }
     if ((a->traits & HAMLET_TRAIT_LIVING) &&
-        a->hp < HP_START && !adj && a->age % 20 == 0)
+        a->hp < w->tune.hp_start && !adj && a->age % 20 == 0)
         a->hp++;
     if (e != NULL) {
         if (a->hp <= 3 || adj)
@@ -991,10 +1062,10 @@ static void ai_move(world *w, actor *a)
 
     sc[ACT_FLEE] = 0;
     if ((a->actions & HAMLET_ACT_FLEE) && e != NULL && a->hp <= 3)
-        sc[ACT_FLEE] = 90 + (HP_START - a->hp) * 10;
+        sc[ACT_FLEE] = 90 + (w->tune.hp_start - a->hp) * 10;
     else if ((a->actions & HAMLET_ACT_FLEE) && e != NULL &&
              a->need[HAMLET_NEED_SAFETY] >= 50 &&
-             a->hp < HP_START)
+             a->hp < w->tune.hp_start)
         sc[ACT_FLEE] = a->need[HAMLET_NEED_SAFETY];
 
     sc[ACT_EAT] = 0;
@@ -1013,7 +1084,7 @@ static void ai_move(world *w, actor *a)
     sc[ACT_FIGHT] = 0;
     if (e != NULL && a->hp > 3 &&
         (a->actions & HAMLET_ACT_FIGHT) &&
-        a->need[HAMLET_NEED_AGGRESSION] >= AGG_FIGHT)
+        a->need[HAMLET_NEED_AGGRESSION] >= w->tune.agg_fight)
         sc[ACT_FIGHT] = a->need[HAMLET_NEED_AGGRESSION] + (adj ? 15 : 0);
 
     sc[ACT_WANDER] = 20;
@@ -1068,12 +1139,12 @@ static void ai_move(world *w, actor *a)
         (void)try_step(w, a, dx, dy, 0);
 }
 
-static int will_fight(const actor *a, const actor *b)
+static int will_fight(const world *w, const actor *a, const actor *b)
 {
-    if (a->need[HAMLET_NEED_AGGRESSION] >= AGG_FIGHT ||
-        b->need[HAMLET_NEED_AGGRESSION] >= AGG_FIGHT)
+    if (a->need[HAMLET_NEED_AGGRESSION] >= w->tune.agg_fight ||
+        b->need[HAMLET_NEED_AGGRESSION] >= w->tune.agg_fight)
         return 1;
-    if (a->hp < HP_START || b->hp < HP_START)
+    if (a->hp < w->tune.hp_start || b->hp < w->tune.hp_start)
         return 1;
     return 0;
 }
@@ -1089,7 +1160,7 @@ static void grow_scene(world *w, int sx, int sy)
         if (a == NULL)
             continue;
         a->age++;
-        new_str = STR_START + a->age / GROW_EVERY;
+        new_str = w->tune.str_start + a->age / w->tune.grow_every;
         if (new_str != a->str) {
             a->str = new_str;
             add_log(w, HAMLET_VERB_GROW, a, NULL);
@@ -1112,7 +1183,7 @@ static void fight_scene(world *w, int sx, int sy)
                 continue;
             if (!adjacent(a, b) || !hostile(a, b))
                 continue;
-            if (!will_fight(a, b))
+            if (!will_fight(w, a, b))
                 continue;
             dmg[i] += b->str;
             dmg[j] += a->str;
@@ -1152,9 +1223,9 @@ static void spawn_scene(world *w, scene *s)
 
     if (s->sx != 0 || s->sy != 0)
         return;
-    if (splitmix32(&s->rng) % (uint32_t)SPAWN_MOD != 0)
+    if (splitmix32(&s->rng) % (uint32_t)w->tune.spawn_mod != 0)
         return;
-    if (scene_actor_count(w, s->sx, s->sy) >= VILLAGE_CAP)
+    if (scene_actor_count(w, s->sx, s->sy) >= w->tune.village_cap)
         return;
     nempty = 0;
     for (y = 0; y < H; y++) {
@@ -1733,6 +1804,66 @@ int hamlet_refused(void)
 int hamlet_world_init(hamlet_world *w, int seed)
 {
     return world_init(w, seed);
+}
+
+int hamlet_world_init_tuned(hamlet_world *w, int seed, const hamlet_tuning *t)
+{
+    return world_init_tuned(w, seed, t);
+}
+
+void hamlet_tuning_default(hamlet_tuning *t)
+{
+    tuning_default(t);
+}
+
+const char *hamlet_tuning_name(int i)
+{
+    if (i < 0 || i >= HAMLET_NTUNE)
+        return NULL;
+    return TUNE[i].name;
+}
+
+int hamlet_tuning_find(const char *name)
+{
+    int i;
+
+    for (i = 0; i < HAMLET_NTUNE; i++) {
+        if (name != NULL && strcmp(name, TUNE[i].name) == 0)
+            return i;
+    }
+    return -1;
+}
+
+int hamlet_tuning_get(const hamlet_tuning *t, int i)
+{
+    if (t == NULL || i < 0 || i >= HAMLET_NTUNE)
+        return 0;
+    return tune_get(t, i);
+}
+
+int hamlet_tuning_range(int i, int *lo, int *hi)
+{
+    if (i < 0 || i >= HAMLET_NTUNE)
+        return -1;
+    if (lo != NULL)
+        *lo = TUNE[i].lo;
+    if (hi != NULL)
+        *hi = TUNE[i].hi;
+    return 0;
+}
+
+int hamlet_tuning_set(hamlet_tuning *t, int i, long long value)
+{
+    if (t == NULL || i < 0 || i >= HAMLET_NTUNE ||
+        value < TUNE[i].lo || value > TUNE[i].hi)
+        return -1;
+    *tune_slot(t, i) = (int)value;
+    return 0;
+}
+
+int hamlet_tuning_check(const hamlet_tuning *t)
+{
+    return tuning_check(t);
 }
 
 void hamlet_world_tick(hamlet_world *w)

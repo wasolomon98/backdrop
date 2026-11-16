@@ -192,7 +192,9 @@ static void begin_cycle(hamlet_view *v)
         read_seed_file(HAMLET_SEED_FILE, &file_seed) == 0)
         v->base_seed = file_seed;
     v->cycle_start = v->total_ticks;
-    if (hamlet_world_init(&v->w, hamlet_cycle_seed(v->base_seed, v->cycle)) != 0) {
+    if (hamlet_world_init_tuned(&v->w,
+                                hamlet_cycle_seed(v->base_seed, v->cycle),
+                                &v->tune) != 0) {
         v->ready = 0;
         return;
     }
@@ -203,6 +205,7 @@ static void begin_cycle(hamlet_view *v)
 void hamlet_view_open(hamlet_view *v, int seed)
 {
     memset(v, 0, sizeof *v);
+    hamlet_tuning_default(&v->tune);
     v->base_seed = seed;
     v->cycle = 1;
     v->total_ticks = 0;
@@ -216,6 +219,7 @@ void hamlet_view_open_default(hamlet_view *v)
     int seed = 1;
 
     memset(v, 0, sizeof *v);
+    hamlet_tuning_default(&v->tune);
     (void)read_seed_file(HAMLET_SEED_FILE, &seed);
     v->base_seed = seed;
     v->cycle = 1;
@@ -225,14 +229,31 @@ void hamlet_view_open_default(hamlet_view *v)
     begin_cycle(v);
 }
 
+int hamlet_view_tune(hamlet_view *v, const hamlet_tuning *t)
+{
+    hamlet_tuning tune;
+
+    if (t != NULL)
+        tune = *t;
+    else
+        hamlet_tuning_default(&tune);
+    if (hamlet_tuning_check(&tune) >= 0)
+        return -1;
+    v->tune = tune;
+    v->cycle = 1;
+    v->total_ticks = 0;
+    begin_cycle(v);
+    return 0;
+}
+
 /* A stopped world no longer counts its own ticks, so its cycle is
  * timed on the display clock and runs its full length (N109). */
 static int cycle_done(const hamlet_view *v)
 {
     if (hamlet_world_error(&v->w, NULL) != 0)
         return v->total_ticks - v->cycle_start >=
-               (long long)HAMLET_CYCLE_TICKS;
-    return v->w.tick >= (long long)HAMLET_CYCLE_TICKS ||
+               (long long)v->tune.cycle_ticks;
+    return v->w.tick >= (long long)v->tune.cycle_ticks ||
            !hamlet_village_alive(&v->w);
 }
 
@@ -245,13 +266,13 @@ static void seek_unready(hamlet_view *v, long long total_ticks)
 {
     long long k;
 
-    k = (total_ticks - v->cycle_start) / (long long)HAMLET_CYCLE_TICKS;
+    k = (total_ticks - v->cycle_start) / (long long)v->tune.cycle_ticks;
     if (k <= 0) {
         v->total_ticks = total_ticks;
         return;
     }
     v->cycle += (int)k;
-    v->total_ticks = v->cycle_start + k * (long long)HAMLET_CYCLE_TICKS;
+    v->total_ticks = v->cycle_start + k * (long long)v->tune.cycle_ticks;
     begin_cycle(v);
 }
 
@@ -300,7 +321,7 @@ int hamlet_view_cycle_stats(int seed, long long ticks,
             n++;
             if (life <= 10)
                 n10++;
-            if (life >= HAMLET_CYCLE_TICKS)
+            if (life >= v.tune.cycle_ticks)
                 nfull++;
             last = v.cycle;
             life = 0;
@@ -310,7 +331,7 @@ int hamlet_view_cycle_stats(int seed, long long ticks,
         n++;
         if (life <= 10)
             n10++;
-        if (life >= HAMLET_CYCLE_TICKS)
+        if (life >= v.tune.cycle_ticks)
             nfull++;
     }
     if (cycles)

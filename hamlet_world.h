@@ -3,8 +3,9 @@
  * vigil hamlet scene. Working name.
  *
  * Provides: the world types, init/tick/dump, command dispatch, the
- * input queue and its frame step, the event log and its records, and
- * a few read accessors for the display path. ISO C99 and libc only.
+ * input queue and its frame step, the event log and its records, the
+ * numbers an experiment may tune, and a few read accessors for the
+ * display path. ISO C99 and libc only.
  */
 #ifndef HAMLET_WORLD_H
 #define HAMLET_WORLD_H
@@ -27,11 +28,13 @@ enum {
     HAMLET_INPUT_QMAX = 32,     /* commands a world holds for a frame */
     HAMLET_FRAME_CAP = HAMLET_INPUT_QMAX * HAMLET_LINE_CAP,
     HAMLET_FRAME_TICKS_MAX = 600,   /* most a `tick N` may ask in a frame */
-    HAMLET_HP_START = 6,
-    HAMLET_STR_START = 2,
+    HAMLET_HP_START = 6,        /* these seven are the defaults of */
+    HAMLET_STR_START = 2,       /* hamlet_tuning, below */
     HAMLET_GROW_EVERY = 10,
     HAMLET_SPAWN_MOD = 8,
     HAMLET_VILLAGE_CAP = 16,
+    HAMLET_AGG_FIGHT = 50,
+    HAMLET_CYCLE_TICKS = 600,   /* a display cycle (hamlet_view.h) */
     HAMLET_TICKS_MAX = 10000000
 };
 
@@ -117,6 +120,33 @@ typedef struct {
     char raw[HAMLET_LOG_LEN];   /* the text line, as hamlet_log_entry */
 } hamlet_log_event;
 
+/* The numbers an experiment may change, for one run. Each is read
+ * where the rules used to read a constant, and its default is that
+ * constant, so a world with no tuning plays exactly as before. A
+ * world keeps its own copy from hamlet_world_init_tuned to its next
+ * init. The fields are numbered 0..HAMLET_NTUNE - 1 in this order,
+ * and the order is append-only: the calls below reach them by number
+ * or by name, which is how a tool sets one and a save can list them. */
+typedef struct {
+    int hp_start;       /* full health: what a creature starts with,
+                         * heals up to, and is hurt below. 1..1000 */
+    int str_start;      /* strength at age 0. 0..1000 */
+    int grow_every;     /* ticks of age for one more strength.
+                         * 1..1000000 */
+    int spawn_mod;      /* the village spawns on one tick in this many,
+                         * by its dice. 1..1000000 */
+    int village_cap;    /* no spawn while this many live in the
+                         * village. 0..HAMLET_MAX_ACTORS */
+    int agg_fight;      /* aggression from which a creature closes with
+                         * an enemy and a pair trades blows. 0..101;
+                         * needs stop at 100, so 101 is never */
+    int cycle_ticks;    /* a display cycle's length. The world does not
+                         * read it; hamlet_view and the batch runner
+                         * do. 1..HAMLET_TICKS_MAX */
+} hamlet_tuning;
+
+enum { HAMLET_NTUNE = 7 };
+
 typedef struct {
     int seed;
     long long tick;
@@ -140,6 +170,7 @@ typedef struct {
     long long in_dropped;       /* commands a full queue turned away */
     char in_q[HAMLET_INPUT_QMAX][HAMLET_LINE_CAP];
     char in_frame[HAMLET_FRAME_CAP];    /* the last frame's text */
+    hamlet_tuning tune;         /* what this world plays by */
 } hamlet_world;
 
 int hamlet_eq(const char *a, const char *b);
@@ -153,6 +184,29 @@ int hamlet_refused(void);
  * world may already be stopped (an error while placing the founders),
  * so callers check hamlet_world_error after a 0 return. */
 int hamlet_world_init(hamlet_world *w, int seed);
+/* The same, for a world that plays by *t; NULL is the defaults, and
+ * then this is hamlet_world_init. Also -1, with w left zeroed, if a
+ * value of *t is outside its range (hamlet_tuning_check). */
+int hamlet_world_init_tuned(hamlet_world *w, int seed, const hamlet_tuning *t);
+
+/* The defaults: today's constants. */
+void hamlet_tuning_default(hamlet_tuning *t);
+/* Tunable i's name, as the field is spelled; NULL outside
+ * 0..HAMLET_NTUNE - 1. */
+const char *hamlet_tuning_name(int i);
+/* The number of the tunable with this name, or -1. */
+int hamlet_tuning_find(const char *name);
+/* Tunable i of *t; 0 for a number that is not a tunable. */
+int hamlet_tuning_get(const hamlet_tuning *t, int i);
+/* The least and greatest value tunable i may take. 0, or -1 with
+ * neither written. */
+int hamlet_tuning_range(int i, int *lo, int *hi);
+/* Set tunable i of *t. 0; or -1, with *t as it was, if i is not a
+ * tunable or value is outside its range. */
+int hamlet_tuning_set(hamlet_tuning *t, int i, long long value);
+/* -1 if every value of *t is in its range, else the number of the
+ * first that is not. */
+int hamlet_tuning_check(const hamlet_tuning *t);
 void hamlet_world_tick(hamlet_world *w);
 void hamlet_world_dump(const hamlet_world *w, FILE *out);
 /* Run one command line, as the batch CLI reads them: 1 to keep

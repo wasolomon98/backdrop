@@ -3,11 +3,11 @@
  * Working name.
  *
  * Provides: a clocked view over hamlet_world that rerolls the village
- * every HAMLET_CYCLE_TICKS (or when it is empty), and draws a 1920x1080
- * Graphite frame. Chrome (title, cycle, seed, tick, log) sits outside
- * the Super+Enter write-panel box at (480, 280) 960x520. ISO C99 plus
- * POSIX open for the seed file; the same seed and time yield the same
- * pixels.
+ * every cycle (HAMLET_CYCLE_TICKS ticks unless it is tuned, or sooner
+ * if the village is empty), and draws a 1920x1080 Graphite frame.
+ * Chrome (title, cycle, seed, tick, log) sits outside the Super+Enter
+ * write-panel box at (480, 280) 960x520. ISO C99 plus POSIX open for
+ * the seed file; the same seed and time yield the same pixels.
  */
 #ifndef HAMLET_VIEW_H
 #define HAMLET_VIEW_H
@@ -18,7 +18,6 @@
 enum {
     HAMLET_FRAME_W = 1920,
     HAMLET_FRAME_H = 1080,
-    HAMLET_CYCLE_TICKS = 600,
     HAMLET_TICK_HZ = 4,          /* ticks per second on the display clock */
     HAMLET_CELL = 48,
     HAMLET_GRID_X = 696,         /* (1920-11*48)/2, 8-grid */
@@ -55,6 +54,7 @@ typedef struct {
     int ready;
     int seed_from_file;         /* re-read HAMLET_SEED_FILE at cycle start */
     hamlet_world w;
+    hamlet_tuning tune;         /* what every cycle's world plays by */
 } hamlet_view;
 
 int hamlet_cycle_seed(int base, int cycle);
@@ -63,13 +63,20 @@ int hamlet_cycle_seed(int base, int cycle);
 void hamlet_view_open(hamlet_view *v, int seed);
 /* Open from hamlet.seed in the cwd, or 1 if the file is missing. */
 void hamlet_view_open_default(hamlet_view *v);
+/* Play every cycle by *t from here on; NULL is the defaults, which an
+ * open sets. Each cycle's world is made with hamlet_world_init_tuned,
+ * and t->cycle_ticks is the cycle's length. The view begins again at
+ * its first cycle and tick 0, as after a backward seek. 0; or -1,
+ * with v as it was, if a value of *t is out of range
+ * (hamlet_tuning_check). */
+int hamlet_view_tune(hamlet_view *v, const hamlet_tuning *t);
 /* Advance the display clock to total_ticks. If the world stops on an
  * error (hamlet_world_error), the clock keeps counting, the frame is
- * the title alone, and the cycle is rerolled when its
- * HAMLET_CYCLE_TICKS are up. If the tables did not load (!ready), the
- * clock keeps counting and the load is retried at most once per seek,
- * and only when a cycle boundary has passed: at most once per
- * HAMLET_CYCLE_TICKS, so a failed load is logged once per cycle. */
+ * the title alone, and the cycle is rerolled when its cycle_ticks are
+ * up. If the tables did not load (!ready), the clock keeps counting
+ * and the load is retried at most once per seek, and only when a
+ * cycle boundary has passed: at most once per cycle_ticks, so a
+ * failed load is logged once per cycle. */
 void hamlet_view_seek(hamlet_view *v, long long total_ticks);
 void hamlet_view_seek_time(hamlet_view *v, double t_sec);
 
