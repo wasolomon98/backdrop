@@ -3,6 +3,7 @@
 # or: make test
 p=0; f=0
 BIN=${BIN:-bin/hamlet}
+BATCH=${BATCH:-bin/hamlet-batch}
 
 # Under make sanitize, a sanitizer report must not look like a refusal
 # (exit 1) or pass unseen (UBSan carries on by default): either one
@@ -1094,8 +1095,9 @@ fi
 # under the build's flags.
 wok=1
 : > "$dir/warn.err"
-for src in $(sed -n 's/^SRC = //p' Makefile); do
-    $hcc -Werror -c -o "$dir/warn.o" "$src" 2>> "$dir/warn.err" || wok=0
+for src in $(sed -n 's/^SRC = //p' Makefile) \
+    $(sed -n 's/^BATCH_SRC = \([^ ]*\).*/\1/p' Makefile); do
+    $hcc -I. -Werror -c -o "$dir/warn.o" "$src" 2>> "$dir/warn.err" || wok=0
 done
 if [ "$wok" -eq 1 ] && [ ! -s "$dir/warn.err" ]; then
     pass build-no-warnings
@@ -2757,6 +2759,9 @@ fi
 # The second time here is 2,500,000 s of display away, over a minute
 # of work: the first row is in the index long before, while the dump
 # is still running. It is then stopped.
+# (The index is made here first: the shell that starts the dump may not
+# have made it yet when the first look comes, on a busy machine.)
+: > "$dir/fdw.out"
 "$BIN" --seed 1 --at 1,2500000 < /dev/null > "$dir/fdw.out" 2> /dev/null &
 fdw=$!
 i=0
@@ -2841,6 +2846,609 @@ then
 else
     fail lib-no-libm "a vendored file needs libm, or the dump no longer does"
     sed -n '1,4p' "$dir/stub.err"
+fi
+
+# Request 05: the world's tunables, and the batch runner that plays
+# many seeds and counts. test/tuning.c holds the library's laws, one a
+# mode:
+#   table    the tunables by number and name, their defaults and ranges
+#   same     no tuning, NULL and the defaults are one world, byte for
+#            byte, so nothing moves until something is set
+#   effect   each tunable changes the thing it names
+#   refuse   a value out of range makes no world and changes no view
+#   view     a view carries its tuning into every cycle
+# and one more, noworld, which the sheet runs on an empty tables
+# directory: a view with no world retries its load once per cycle of
+# its own tuned length (R01-1, as view-defs-retry has it on the
+# defaults). An open, a tune and two boundaries are four attempts.
+tune_modes="table same effect refuse view"
+if $hcc -I. -o "$dir/tuning" test/tuning.c hamlet_world.c hamlet_view.c $defs_c
+then
+    for m in $tune_modes; do
+        if HAMLET_DEFS="$HAMLET_DEFS" "$dir/tuning" "$m" \
+            > "$dir/tune.out" 2> "$dir/tune.err" && [ ! -s "$dir/tune.out" ]
+        then
+            pass "tune-$m"
+        else
+            fail "tune-$m" "harness exit $?"
+            sed -n '1,4p' "$dir/tune.err"
+        fi
+    done
+    mkdir -p "$dir/nodefs"
+    HAMLET_DEFS="$dir/nodefs" "$dir/tuning" noworld \
+        > "$dir/tune.out" 2> "$dir/tune.err"
+    rc=$?
+    tries=$(grep -c 'categories.txt' "$dir/tune.err")
+    if [ "$rc" -eq 0 ] && [ ! -s "$dir/tune.out" ] && [ "$tries" -eq 4 ]; then
+        pass tune-noworld
+    else
+        fail tune-noworld "rc=$rc, $tries failed loads, want rc 0 and 4"
+        grep -v 'categories.txt' "$dir/tune.err" | sed -n '1,4p'
+    fi
+else
+    for m in $tune_modes noworld; do
+        fail "tune-$m" "harness did not compile"
+    done
+fi
+
+# test/last_act.c: the two fields a reader gets and no rule reads.
+# What a creature's mind chose on its last turn, and what refused the
+# first step it then tried: a wall, the door cross, another creature,
+# the edge; nothing, for a step that was taken; and nothing at all for
+# the player's creature.
+if $hcc -I. -o "$dir/last_act" test/last_act.c hamlet_world.c $defs_c &&
+    HAMLET_DEFS="$HAMLET_DEFS" "$dir/last_act" > "$dir/last.out" 2> "$dir/last.err" &&
+    [ ! -s "$dir/last.out" ]
+then
+    pass last-act
+else
+    fail last-act "a creature's last choice, or what blocked it, is wrong"
+    sed -n '1,4p' "$dir/last.err"
+fi
+
+# test/batch_unit.c takes the runner's one file with its main renamed
+# and holds its laws on traces and boards made by hand:
+#   lead        a lead changes hands; a tie is nobody's
+#   percentile  the summary's percentiles and shares
+#   stuck       criterion 4: a creature that can only wander into walls
+#               is said to be stuck at tick k, once; one that sleeps in
+#               place is not; nor is one that is fought
+#   osc         criterion 4: a two-tile shuffle is said once an episode
+#   monitor     the runner's cycle is hamlet_view's, to its last tick,
+#               tuned or not, and when a village empties early
+#   conserve    a row counts every event the world logged and every
+#               creature it made, and says what a late reader lost
+#   ends        how a cycle ended, from which tick a side was gone and
+#               how often the lead changed, from populations put there
+#               by hand
+#   collect     what workers write down their pipes is kept whole, and
+#               a pipe that ends inside a record fails the run
+#   world       world mode plays the plain world
+#   stopped     a world that stops ends its cycle as an error
+#   rows        a rows file read back by its column names
+bu_modes="lead percentile stuck osc monitor conserve ends collect world stopped rows"
+if $hcc -I. -o "$dir/batch_unit" test/batch_unit.c hamlet_world.c hamlet_view.c $defs_c
+then
+    mkdir -p "$dir/burows"
+    for m in $bu_modes; do
+        if HAMLET_DEFS="$HAMLET_DEFS" "$dir/batch_unit" "$m" "$dir/burows" \
+            > "$dir/bu.out" 2> "$dir/bu.err" && [ ! -s "$dir/bu.out" ]
+        then
+            pass "batch-$m"
+        else
+            fail "batch-$m" "harness exit $?"
+            sed -n '1,4p' "$dir/bu.err"
+        fi
+    done
+else
+    for m in $bu_modes; do
+        fail "batch-$m" "harness did not compile"
+    done
+fi
+
+# The command itself.
+#   bt_run NAME ARGS   run it; stdout to $dir/NAME.out, stderr to
+#                      $dir/NAME.err, the exit code to $rc
+#   bt_get FILE KEY    the value on the summary line that starts KEY
+#   bt_refused MSG ARGS   0 if those flags exit 1 with exactly MSG on
+#                         stderr and nothing on stdout
+bt_run() {
+    btn=$dir/$1
+    shift
+    "$BATCH" "$@" < /dev/null > "$btn.out" 2> "$btn.err"
+    rc=$?
+}
+bt_get() {
+    awk -F'\t' -v k="$2" '$1 == k { print $2 }' "$1"
+}
+bt_refused() {
+    btmsg=$1
+    shift
+    "$BATCH" "$@" < /dev/null > "$dir/btr.out" 2> "$dir/btr.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/btr.out" ] &&
+        [ "$(cat "$dir/btr.err")" = "$btmsg" ]
+}
+BTCLOCK='^hamlet-batch: [0-9]+ ticks in [0-9]+\.[0-9][0-9] s, [0-9]+ ticks a second$'
+
+# Criterion 2. test/faction_cycle.c plays base seed 1 for 192 cycles
+# through a hamlet_view (its output is still in $dir from
+# faction-cycle-8h above). The runner, on the same cycles with its own
+# loop, counts the same four outcomes and the same eliminations, and
+# its median first-zero tick is the harness's median.
+bt_run b192 --seeds 1..1 --cycles 192 --rows "$dir/b192.tsv"
+fc_get() {
+    awk -v k="$1" '$1 == k { print $2 }' "$dir/faction_cycle.out"
+}
+if [ "$rc" -eq 0 ] && [ -n "$(fc_get both_survive_600)" ] &&
+    [ "$(bt_get "$dir/b192.out" cycles)" = "$(fc_get cycles)" ] &&
+    [ "$(bt_get "$dir/b192.out" outcome_both)" = "$(fc_get both_survive_600)" ] &&
+    [ "$(bt_get "$dir/b192.out" outcome_f0)" = "$(fc_get win_faction0)" ] &&
+    [ "$(bt_get "$dir/b192.out" outcome_f1)" = "$(fc_get win_faction1)" ] &&
+    [ "$(bt_get "$dir/b192.out" outcome_none)" = "$(fc_get both_dead)" ] &&
+    [ "$(bt_get "$dir/b192.out" first_zero_cycles)" = "$(fc_get cycles_with_elim)" ] &&
+    [ "$(bt_get "$dir/b192.out" first_zero_median)" = "$(fc_get median_elim_tick)" ] &&
+    [ "$(bt_get "$dir/b192.out" outcome_error)" = 0 ]
+then
+    pass batch-faction-cycle
+else
+    fail batch-faction-cycle "rc=$rc, the runner and test/faction_cycle.c disagree on seed 1 x 192"
+    sed -n '1,8p' "$dir/faction_cycle.out"
+    grep -E '^(cycles|outcome_|first_zero_cycles|first_zero_median)' "$dir/b192.out"
+fi
+
+# Criterion 3: the same bytes from two runs, and from one process,
+# four, five, and more than there are seeds: rows, reports and stdout.
+# The one line with a clock in it is on stderr and nowhere else.
+dok=1
+for j in 1 1b 4 5 64; do
+    bt_run "bd$j" --seeds 3..14 --cycles 4 -j "${j%b}" \
+        --rows "$dir/bd$j.tsv" --reports "$dir/bd$j.rep"
+    [ "$rc" -eq 0 ] && [ -s "$dir/bd$j.tsv" ] && [ -s "$dir/bd$j.rep" ] &&
+        [ "$(awk 'END { print NR }' "$dir/bd$j.err")" = 1 ] &&
+        grep -q -E "$BTCLOCK" "$dir/bd$j.err" || dok=0
+    [ "$j" = 1 ] && continue
+    cmp -s "$dir/bd1.out" "$dir/bd$j.out" && cmp -s "$dir/bd1.tsv" "$dir/bd$j.tsv" &&
+        cmp -s "$dir/bd1.rep" "$dir/bd$j.rep" || dok=0
+done
+# The clock's line counts the ticks of every row, as the summary does.
+[ "$(sed 's/^hamlet-batch: \([0-9]*\) ticks in .*/\1/' "$dir/bd1.err")" = \
+    "$(bt_get "$dir/bd1.out" ticks)" ] || dok=0
+grep -q 'second' "$dir/bd1.out" "$dir/bd1.tsv" "$dir/bd1.rep" && dok=0
+if [ "$dok" -eq 1 ]; then
+    pass batch-determinism
+else
+    fail batch-determinism "two runs, or -j 1 and -j N, do not give the same bytes"
+    cat "$dir/bd4.err"
+fi
+
+# A worker that dies takes the run with it: exit 1 and a reason, no
+# summary and no rows file that might be taken for a whole one. The
+# workers are stopped here by a limit of one second of processor time
+# on a run that needs many times that; the parent needs next to none.
+( ulimit -t 1
+  "$BATCH" --seeds 1..3000 --cycles 8 -j 2 --rows "$dir/bdie.tsv" \
+      < /dev/null > "$dir/bdie.out" 2> "$dir/bdie.err" )
+if [ $? -eq 1 ] && [ ! -s "$dir/bdie.out" ] && [ ! -e "$dir/bdie.tsv" ] &&
+    [ "$(cat "$dir/bdie.err")" = "hamlet-batch: the run failed: a worker stopped or memory ran out" ]
+then
+    pass batch-worker-dies
+else
+    fail batch-worker-dies "a dead worker did not fail the run by name"
+    cat "$dir/bdie.err"
+fi
+
+# The rows file: lines of settings behind "# ", one line of column
+# names, and a line for each cycle in seed and cycle order. Every
+# field is a whole number, but the outcome, which is one of five
+# words, and the two ticks that may be "-". The summary is worked out
+# from the rows and nothing else: its cycles, ticks and events are
+# their sums. The reports file has a line for each stuck and osc the
+# rows count, in order.
+BTCOLS=$(printf 'seed\tcycle\tcycle_seed\tend_tick\toutcome\tfirst_zero_tick\tgone_tick\tpeak_pop\tfinal_f0\tfinal_f1\tlead_changes\tn_spawn\tn_create\tn_fight\tn_die\tn_grow\tn_evict\tn_eat\tn_sleep\tn_flee\tverbs_seen\tlost\tcreatures\tcreature_ticks\tf0_ticks\tf1_ticks\tstuck\tstuck_longest\tstuck_ticks\tstuck_act_none\tstuck_act_flee\tstuck_act_eat\tstuck_act_sleep\tstuck_act_fight\tstuck_act_wander\tstuck_by_none\tstuck_by_wall\tstuck_by_corridor\tstuck_by_creature\tstuck_by_edge\tosc')
+BTREPS=$(printf 'seed\tcycle\ttick\tdetector\tid\tkind\tx\ty\tlast_act\tblocked')
+grep -v '^#' "$dir/bd1.tsv" > "$dir/bd1.body"
+if [ "$(sed -n '1p' "$dir/bd1.tsv")" = "# hamlet-batch rows, one line for each cycle" ] &&
+    [ "$(grep '^# ' "$dir/bd1.tsv" | sed -n '2,$p' | tr '\n' ';')" = "$(printf '# mode\tdisplay;# seeds\t3..14;# cycles_per_seed\t4;# stuck_k\t100;# osc_m\t8;')" ] &&
+    [ "$(sed -n '1,5p' "$dir/bd1.out" | tr '\n' ';')" = "$(printf 'mode\tdisplay;seeds\t3..14;cycles_per_seed\t4;stuck_k\t100;osc_m\t8;')" ] &&
+    [ "$(sed -n '1p' "$dir/bd1.body")" = "$BTCOLS" ] &&
+    [ "$(sed -n '1p' "$dir/bd1.rep")" = "$BTREPS" ] &&
+    awk -F'\t' -v out="$dir/bd1.out" '
+        function want(k,    line, f) {
+            while ((getline line < out) > 0) {
+                split(line, f, "\t")
+                if (f[1] == k) { close(out); return f[2] }
+            }
+            close(out)
+            return "?"
+        }
+        NR == 1 { next }
+        NF != 41 { bad = 1 }
+        {
+            for (i = 1; i <= NF; i++) {
+                if (i == 5) {
+                    if ($i !~ /^(both|f0|f1|none|error)$/) bad = 1
+                } else if ((i == 6 || i == 7) && $i == "-") {
+                    continue
+                } else if ($i !~ /^[0-9]+$/) {
+                    bad = 1
+                }
+            }
+            seed = $1 + 0; cyc = $2 + 0
+            if (NR > 2 && !(seed > ps || (seed == ps && cyc == pc + 1))) bad = 1
+            ps = seed; pc = cyc
+            rows++; ticks += $4
+            for (i = 12; i <= 20; i++) events += $i
+            stuck += $27; osc += $41
+        }
+        END {
+            if (rows != 48 || want("cycles") != rows || want("ticks") != ticks ||
+                want("events") != events || want("stuck") != stuck ||
+                want("osc") != osc)
+                bad = 1
+            exit bad
+        }' "$dir/bd1.body" &&
+    [ "$(awk 'END { print NR - 1 }' "$dir/bd1.rep")" = \
+        "$(( $(bt_get "$dir/bd1.out" stuck) + $(bt_get "$dir/bd1.out" osc) ))" ] &&
+    awk -F'\t' 'NR > 1 && (NF != 10 || $4 !~ /^(stuck|osc)$/ || $6 != "folk") { bad = 1 }
+        END { exit bad }' "$dir/bd1.rep" &&
+    sed -n '2,$p' "$dir/bd1.rep" | sort -t "$(printf '\t')" -c -k1,1n -k2,2n -k3,3n -k4,4r -k5,5n
+then
+    pass batch-files
+else
+    fail batch-files "the rows, the reports or the summary are not as laid down"
+fi
+
+# The summary is worked out from the rows and from nothing else. Here
+# every one of its lines is worked out again from the rows file, by
+# other code in another language, for the 192 cycles of seed 1 (which
+# have every kind of ending but an empty village) and for the run
+# above: counts, shares and means to the nearest thousandth,
+# percentiles by sorted[n * p / 100], events for each verb and per
+# 1,000 ticks, and the detectors' totals. A line the recount does not
+# know fails it, so no metric goes unchecked.
+cat > "$dir/recount.py" <<'PY'
+import sys
+lines = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if not l.startswith("#")]
+head, rows = lines[0], [dict(zip(lines[0], r)) for r in lines[1:]]
+got = [l.rstrip("\n").split("\t") for l in open(sys.argv[2])]
+settings = ("mode", "seeds", "cycles_per_seed", "ticks_per_seed", "stuck_k", "osc_m", "set")
+got = {k: v for k, v in got if k not in settings}
+n = len(rows)
+def col(k):
+    return [int(r[k]) for r in rows]
+def milli(a, b):
+    v = (a * 1000 + b // 2) // b
+    return "%d.%03d" % (v // 1000, v % 1000)
+def pct(vals, p):
+    return sorted(vals)[len(vals) * p // 100]
+def three(stem, vals, as_milli=False):
+    for p, name in ((10, "p10"), (50, "median"), (90, "p90")):
+        if not vals:
+            want[stem + "_" + name] = "-"
+        elif as_milli:
+            v = pct(vals, p)
+            want[stem + "_" + name] = "%d.%03d" % (v // 1000, v % 1000)
+        else:
+            want[stem + "_" + name] = str(pct(vals, p))
+want = {"cycles": str(n)}
+ticks = sum(col("end_tick"))
+want["ticks"] = str(ticks)
+for o in ("both", "f0", "f1", "none", "error"):
+    c = sum(r["outcome"] == o for r in rows)
+    want["outcome_" + o] = str(c)
+    want["share_" + o] = milli(c, n)
+fz = [int(r["first_zero_tick"]) for r in rows if r["first_zero_tick"] != "-"]
+want["first_zero_cycles"] = str(len(fz))
+want["first_zero_share"] = milli(len(fz), n)
+three("first_zero", fz)
+want["first_zero_before_100"] = str(sum(v < 100 for v in fz))
+want["first_zero_before_100_share"] = milli(sum(v < 100 for v in fz), n)
+gone = [int(r["gone_tick"]) for r in rows if r["gone_tick"] != "-"]
+want["gone_cycles"] = str(len(gone))
+three("gone", gone)
+lead = col("lead_changes")
+want["lead_changes"] = str(sum(lead))
+want["lead_changes_mean"] = milli(sum(lead), n)
+want["lead_change_cycles"] = str(sum(v > 0 for v in lead))
+want["lead_change_share"] = milli(sum(v > 0 for v in lead), n)
+dom = []
+for a, b in zip(col("f0_ticks"), col("f1_ticks")):
+    if a + b > 0:
+        dom.append((max(a, b) * 1000 + (a + b) // 2) // (a + b))
+three("dominance", dom, True)
+want["peak_pop_mean"] = milli(sum(col("peak_pop")), n)
+want["final_pop_mean"] = milli(sum(col("final_f0")) + sum(col("final_f1")), n)
+want["creatures"] = str(sum(col("creatures")))
+want["creature_ticks"] = str(sum(col("creature_ticks")))
+verbs = [h for h in head if h.startswith("n_")]
+want["events"] = str(sum(sum(col(v)) for v in verbs))
+want["events_lost"] = str(sum(col("lost")))
+for v in verbs:
+    want[v] = str(sum(col(v)))
+    want["per_1000_ticks_" + v[2:]] = milli(sum(col(v)) * 1000, ticks)
+stuck = col("stuck")
+want["stuck"] = str(sum(stuck))
+want["stuck_mean"] = milli(sum(stuck), n)
+want["stuck_cycles"] = str(sum(v > 0 for v in stuck))
+three("stuck_longest", col("stuck_longest"))
+want["stuck_longest_max"] = str(max(col("stuck_longest")))
+want["stuck_ticks"] = str(sum(col("stuck_ticks")))
+want["stuck_ticks_share"] = milli(sum(col("stuck_ticks")), sum(col("creature_ticks")))
+for h in head:
+    if h.startswith("stuck_act_") or h.startswith("stuck_by_"):
+        want[h] = str(sum(col(h)))
+osc = col("osc")
+want["osc"] = str(sum(osc))
+want["osc_mean"] = milli(sum(osc), n)
+want["osc_cycles"] = str(sum(v > 0 for v in osc))
+bad = [k for k in want if got.get(k) != want[k]] + [k for k in got if k not in want]
+for k in bad[:8]:
+    sys.stderr.write("%s: summary %r, recount %r\n" % (k, got.get(k), want.get(k)))
+sys.exit(1 if bad or len(want) < 70 else 0)
+PY
+if python3 "$dir/recount.py" "$dir/b192.tsv" "$dir/b192.out" 2> "$dir/recount.err" &&
+    python3 "$dir/recount.py" "$dir/bd1.tsv" "$dir/bd1.out" 2>> "$dir/recount.err"
+then
+    pass batch-summary
+else
+    fail batch-summary "a line of the summary is not what the rows give"
+    cat "$dir/recount.err"
+fi
+
+# Criterion 5: --set runs the same cycles with one of the world's
+# numbers changed. With agg_fight at 0 every creature will fight, and
+# the outcomes of seed 1's 192 cycles are others; the run says what it
+# was set to, on stdout and in its rows. A value that is the default
+# is no setting at all: the same bytes as a run without it.
+bt_run bset --seeds 1..1 --cycles 192 --set agg_fight=0 --rows "$dir/bset.tsv"
+set_rc=$rc
+bt_run bdef --seeds 1..1 --cycles 192 --set agg_fight=50 --set hp_start=6 --rows "$dir/bdef.tsv"
+bt_run btwo --seeds 1..2 --cycles 1 --set cycle_ticks=40 --set hp_start=9
+outcomes() {
+    grep '^outcome_' "$1" | tr '\n' ' '
+}
+if [ "$set_rc" -eq 0 ] && [ "$rc" -eq 0 ] &&
+    [ "$(outcomes "$dir/bset.out")" != "$(outcomes "$dir/b192.out")" ] &&
+    [ "$(bt_get "$dir/bset.out" cycles)" = 192 ] &&
+    [ "$(grep -c '^set' "$dir/bset.out")" = 1 ] &&
+    [ "$(bt_get "$dir/bset.out" set)" = "agg_fight=0" ] &&
+    grep -q "^# set$(printf '\t')agg_fight=0\$" "$dir/bset.tsv" &&
+    cmp -s "$dir/bdef.out" "$dir/b192.out" && cmp -s "$dir/bdef.tsv" "$dir/b192.tsv" &&
+    [ "$(grep '^set' "$dir/btwo.out" | tr '\n' ';')" = "$(printf 'set\thp_start=9;set\tcycle_ticks=40;')" ] &&
+    [ "$(bt_get "$dir/btwo.out" ticks)" = 80 ]
+then
+    pass batch-set
+else
+    fail batch-set "--set did not change the run, or did not say so"
+    outcomes "$dir/bset.out"
+fi
+
+# World mode: a bare world for --ticks ticks, one row a seed, with no
+# spacing of founders and no reroll. Its final populations are those
+# of the chars section bin/hamlet dumps for that seed and tick count.
+bt_run bw --mode world --seeds 1..4 --ticks 200 --rows "$dir/bw.tsv"
+wok=1
+[ "$rc" -eq 0 ] && [ "$(bt_get "$dir/bw.out" mode)" = world ] &&
+    [ "$(bt_get "$dir/bw.out" ticks_per_seed)" = 200 ] &&
+    [ "$(bt_get "$dir/bw.out" cycles)" = 4 ] &&
+    [ "$(bt_get "$dir/bw.out" ticks)" = 800 ] || wok=0
+for seed in 1 2 3 4; do
+    "$BIN" --seed "$seed" --ticks 200 < /dev/null 2> /dev/null |
+        awk '/^log/ { on = 0 } on && $8 == 0 && $9 == 0 { n[$2]++ }
+             /^chars/ { on = 1 } END { print n[0] + 0, n[1] + 0 }' > "$dir/bw.want"
+    grep -v '^#' "$dir/bw.tsv" |
+        awk -F'\t' -v s="$seed" '$1 == s { print $9, $10, $2, $3, $4 }' > "$dir/bw.got"
+    [ "$(cat "$dir/bw.got")" = "$(cat "$dir/bw.want") 1 $seed 200" ] || wok=0
+done
+# A village that empties does not end a bare world: with one blow a
+# kill and nobody born, the founders are gone in a few ticks and the
+# world is played out to its last tick all the same.
+bt_run bw2 --mode world --seeds 1..5 --ticks 300 --set agg_fight=0 \
+    --set str_start=50 --set spawn_mod=1000000 --rows "$dir/bw2.tsv"
+[ "$rc" -eq 0 ] && [ "$(bt_get "$dir/bw2.out" outcome_none)" = 5 ] &&
+    [ "$(bt_get "$dir/bw2.out" ticks)" = 1500 ] &&
+    [ "$(bt_get "$dir/bw2.out" first_zero_p90)" -lt 100 ] || wok=0
+# The defaults: 5,000 ticks in world mode; seeds 1 to 1000 and 8 cycles
+# in display mode (tried with cycles of one tick, to be quick).
+bt_run bw3 --mode world --seeds 7..7
+[ "$rc" -eq 0 ] && [ "$(bt_get "$dir/bw3.out" ticks)" = 5000 ] &&
+    [ "$(bt_get "$dir/bw3.out" ticks_per_seed)" = 5000 ] || wok=0
+# --seeds A alone is the one seed A.
+bt_run bw3b --mode world --seeds 7
+[ "$rc" -eq 0 ] && [ "$(bt_get "$dir/bw3b.out" seeds)" = 7..7 ] &&
+    cmp -s "$dir/bw3.out" "$dir/bw3b.out" || wok=0
+bt_run bw4 --set cycle_ticks=1
+[ "$rc" -eq 0 ] && [ "$(bt_get "$dir/bw4.out" mode)" = display ] &&
+    [ "$(bt_get "$dir/bw4.out" seeds)" = 1..1000 ] &&
+    [ "$(bt_get "$dir/bw4.out" cycles_per_seed)" = 8 ] &&
+    [ "$(bt_get "$dir/bw4.out" cycles)" = 8000 ] &&
+    [ "$(bt_get "$dir/bw4.out" ticks)" = 8000 ] || wok=0
+# --stuck and --osc are the detectors' k and m: a shorter wait and a
+# shorter shuffle are found more often, and the run says what it used.
+bt_run bw5 --seeds 3..14 --cycles 4 --stuck 30 --osc 4
+[ "$rc" -eq 0 ] && [ "$(bt_get "$dir/bw5.out" stuck_k)" = 30 ] &&
+    [ "$(bt_get "$dir/bw5.out" osc_m)" = 4 ] &&
+    [ "$(bt_get "$dir/bw5.out" stuck)" -gt "$(bt_get "$dir/bd1.out" stuck)" ] &&
+    [ "$(bt_get "$dir/bw5.out" osc)" -gt "$(bt_get "$dir/bd1.out" osc)" ] &&
+    [ "$(bt_get "$dir/bw5.out" events)" = "$(bt_get "$dir/bd1.out" events)" ] || wok=0
+if [ "$wok" -eq 1 ]; then
+    pass batch-world-mode
+else
+    fail batch-world-mode "rc=$rc, world mode's rows are not bin/hamlet's worlds"
+    cat "$dir/bw.got" "$dir/bw.want"
+fi
+
+# --compare sets two rows files side by side: each metric of the
+# summary for both, and the second less the first. A file against
+# itself is all zeros; the default run against the agg_fight run shows
+# the outcomes that moved, as the two summaries have them.
+"$BATCH" --compare "$dir/b192.tsv" "$dir/b192.tsv" > "$dir/bc0.out" 2> "$dir/bc0.err"
+c0=$?
+"$BATCH" --compare "$dir/b192.tsv" "$dir/bset.tsv" > "$dir/bc1.out" 2> "$dir/bc1.err"
+c1=$?
+# A file from a build with fewer columns (here the first eleven of the
+# second file): what it lacks is "-" for it and for the difference.
+grep -v '^#' "$dir/bset.tsv" | cut -f1-11 > "$dir/bc.few"
+"$BATCH" --compare "$dir/b192.tsv" "$dir/bc.few" > "$dir/bc2.out" 2> "$dir/bc2.err"
+c2=$?
+grep -v -E '^(mode|seeds|cycles_per_seed|stuck_k|osc_m|set)	' "$dir/b192.out" > "$dir/bc.a"
+grep -v -E '^(mode|seeds|cycles_per_seed|stuck_k|osc_m|set)	' "$dir/bset.out" > "$dir/bc.b"
+if [ "$c0" -eq 0 ] && [ "$c1" -eq 0 ] && [ ! -s "$dir/bc0.err" ] && [ ! -s "$dir/bc1.err" ] &&
+    [ "$c2" -eq 0 ] && [ ! -s "$dir/bc2.err" ] &&
+    [ "$(awk -F'\t' '$1 == "osc" || $1 == "stuck_mean" || $1 == "n_fight" { print $3 $4 }' "$dir/bc2.out" | tr '\n' ' ')" = "-- -- -- " ] &&
+    [ "$(awk -F'\t' '$1 == "osc" { print ($2 != "-") }' "$dir/bc2.out")" = 1 ] &&
+    [ "$(awk -F'\t' '$1 == "lead_changes" { print ($3 != "-" && $4 != "-") }' "$dir/bc2.out")" = 1 ] &&
+    [ "$(sed -n '1p' "$dir/bc1.out")" = "$(printf 'metric\ta\tb\tb_less_a')" ] &&
+    [ "$(sed -n '2,$p' "$dir/bc0.out" | cut -f1,2)" = "$(cat "$dir/bc.a")" ] &&
+    sed -n '2,$p' "$dir/bc0.out" | awk -F'\t' '
+        $4 != "0" && $4 != "0.000" && !($4 == "-" && $2 == "-") { bad = 1 }
+        $1 == "cycles" && $2 == 192 { seen = 1 }
+        END { exit bad || !seen }' &&
+    [ "$(sed -n '2,$p' "$dir/bc1.out" | cut -f1,2)" = "$(cat "$dir/bc.a")" ] &&
+    [ "$(sed -n '2,$p' "$dir/bc1.out" | cut -f1,3)" = "$(cat "$dir/bc.b")" ] &&
+    sed -n '2,$p' "$dir/bc1.out" | awk -F'\t' '
+        function num(s) { return s == "-" ? 0 : s + 0 }
+        $2 == "-" || $3 == "-" { if ($4 != "-") bad = 1; next }
+        { d = num($3) - num($2); if (d < 0) d = -d; e = num($4); if (e < 0) e = -e
+          if (d - e > 0.0005 || e - d > 0.0005) bad = 1
+          if ((num($3) < num($2)) != ($4 ~ /^-/)) bad = 1
+          if ($1 == "outcome_both" && $4 == 0) bad = 1 }
+        END { exit bad }'
+then
+    pass batch-compare
+else
+    fail batch-compare "--compare did not set the two summaries side by side"
+    cat "$dir/bc0.err" "$dir/bc1.err"
+fi
+
+# Refusals, each by name on stderr with exit 1 and nothing on stdout.
+# What is echoed from the command line is escaped (CONTRACT 14). A
+# misuse prints the usage lines after its complaint.
+BTUSAGE="usage: hamlet-batch [--mode display] [--seeds A..B] [--cycles K] [-j N]
+                    [--rows PATH] [--reports PATH] [--set NAME=VALUE]...
+                    [--stuck K] [--osc M]
+       hamlet-batch --mode world [--seeds A..B] [--ticks N] [the same]
+       hamlet-batch --compare A.tsv B.tsv
+       hamlet-batch -h | --help"
+rok=1
+bt_refused "hamlet-batch: unknown flag: --frob
+$BTUSAGE" --frob || rok=0
+bt_refused "hamlet-batch: unexpected operand: 12
+$BTUSAGE" --seeds 1..2 12 || rok=0
+for flag in --mode --seeds --cycles --ticks -j --rows --reports --set --stuck --osc; do
+    bt_refused "hamlet-batch: missing value for: $flag" --seeds 1..1 $flag || rok=0
+done
+for bad in 5..1 x 1.. ..5 1..x -1..3 1...3 '1 ..2' 2147483648 ''; do
+    bt_refused "hamlet-batch: bad seeds, want A..B: $bad" --seeds "$bad" || rok=0
+done
+for bad in 0 -1 x 1.5 1000001 ''; do
+    bt_refused "hamlet-batch: bad cycles: $bad" --cycles "$bad" || rok=0
+done
+bt_refused "hamlet-batch: bad ticks: 0" --mode world --ticks 0 || rok=0
+bt_refused "hamlet-batch: bad ticks: 10000001" --mode world --ticks 10000001 || rok=0
+bt_refused "hamlet-batch: bad -j, want 1 to 64: 0" -j 0 || rok=0
+bt_refused "hamlet-batch: bad -j, want 1 to 64: 65" -j 65 || rok=0
+bt_refused "hamlet-batch: bad --stuck: 0" --stuck 0 || rok=0
+bt_refused "hamlet-batch: bad --osc, want 4 to 64: 3" --osc 3 || rok=0
+bt_refused "hamlet-batch: bad --osc, want 4 to 64: 65" --osc 65 || rok=0
+bt_refused "hamlet-batch: bad mode, want display or world: view" --mode view || rok=0
+bt_refused "hamlet-batch: unknown name in --set: speed=3" --set speed=3 || rok=0
+bt_refused "hamlet-batch: bad --set, want NAME=VALUE: agg_fight" --set agg_fight || rok=0
+bt_refused "hamlet-batch: bad --set, want NAME=VALUE: =3" --set =3 || rok=0
+btlong=a_name_that_is_much_longer_than_any_tunable_could_ever_be_named
+bt_refused "hamlet-batch: bad --set, want NAME=VALUE: $btlong=3" --set "$btlong=3" || rok=0
+bt_refused "hamlet-batch: spawn_mod must be a whole number from 1 to 1000000: spawn_mod=0" --set spawn_mod=0 || rok=0
+bt_refused "hamlet-batch: agg_fight must be a whole number from 0 to 101: agg_fight=102" --set agg_fight=102 || rok=0
+bt_refused "hamlet-batch: hp_start must be a whole number from 1 to 1000: hp_start=-4" --set hp_start=-4 || rok=0
+bt_refused "hamlet-batch: hp_start must be a whole number from 1 to 1000: hp_start=" --set hp_start= || rok=0
+bt_refused "hamlet-batch: hp_start must be a whole number from 1 to 1000: hp_start=6x" --set hp_start=6x || rok=0
+bt_refused "hamlet-batch: cycle_ticks is for --mode display; a bare world has no cycle" \
+    --mode world --set cycle_ticks=40 || rok=0
+# One file cannot be both: by the same words, and by two names of a
+# file that is there. Nothing is run and neither is written.
+: > "$dir/btone"
+ln "$dir/btone" "$dir/bttwo"
+bt_refused "hamlet-batch: --rows and --reports name the same file: $dir/btnew" \
+    --seeds 1..1 --cycles 1 --rows "$dir/btnew" --reports "$dir/btnew" || rok=0
+bt_refused "hamlet-batch: --rows and --reports name the same file: $dir/bttwo" \
+    --seeds 1..1 --cycles 1 --rows "$dir/btone" --reports "$dir/bttwo" || rok=0
+[ ! -e "$dir/btnew" ] && [ ! -s "$dir/btone" ] || rok=0
+bt_refused "hamlet-batch: --cycles is for --mode display; world mode takes --ticks" \
+    --mode world --cycles 3 || rok=0
+bt_refused "hamlet-batch: --ticks is for --mode world; display mode takes --cycles" \
+    --ticks 50 || rok=0
+bt_refused "hamlet-batch: --compare takes two rows files" --compare "$dir/b192.tsv" || rok=0
+bt_refused "hamlet-batch: --compare goes with no other flag" \
+    --seeds 1..2 --compare "$dir/b192.tsv" "$dir/b192.tsv" || rok=0
+bt_refused "hamlet-batch: cannot read: $dir/none.tsv" --compare "$dir/b192.tsv" "$dir/none.tsv" || rok=0
+bt_refused "hamlet-batch: not a rows file at line 1: $dir/bd1.rep" \
+    --compare "$dir/b192.tsv" "$dir/bd1.rep" || rok=0
+: > "$dir/btempty.tsv"
+bt_refused "hamlet-batch: not a rows file at line 1: $dir/btempty.tsv" \
+    --compare "$dir/btempty.tsv" "$dir/b192.tsv" || rok=0
+bt_refused "hamlet-batch: 1000001 cycles is over the limit of 1000000" \
+    --seeds 0..1000000 --cycles 1 || rok=0
+printf 'seed\tcycle\tend_tick\toutcome\tn_fight\n1\t1\t600\tboth\t9000000000000\n1\t2\t600\tboth\t9\n' > "$dir/bthuge.tsv"
+bt_refused "hamlet-batch: the rows' numbers are too large to add up" \
+    --compare "$dir/b192.tsv" "$dir/bthuge.tsv" || rok=0
+bt_refused 'hamlet-batch: bad seeds, want A..B: 1\0122' --seeds "$(printf '1\n2')" || rok=0
+: > "$dir/btfile"
+"$BATCH" --seeds 1..1 --cycles 1 --rows "$dir/btfile/rows.tsv" > "$dir/btr.out" 2> "$dir/btr.err"
+[ $? -eq 1 ] && [ ! -s "$dir/btr.out" ] &&
+    [ "$(sed -n '1p' "$dir/btr.err")" = "hamlet-batch: cannot write: $dir/btfile/rows.tsv" ] || rok=0
+"$BATCH" --seeds 1..1 --cycles 1 --reports "$dir/btfile/reps.tsv" > "$dir/btr.out" 2> "$dir/btr.err"
+[ $? -eq 1 ] && [ ! -s "$dir/btr.out" ] &&
+    [ "$(sed -n '1p' "$dir/btr.err")" = "hamlet-batch: cannot write: $dir/btfile/reps.tsv" ] || rok=0
+# Somewhere to print that fills up: the summary, a comparison and the
+# help are each more than one block, so with a file limited to one
+# (and the signal that raises ignored, as for dump-full-disk) each is
+# cut short, and the exit is 1 with the reason, not 0 with a short
+# file that looks whole.
+for what in summary comparison help; do
+    case $what in
+    summary) set -- --seeds 1..1 --cycles 1 ;;
+    comparison) set -- --compare "$dir/b192.tsv" "$dir/bset.tsv" ;;
+    help) set -- --help ;;
+    esac
+    ( trap '' XFSZ; ulimit -f 1
+      "$BATCH" "$@" < /dev/null > "$dir/btfull.out" 2> "$dir/btfull.err" )
+    [ $? -eq 1 ] && [ "$(wc -c < "$dir/btfull.out" | tr -d ' ')" -le 1024 ] &&
+        [ "$(grep -v ' ticks a second$' "$dir/btfull.err")" = "hamlet-batch: cannot write the $what" ] || rok=0
+done
+if [ "$rok" -eq 1 ]; then
+    pass batch-refusals
+else
+    fail batch-refusals "a bad flag was taken, or not refused by name"
+    cat "$dir/btr.err"
+fi
+
+# Help is not misuse: the usage lines and what the flags are, on
+# stdout, exit 0. It lists every tunable with its range and default,
+# from the library's own table. And the runner is a source: it reads
+# nothing from stdin (what follows it there finds every byte).
+"$BATCH" --help > "$dir/bh.out" 2> "$dir/bh.err"
+h1=$?
+"$BATCH" -h > "$dir/bh2.out" 2> /dev/null
+h2=$?
+hok=1
+[ "$h1" -eq 0 ] && [ "$h2" -eq 0 ] && [ ! -s "$dir/bh.err" ] && cmp -s "$dir/bh.out" "$dir/bh2.out" &&
+    [ "$(sed -n '1,6p' "$dir/bh.out")" = "$BTUSAGE" ] || hok=0
+for want in 'hp_start     1 to 1000 (6)' 'str_start    0 to 1000 (2)' \
+    'grow_every   1 to 1000000 (10)' 'spawn_mod    1 to 1000000 (8)' \
+    'village_cap  0 to 64 (16)' 'agg_fight    0 to 101 (50)' \
+    'cycle_ticks  1 to 10000000 (600)' '--rows PATH' '--reports PATH' \
+    '--stuck K' '--osc M' '--compare A.tsv B.tsv' 'seeds 1..1000, 8' \
+    'stuck (100; 1 or more)' 'oscillation (8; 4 to 64)' \
+    '(or the one seed A)' 'up to N processes'; do
+    grep -q -F -- "$want" "$dir/bh.out" || hok=0
+done
+printf 'create\nlook\n' > "$dir/bt.in"
+( "$BATCH" --seeds 1..1 --cycles 1 > /dev/null 2>&1; cat ) < "$dir/bt.in" > "$dir/bt.left"
+cmp -s "$dir/bt.left" "$dir/bt.in" || hok=0
+if [ "$hok" -eq 1 ]; then
+    pass batch-help
+else
+    fail batch-help "--help is not the usage and the flags, or stdin was read"
 fi
 
 echo "== $p pass, $f fail"
