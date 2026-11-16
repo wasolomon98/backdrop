@@ -3,8 +3,8 @@
  * vigil hamlet scene. Working name.
  *
  * Provides: the world types, init/tick/dump, command dispatch, the
- * event log and its records, and a few read accessors for the display
- * path. ISO C99 and libc only.
+ * input queue and its frame step, the event log and its records, and
+ * a few read accessors for the display path. ISO C99 and libc only.
  */
 #ifndef HAMLET_WORLD_H
 #define HAMLET_WORLD_H
@@ -24,6 +24,9 @@ enum {
     HAMLET_MAX_LOG = 256,
     HAMLET_LOG_LEN = 96,
     HAMLET_LINE_CAP = 256,
+    HAMLET_INPUT_QMAX = 32,     /* commands a world holds for a frame */
+    HAMLET_FRAME_CAP = HAMLET_INPUT_QMAX * HAMLET_LINE_CAP,
+    HAMLET_FRAME_TICKS_MAX = 600,   /* most a `tick N` may ask in a frame */
     HAMLET_HP_START = 6,
     HAMLET_STR_START = 2,
     HAMLET_GROW_EVERY = 10,
@@ -129,6 +132,14 @@ typedef struct {
     hamlet_scene scenes[HAMLET_MAX_SCENES];
     hamlet_actor actors[HAMLET_MAX_ACTORS];
     hamlet_log_event logv[HAMLET_MAX_LOG];
+    /* The input queue (hamlet_input); read it through its accessors.
+     * Every byte past a text's end is 0, and so is every slot that is
+     * not waiting, so worlds in the same state hold the same bytes. */
+    int in_n;                   /* commands waiting for the next frame */
+    int in_refused;             /* commands the last frame refused */
+    long long in_dropped;       /* commands a full queue turned away */
+    char in_q[HAMLET_INPUT_QMAX][HAMLET_LINE_CAP];
+    char in_frame[HAMLET_FRAME_CAP];    /* the last frame's text */
 } hamlet_world;
 
 int hamlet_eq(const char *a, const char *b);
@@ -148,6 +159,93 @@ void hamlet_world_dump(const hamlet_world *w, FILE *out);
  * reading, 0 on `quit`. A refused line is still 1; hamlet_refused
  * tells. line is edited in place. */
 int hamlet_world_command(hamlet_world *w, char *line);
+
+/* The input queue. A live source (a keyboard bridge) or a replay log
+ * hands a world its commands a frame at a time: hamlet_input queues
+ * them, and hamlet_input_tick, the frame step, applies them and makes
+ * sure the clock moved. Each world has its own queue. Nothing here
+ * reads a device or a file, and hamlet_world_tick never looks at the
+ * queue: a queued command waits for a frame step. This is for a world
+ * that is driven directly. A hamlet_view (hamlet_view.h) runs its
+ * world from the display clock with hamlet_world_tick, and begins a
+ * new world at every cycle, queue and all. Each of these calls takes
+ * a NULL world: the three that return a status answer -1, and the
+ * others read it as a world with nothing in it.
+ *
+ * hamlet_input queues one command for the next frame. cmd is a line
+ * as hamlet_world_command takes one; the spaces and tabs around it
+ * are dropped and the rest is kept as given. 0 if queued, else -1
+ * with nothing queued: w or cmd is NULL; the text is empty, is ".",
+ * is longer than HAMLET_LINE_CAP - 1 bytes, or holds ';' or a byte
+ * outside 0x20..0x7e (tab, CR, newline, DEL, anything 8-bit), none of
+ * which a frame's text could carry; or HAMLET_INPUT_QMAX commands are
+ * waiting already. Only that last case counts in
+ * hamlet_input_dropped. What the command says is not looked at here:
+ * the frame step refuses an unknown one. */
+int hamlet_input(hamlet_world *w, const char *cmd);
+/* Commands waiting for the next frame; 0 for NULL. */
+int hamlet_input_queued(const hamlet_world *w);
+/* Commands a full queue has turned away since hamlet_world_init. */
+long long hamlet_input_dropped(const hamlet_world *w);
+/* Forget the commands waiting. The counts and the last frame's text
+ * stay as they are. */
+void hamlet_input_clear(hamlet_world *w);
+
+/* The frame step. Applies the waiting commands in order, as
+ * hamlet_world_command would, empties the queue, and then, if the
+ * world's tick did not move during the frame, runs hamlet_world_tick
+ * once. So an idle frame is one tick, a move is one tick, `tick 5` is
+ * five, and a frame of nothing but refused commands is still one: the
+ * clock never freezes. Returns the ticks the frame advanced, or -1 if
+ * w is NULL. That is at least 1 unless the world is stopped
+ * (hamlet_world_error): a stopped world's waiting commands are
+ * dropped unread and its frame is 0 ticks. If a command stops the
+ * world, the rest of its frame is dropped unread too, and the ticks
+ * before it still count.
+ *
+ * Three things the batch CLI allows are refused in a frame: `look`
+ * (it would print a dump on the host's stdout), `quit` (a frame has
+ * no reading to stop), and `tick N` with N over
+ * HAMLET_FRAME_TICKS_MAX. A refused command is skipped and complains
+ * on stderr like any other (hamlet_refused turns 1 for it too), and
+ * the rest of its frame still runs. A frame's refusals are told from
+ * a count the process keeps, so, like the rest of this library, the
+ * frame step is not for two threads at once. */
+int hamlet_input_tick(hamlet_world *w);
+/* Commands the last frame step refused; 0 for a frame that dropped
+ * its commands unread, before the first frame, and for NULL. */
+int hamlet_input_refused(const hamlet_world *w);
+
+/* The text of the last frame, for a replay log: the commands it was
+ * handed, joined by ';', or "." for a frame with none. A command the
+ * frame refused is in it, and so is one a stopped world left unread;
+ * one a full queue turned away never was in a frame. "" until a frame
+ * has run since hamlet_world_init. Never NULL, at most
+ * HAMLET_FRAME_CAP - 1 bytes, no line ending. Borrowed from the world
+ * until its next frame step or init. */
+const char *hamlet_input_last_frame(const hamlet_world *w);
+
+/* Run one frame from its text: queue what line names, then
+ * hamlet_input_tick. A line that is "." or empty, with any spaces and
+ * tabs around that, is a frame with no commands. The whole line is
+ * judged before any of it counts. If it is longer than
+ * HAMLET_FRAME_CAP - 1 bytes, or names more than HAMLET_INPUT_QMAX
+ * commands, or names one that hamlet_input would turn away (an empty
+ * one too, as in "n;;e"), or if commands are already waiting, then
+ * nothing is queued, no frame runs, the world is left as it was and
+ * -1 comes back; and so for NULL. Otherwise the return is
+ * hamlet_input_tick's, so 0 for a stopped world. line has no line
+ * ending: the caller strips it.
+ *
+ * The replay law: take a world from hamlet_world_init and drive it by
+ * frames alone (hamlet_input, hamlet_input_clear, hamlet_input_tick).
+ * A second world from hamlet_world_init with the same seed, handed
+ * the last-frame text of each of those frames in order, is then the
+ * same world as the first was after its last frame step, byte for
+ * byte, save for hamlet_input_dropped (a replay is handed only what
+ * was queued). A tick or a command given to the first world outside
+ * a frame is in no text, and the law does not cover it. */
+int hamlet_input_replay_frame(hamlet_world *w, const char *line);
 
 /* 0 while the world is sound. Otherwise a HAMLET_ERR_ code: the first
  * invariant found broken; or HAMLET_ERR_VIEW if the view scene is not

@@ -1,7 +1,7 @@
 /*
  * hamlet_world.c -- the seeded village sim (working name).
- * Provides: init, tick, command dispatch, the event log, and the
- * text dump.
+ * Provides: init, tick, command dispatch, the input queue and its
+ * frame step, the event log, and the text dump.
  * Assumptions: ISO C99 and libc only; tiles are integer cells;
  * the same seed and the same commands yield byte-identical dumps.
  */
@@ -28,6 +28,9 @@
 #define MAX_LOG     HAMLET_MAX_LOG
 #define LOG_LEN     HAMLET_LOG_LEN
 #define LINE_CAP    HAMLET_LINE_CAP
+#define INPUT_QMAX  HAMLET_INPUT_QMAX
+#define FRAME_CAP   HAMLET_FRAME_CAP
+#define FRAME_TICKS_MAX HAMLET_FRAME_TICKS_MAX
 #define HP_START    HAMLET_HP_START
 #define STR_START   HAMLET_STR_START
 #define GROW_EVERY  HAMLET_GROW_EVERY
@@ -40,7 +43,7 @@ typedef hamlet_scene scene;
 typedef hamlet_world world;
 
 static const char *prog = "hamlet";
-static int g_refused;
+static long long g_refused;       /* refusals so far, in this process */
 static int g_kind_folk = -1;
 static char g_glyph_brush;
 
@@ -49,13 +52,13 @@ static char g_glyph_brush;
 static void refuse(const char *msg)
 {
     fprintf(stderr, "%s: %s\n", prog, msg);
-    g_refused = 1;
+    g_refused++;
 }
 
 static void refuse_val(const char *why, const char *val)
 {
     fprintf(stderr, "%s: %s: %s\n", prog, why, val);
-    g_refused = 1;
+    g_refused++;
 }
 
 /* Complain about a number. A bad command operand (cmd != 0) is a
@@ -64,7 +67,7 @@ static int bad_number(const char *why, const char *s, int cmd)
 {
     fprintf(stderr, "%s: %s: %s\n", prog, why, s);
     if (cmd)
-        g_refused = 1;
+        g_refused++;
     return 0;
 }
 
@@ -1454,8 +1457,10 @@ static int parse_dir(const char *wrd)
 
 /* Returns 1 to keep looping, 0 to stop (quit). A stopped world still
  * reads and checks commands, but only look and quit do anything
- * (tick is left to world_tick, which does not run). */
-static int do_command(world *w, char *line)
+ * (tick is left to world_tick, which does not run). frame != 0 is a
+ * command of the input queue: look and quit are refused there, and a
+ * tick may ask for FRAME_TICKS_MAX at most. */
+static int do_command(world *w, char *line, int frame)
 {
     char *word, *rest, *tok, *extra;
     int d, i, stopped;
@@ -1480,12 +1485,20 @@ static int do_command(world *w, char *line)
             refuse_val("unexpected operand", rest);
             return 1;
         }
+        if (frame) {
+            refuse("look ignored in a frame");
+            return 1;
+        }
         dump_world(w, stdout);
         return 1;
     }
     if (eq(word, "quit")) {
         if (rest[0] != '\0') {
             refuse_val("unexpected operand", rest);
+            return 1;
+        }
+        if (frame) {
+            refuse("quit ignored in a frame");
             return 1;
         }
         return 0;
@@ -1528,7 +1541,8 @@ static int do_command(world *w, char *line)
                 refuse_val("unexpected operand", extra);
                 return 1;
             }
-            if (!parse_u(tok, (long long)TICKS_MAX, &nt, 1))
+            if (!parse_u(tok, (long long)(frame ? FRAME_TICKS_MAX : TICKS_MAX),
+                         &nt, 1))
                 return 1;
         }
         for (i = 0; i < nt; i++)
@@ -1537,6 +1551,163 @@ static int do_command(world *w, char *line)
     }
     refuse_val("unknown command", word);
     return 1;
+}
+
+/* --------------------------------------------------------------------------- */
+/* The input queue.                                                             */
+/* --------------------------------------------------------------------------- */
+
+/* The command in the n bytes at s: what is left when the spaces and
+ * tabs around it are dropped. Returns its length and sets *text, or
+ * returns 0 for one the queue does not take: empty, the idle mark
+ * ".", too long for a line, or holding the frame separator or a byte
+ * that a one-line text record could not carry. */
+static size_t cmd_span(const char *s, size_t n, const char **text)
+{
+    size_t i;
+
+    while (n > 0 && is_pad((unsigned char)s[0])) {
+        s++;
+        n--;
+    }
+    while (n > 0 && is_pad((unsigned char)s[n - 1]))
+        n--;
+    if (n == 0 || n > LINE_CAP - 1 || (n == 1 && s[0] == '.'))
+        return 0;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (c < 0x20 || c > 0x7e || c == ';')
+            return 0;
+    }
+    *text = s;
+    return n;
+}
+
+/* Put a checked command in the next slot. A slot that is not waiting
+ * is all zeros, so the copy is already terminated. */
+static void queue_push(world *w, const char *text, size_t n)
+{
+    memcpy(w->in_q[w->in_n], text, n);
+    w->in_n++;
+}
+
+/* Empty the queue and zero the slots that were waiting. */
+static void queue_clear(world *w)
+{
+    memset(w->in_q, 0, (size_t)w->in_n * sizeof w->in_q[0]);
+    w->in_n = 0;
+}
+
+/* Write the frame's text from the queue: the commands joined by ';',
+ * or "." for none. INPUT_QMAX commands of LINE_CAP - 1 bytes and
+ * their separators come to FRAME_CAP - 1 bytes, so it always fits.
+ * The old text is zeroed first; the bytes after it already are. */
+static void frame_record(world *w)
+{
+    char *out = w->in_frame;
+    size_t n;
+    int i;
+
+    memset(out, 0, strlen(out));
+    if (w->in_n == 0) {
+        out[0] = '.';
+        return;
+    }
+    for (i = 0; i < w->in_n; i++) {
+        if (i > 0)
+            *out++ = ';';
+        n = strlen(w->in_q[i]);
+        memcpy(out, w->in_q[i], n);
+        out += n;
+    }
+}
+
+/* 1 if a frame's text names no command: nothing but padding, or the
+ * idle mark with padding around it. */
+static int frame_is_idle(const char *s)
+{
+    while (is_pad((unsigned char)*s))
+        s++;
+    if (*s == '.')
+        s++;
+    while (is_pad((unsigned char)*s))
+        s++;
+    return *s == '\0';
+}
+
+static int input_queue(world *w, const char *cmd)
+{
+    const char *text;
+    size_t n;
+
+    if (w == NULL || cmd == NULL)
+        return -1;
+    n = cmd_span(cmd, strlen(cmd), &text);
+    if (n == 0)
+        return -1;
+    if (w->in_n >= INPUT_QMAX) {
+        w->in_dropped++;
+        return -1;
+    }
+    queue_push(w, text, n);
+    return 0;
+}
+
+/* One frame: record it, apply it, and see that the clock moved. A
+ * stopped world applies nothing, so its commands are dropped unread,
+ * as is the rest of a frame once one of its commands stops the world;
+ * world_tick does nothing then, and the frame comes to 0 ticks. */
+static int input_tick(world *w)
+{
+    char line[LINE_CAP];
+    long long t0, refused;
+    int i, n;
+
+    if (w == NULL)
+        return -1;
+    frame_record(w);
+    n = w->in_n;
+    w->in_refused = 0;
+    t0 = w->tick;
+    for (i = 0; i < n && error_code(w) == 0; i++) {
+        memcpy(line, w->in_q[i], sizeof line);
+        refused = g_refused;
+        (void)do_command(w, line, 1);
+        if (g_refused != refused)
+            w->in_refused++;
+    }
+    queue_clear(w);
+    if (w->tick == t0)
+        world_tick(w);
+    return (int)(w->tick - t0);
+}
+
+/* One frame from its text. The line is taken a command at a time; if
+ * one cannot be queued, what was queued before it is taken back, and
+ * since the queue was empty to begin with the world is as it was. */
+static int input_replay_frame(world *w, const char *line)
+{
+    const char *seg, *end, *text;
+    size_t n;
+
+    if (w == NULL || line == NULL || w->in_n != 0)
+        return -1;
+    if (strlen(line) > FRAME_CAP - 1)
+        return -1;
+    if (frame_is_idle(line))
+        return input_tick(w);
+    for (seg = line; seg != NULL; seg = end != NULL ? end + 1 : NULL) {
+        end = strchr(seg, ';');
+        n = cmd_span(seg, end != NULL ? (size_t)(end - seg) : strlen(seg),
+                     &text);
+        if (n == 0 || w->in_n >= INPUT_QMAX) {
+            queue_clear(w);
+            return -1;
+        }
+        queue_push(w, text, n);
+    }
+    return input_tick(w);
 }
 
 
@@ -1556,7 +1727,7 @@ int hamlet_parse_u(const char *s, long long max, long long *out, int cmd)
 
 int hamlet_refused(void)
 {
-    return g_refused;
+    return g_refused != 0;
 }
 
 int hamlet_world_init(hamlet_world *w, int seed)
@@ -1576,7 +1747,48 @@ void hamlet_world_dump(const hamlet_world *w, FILE *out)
 
 int hamlet_world_command(hamlet_world *w, char *line)
 {
-    return do_command(w, line);
+    return do_command(w, line, 0);
+}
+
+int hamlet_input(hamlet_world *w, const char *cmd)
+{
+    return input_queue(w, cmd);
+}
+
+int hamlet_input_queued(const hamlet_world *w)
+{
+    return w != NULL ? w->in_n : 0;
+}
+
+long long hamlet_input_dropped(const hamlet_world *w)
+{
+    return w != NULL ? w->in_dropped : 0;
+}
+
+void hamlet_input_clear(hamlet_world *w)
+{
+    if (w != NULL)
+        queue_clear(w);
+}
+
+int hamlet_input_tick(hamlet_world *w)
+{
+    return input_tick(w);
+}
+
+int hamlet_input_refused(const hamlet_world *w)
+{
+    return w != NULL ? w->in_refused : 0;
+}
+
+const char *hamlet_input_last_frame(const hamlet_world *w)
+{
+    return w != NULL ? w->in_frame : "";
+}
+
+int hamlet_input_replay_frame(hamlet_world *w, const char *line)
+{
+    return input_replay_frame(w, line);
 }
 
 int hamlet_world_error(const hamlet_world *w, const char **why)
