@@ -405,68 +405,59 @@ static int text_width(int scale, const char *s)
 }
 
 
-static char kind_glyph_of(const hamlet_world *w, int id)
+/* The glyph of a kind, or '?' if the tables have no such kind or no
+ * glyph for it. */
+static char kind_glyph(int kind)
 {
-    int i;
-    const hamlet_kind *k;
+    const hamlet_kind *k = hamlet_defs_kind(kind);
 
-    for (i = 0; i < HAMLET_MAX_ACTORS; i++) {
-        if (w->actors[i].id == id) {
-            k = hamlet_defs_kind(w->actors[i].kind);
-            if (k != NULL && k->glyph != '\0')
-                return k->glyph;
-            return '?';
-        }
-    }
-    /* Spawned and created folk, if the slot was reused. */
-    return '@';
+    if (k != NULL && k->glyph != '\0')
+        return k->glyph;
+    return '?';
 }
 
-/* Readable on-screen wording; the batch dump keeps the raw log. */
-static void format_log_line(const hamlet_world *w, const char *raw,
-                            char *out, int cap)
+/* Readable on-screen wording for one event; the batch dump keeps the
+ * raw line. Each actor has the glyph of the kind recorded with the
+ * event, so the line reads the same once the actor is gone and its
+ * slot is someone else's. A verb with no wording of its own (evict)
+ * is shown as its raw line. */
+static void format_log_line(const hamlet_log_event *e, char *out, int cap)
 {
-    int a, b, f, x, y;
+    const char *word;
 
-    if (!raw || !out || cap <= 0) {
-        if (out && cap > 0)
-            out[0] = '\0';
-        return;
-    }
-    if (sscanf(raw, "fight %d %d", &a, &b) == 2) {
+    switch (e->verb) {
+    case HAMLET_VERB_FIGHT:
         snprintf(out, (size_t)cap, "%c%d fights %c%d",
-                 kind_glyph_of(w, a), a, kind_glyph_of(w, b), b);
+                 kind_glyph(e->subj_kind), e->subj,
+                 kind_glyph(e->obj_kind), e->obj);
+        return;
+    case HAMLET_VERB_DIE:
+        word = "dies";
+        break;
+    case HAMLET_VERB_GROW:
+        word = "grows";
+        break;
+    case HAMLET_VERB_SPAWN:
+        word = "arrives";
+        break;
+    case HAMLET_VERB_CREATE:
+        word = "created";
+        break;
+    case HAMLET_VERB_EAT:
+        word = "eats";
+        break;
+    case HAMLET_VERB_SLEEP:
+        word = "sleeps";
+        break;
+    case HAMLET_VERB_FLEE:
+        word = "flees";
+        break;
+    default:
+        snprintf(out, (size_t)cap, "%s", e->raw);
         return;
     }
-    if (sscanf(raw, "die %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d dies", kind_glyph_of(w, a), a);
-        return;
-    }
-    if (sscanf(raw, "grow %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d grows", kind_glyph_of(w, a), a);
-        return;
-    }
-    if (sscanf(raw, "spawn %d %d %d %d", &a, &f, &x, &y) == 4) {
-        snprintf(out, (size_t)cap, "%c%d arrives", kind_glyph_of(w, a), a);
-        return;
-    }
-    if (sscanf(raw, "create %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d created", kind_glyph_of(w, a), a);
-        return;
-    }
-    if (sscanf(raw, "eat %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d eats", kind_glyph_of(w, a), a);
-        return;
-    }
-    if (sscanf(raw, "sleep %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d sleeps", kind_glyph_of(w, a), a);
-        return;
-    }
-    if (sscanf(raw, "flee %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d flees", kind_glyph_of(w, a), a);
-        return;
-    }
-    snprintf(out, (size_t)cap, "%s", raw);
+    snprintf(out, (size_t)cap, "%c%d %s",
+             kind_glyph(e->subj_kind), e->subj, word);
 }
 
 static char cell_glyph(const hamlet_view *v, int x, int y, uint32_t *col)
@@ -579,10 +570,12 @@ void hamlet_view_draw(const hamlet_view *v, uint32_t *px, int w, int h,
               HAMLET_LOG_X + dx, HAMLET_LOG_Y + dy,
               2, "log", HAMLET_COL_FG_DIM);
     for (i = 0; i < nshow; i++) {
-        const char *line = hamlet_log_entry(&v->w, start + i);
+        hamlet_log_event ev;
         char shown[128];
         int ly = HAMLET_LOG_Y + HAMLET_LOG_LH + i * HAMLET_LOG_LH;
-        format_log_line(&v->w, line, shown, (int)sizeof shown);
+        if (hamlet_log_event_at(&v->w, start + i, &ev) != 0)
+            break;
+        format_log_line(&ev, shown, (int)sizeof shown);
         blit_text(px, w, h, stride_bytes,
                   HAMLET_LOG_X + dx, ly + dy, 2, shown, HAMLET_COL_FG);
     }
