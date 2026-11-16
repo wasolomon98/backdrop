@@ -6,6 +6,8 @@
  */
 
 /* Standard Headers */
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,6 +135,48 @@ int hamlet_cycle_seed(int base, int cycle)
     return (int)(splitmix32(&s) & 0x7fffffffu);
 }
 
+/* 0 on a usable seed written to *out, -1 to keep the fallback. */
+static int read_seed_file(const char *path, int *out)
+{
+    FILE *fp;
+    char buf[128], *end, *nl;
+    long long v;
+
+    if (!path || !out)
+        return -1;
+    fp = fopen(path, "r");
+    if (!fp)
+        return -1;
+    if (fgets(buf, sizeof buf, fp) == NULL) {
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+    nl = strchr(buf, '\n');
+    if (nl)
+        *nl = '\0';
+    if (buf[0] == '\0' || buf[0] == '+' || buf[0] == ' ' || buf[0] == '\t')
+        return -1;
+    errno = 0;
+    v = strtoll(buf, &end, 10);
+    if (end == buf || *end != '\0' || errno == ERANGE || v < 0 ||
+        v > (long long)INT_MAX)
+        return -1;
+    *out = (int)v;
+    return 0;
+}
+
+static void begin_cycle(hamlet_view *v)
+{
+    int file_seed;
+
+    if (v->seed_from_file &&
+        read_seed_file(HAMLET_SEED_FILE, &file_seed) == 0)
+        v->base_seed = file_seed;
+    hamlet_world_init(&v->w, hamlet_cycle_seed(v->base_seed, v->cycle));
+    hamlet_world_space_village(&v->w);
+}
+
 void hamlet_view_open(hamlet_view *v, int seed)
 {
     memset(v, 0, sizeof *v);
@@ -140,7 +184,22 @@ void hamlet_view_open(hamlet_view *v, int seed)
     v->cycle = 1;
     v->total_ticks = 0;
     v->ready = 1;
-    hamlet_world_init(&v->w, hamlet_cycle_seed(seed, 1));
+    v->seed_from_file = 0;
+    begin_cycle(v);
+}
+
+void hamlet_view_open_default(hamlet_view *v)
+{
+    int seed = 1;
+
+    memset(v, 0, sizeof *v);
+    (void)read_seed_file(HAMLET_SEED_FILE, &seed);
+    v->base_seed = seed;
+    v->cycle = 1;
+    v->total_ticks = 0;
+    v->ready = 1;
+    v->seed_from_file = 1;
+    begin_cycle(v);
 }
 
 static int cycle_done(const hamlet_view *v)
@@ -157,17 +216,55 @@ void hamlet_view_seek(hamlet_view *v, long long total_ticks)
         v->cycle = 1;
         v->total_ticks = 0;
         v->ready = 1;
-        hamlet_world_init(&v->w, hamlet_cycle_seed(v->base_seed, 1));
+        begin_cycle(v);
     }
     while (v->total_ticks < total_ticks) {
         hamlet_world_tick(&v->w);
         v->total_ticks++;
         if (cycle_done(v)) {
             v->cycle++;
-            hamlet_world_init(&v->w,
-                              hamlet_cycle_seed(v->base_seed, v->cycle));
+            begin_cycle(v);
         }
     }
+}
+
+int hamlet_view_cycle_stats(int seed, long long ticks,
+                            int *cycles, int *short10, int *full)
+{
+    hamlet_view v;
+    int n = 0, n10 = 0, nfull = 0, life = 0, last;
+
+    if (ticks < 0)
+        ticks = 0;
+    hamlet_view_open(&v, seed);
+    last = v.cycle;
+    while (v.total_ticks < ticks) {
+        hamlet_view_seek(&v, v.total_ticks + 1);
+        life++;
+        if (v.cycle != last) {
+            n++;
+            if (life <= 10)
+                n10++;
+            if (life >= HAMLET_CYCLE_TICKS)
+                nfull++;
+            last = v.cycle;
+            life = 0;
+        }
+    }
+    if (life > 0) {
+        n++;
+        if (life <= 10)
+            n10++;
+        if (life >= HAMLET_CYCLE_TICKS)
+            nfull++;
+    }
+    if (cycles)
+        *cycles = n;
+    if (short10)
+        *short10 = n10;
+    if (full)
+        *full = nfull;
+    return 0;
 }
 
 void hamlet_view_seek_time(hamlet_view *v, double t_sec)
@@ -250,6 +347,76 @@ static int text_width(int scale, const char *s)
     while (s[n] != '\0')
         n++;
     return n * 8 * scale;
+}
+
+
+static char faction_letter(int f)
+{
+    if (f < 0)
+        f = 0;
+    if (f > 25)
+        f = 25;
+    return (char)('A' + f);
+}
+
+static int faction_of(const hamlet_world *w, int id)
+{
+    int i, a, f, x, y;
+    const char *line;
+
+    for (i = 0; i < HAMLET_MAX_ACTORS; i++) {
+        if (w->actors[i].id == id)
+            return w->actors[i].faction;
+    }
+    for (i = 0; i < hamlet_log_len(w); i++) {
+        line = hamlet_log_entry(w, i);
+        if (line == NULL)
+            continue;
+        if (sscanf(line, "spawn %d %d %d %d", &a, &f, &x, &y) == 4 && a == id)
+            return f;
+        if (sscanf(line, "create %d", &a) == 1 && a == id)
+            return 0;
+    }
+    return 0;
+}
+
+/* Readable on-screen wording; the batch dump keeps the raw log. */
+static void format_log_line(const hamlet_world *w, const char *raw,
+                            char *out, int cap)
+{
+    int a, b, f, x, y;
+
+    if (!raw || !out || cap <= 0) {
+        if (out && cap > 0)
+            out[0] = '\0';
+        return;
+    }
+    if (sscanf(raw, "fight %d %d", &a, &b) == 2) {
+        snprintf(out, (size_t)cap, "%c%d fights %c%d",
+                 faction_letter(faction_of(w, a)), a,
+                 faction_letter(faction_of(w, b)), b);
+        return;
+    }
+    if (sscanf(raw, "die %d", &a) == 1) {
+        snprintf(out, (size_t)cap, "%c%d dies",
+                 faction_letter(faction_of(w, a)), a);
+        return;
+    }
+    if (sscanf(raw, "grow %d", &a) == 1) {
+        snprintf(out, (size_t)cap, "%c%d grows",
+                 faction_letter(faction_of(w, a)), a);
+        return;
+    }
+    if (sscanf(raw, "spawn %d %d %d %d", &a, &f, &x, &y) == 4) {
+        snprintf(out, (size_t)cap, "%c%d arrives", faction_letter(f), a);
+        return;
+    }
+    if (sscanf(raw, "create %d", &a) == 1) {
+        snprintf(out, (size_t)cap, "%c%d created",
+                 faction_letter(faction_of(w, a)), a);
+        return;
+    }
+    snprintf(out, (size_t)cap, "%s", raw);
 }
 
 static char cell_glyph(const hamlet_view *v, int x, int y, uint32_t *col)
@@ -355,9 +522,11 @@ void hamlet_view_draw(const hamlet_view *v, uint32_t *px, int w, int h,
               2, "log", HAMLET_COL_FG_DIM);
     for (i = 0; i < nshow; i++) {
         const char *line = hamlet_log_entry(&v->w, start + i);
+        char shown[128];
         int ly = HAMLET_LOG_Y + HAMLET_LOG_LH + i * HAMLET_LOG_LH;
+        format_log_line(&v->w, line, shown, (int)sizeof shown);
         blit_text(px, w, h, stride_bytes,
-                  HAMLET_LOG_X + dx, ly + dy, 2, line, HAMLET_COL_FG);
+                  HAMLET_LOG_X + dx, ly + dy, 2, shown, HAMLET_COL_FG);
     }
 }
 

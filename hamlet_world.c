@@ -1143,3 +1143,54 @@ const char *hamlet_log_entry(const hamlet_world *w, int i)
     start = (w->log_head - w->nlog + MAX_LOG) % MAX_LOG;
     return w->logv[(start + i) % MAX_LOG];
 }
+
+void hamlet_world_space_village(hamlet_world *w)
+{
+    const scene *s = find_scene(w, 0, 0);
+    actor *a = NULL, *b = NULL;
+    int i, x0, y0, x1, y1, d, best = -1;
+    int ax = 0, ay = 0, bx = 0, by = 0;
+
+    if (s == NULL)
+        return;
+    for (i = 0; i < MAX_ACTORS; i++) {
+        actor *p = &w->actors[i];
+        if (!p->alive || p->sx != 0 || p->sy != 0)
+            continue;
+        if (a == NULL || p->id < a->id) {
+            b = a;
+            a = p;
+        } else if (b == NULL || p->id < b->id) {
+            b = p;
+        }
+    }
+    if (a == NULL || b == NULL)
+        return;
+    for (y0 = 0; y0 < H; y0++) {
+        for (x0 = 0; x0 < W; x0++) {
+            if (!walkable(s, x0, y0))
+                continue;
+            for (y1 = 0; y1 < H; y1++) {
+                for (x1 = 0; x1 < W; x1++) {
+                    if ((x1 == x0 && y1 == y0) || !walkable(s, x1, y1))
+                        continue;
+                    d = (x0 > x1 ? x0 - x1 : x1 - x0) +
+                        (y0 > y1 ? y0 - y1 : y1 - y0);
+                    if (d > best) {
+                        best = d;
+                        ax = x0;
+                        ay = y0;
+                        bx = x1;
+                        by = y1;
+                    }
+                }
+            }
+        }
+    }
+    if (best > 0) {
+        a->x = ax;
+        a->y = ay;
+        b->x = bx;
+        b->y = by;
+    }
+}

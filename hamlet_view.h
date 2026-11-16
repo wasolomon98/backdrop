@@ -41,19 +41,33 @@ enum {
 #define HAMLET_COL_OK      0x2E6E32u
 #define HAMLET_COL_INFO    0x0055C3u
 
+#define HAMLET_SEED_FILE "hamlet.seed"
+
+/* 8 hours of display clock, for --cycle-stats. */
+#define HAMLET_STATS_TICKS (8LL * 3600 * HAMLET_TICK_HZ)
+
 typedef struct {
     int base_seed;
     int cycle;
     long long total_ticks;
     int ready;
+    int seed_from_file;         /* re-read HAMLET_SEED_FILE at cycle start */
     hamlet_world w;
 } hamlet_view;
 
 int hamlet_cycle_seed(int base, int cycle);
 
+/* Open with a pinned seed (ignore hamlet.seed). */
 void hamlet_view_open(hamlet_view *v, int seed);
+/* Open from hamlet.seed in the cwd, or 1 if the file is missing. */
+void hamlet_view_open_default(hamlet_view *v);
 void hamlet_view_seek(hamlet_view *v, long long total_ticks);
 void hamlet_view_seek_time(hamlet_view *v, double t_sec);
+
+/* Run `ticks` display ticks from a pinned seed and count cycle lengths.
+ * short10 is the number of cycles that ended within 10 ticks. */
+int hamlet_view_cycle_stats(int seed, long long ticks,
+                            int *cycles, int *short10, int *full);
 void hamlet_view_draw(const hamlet_view *v, uint32_t *px, int w, int h,
                      int stride_bytes, double drift_x, double drift_y);
 int hamlet_view_write_ppm(const hamlet_view *v, const char *path,

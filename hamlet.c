@@ -21,7 +21,7 @@ static void usage(FILE *out)
 {
     fprintf(out,
             "usage: hamlet [--seed N] [--ticks N] [--time SEC] "
-            "[--ppm PATH] [-h | --help]\n");
+            "[--ppm PATH] [--cycle-stats] [-h | --help]\n");
 }
 
 static int is_numeral(const char *s)
@@ -76,13 +76,14 @@ int main(int argc, char **argv)
 {
     hamlet_world w;
     hamlet_view view;
-    int seed = 1;
+    int seed = 1, have_seed = 0, have_stats = 0;
     long long ticks = -1;
     long long t, tv;
     int i, have_time = 0;
     double tsec = 0.0;
     const char *ppm_path = NULL;
     char line[HAMLET_LINE_CAP];
+    int st_cycles, st_short, st_full;
 
     for (i = 1; i < argc; i++) {
         if (argv[i][0] != '-' || is_numeral(argv[i]) ||
@@ -102,6 +103,7 @@ int main(int argc, char **argv)
                 return 1;
             }
             seed = hamlet_parse_nonneg(argv[++i]);
+            have_seed = 1;
             continue;
         }
         if (hamlet_eq(argv[i], "--ticks")) {
@@ -135,6 +137,10 @@ int main(int argc, char **argv)
             ppm_path = argv[++i];
             continue;
         }
+        if (hamlet_eq(argv[i], "--cycle-stats")) {
+            have_stats = 1;
+            continue;
+        }
         fprintf(stderr, "%s: unknown flag: %s\n", prog, argv[i]);
         usage(stderr);
         return 1;
@@ -148,11 +154,30 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: use only one of --time and --ticks\n", prog);
         return 1;
     }
+    if (have_stats && (have_time || ticks >= 0 || ppm_path != NULL)) {
+        fprintf(stderr, "%s: --cycle-stats cannot be combined with "
+                "--time, --ticks or --ppm\n", prog);
+        return 1;
+    }
+
+    if (have_stats) {
+        if (!have_seed)
+            seed = 1;
+        hamlet_view_cycle_stats(seed, HAMLET_STATS_TICKS,
+                                &st_cycles, &st_short, &st_full);
+        printf("cycles %d\n", st_cycles);
+        printf("short10 %d\n", st_short);
+        printf("full %d\n", st_full);
+        return 0;
+    }
 
     if (have_time || ppm_path != NULL) {
         if (!have_time)
             tsec = 0.0;
-        hamlet_view_open(&view, seed);
+        if (have_seed)
+            hamlet_view_open(&view, seed);
+        else
+            hamlet_view_open_default(&view);
         hamlet_view_seek_time(&view, tsec);
         if (ppm_path != NULL) {
             if (hamlet_view_write_ppm(&view, ppm_path, 0.0, 0.0) != 0) {

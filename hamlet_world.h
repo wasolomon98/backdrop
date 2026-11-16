@@ -86,4 +86,8 @@ const hamlet_actor *hamlet_actor_at(const hamlet_world *w,
 int hamlet_log_len(const hamlet_world *w);
 const char *hamlet_log_entry(const hamlet_world *w, int i);
 
+/* Display-only: move the two lowest-id villagers onto a farthest
+ * pair of floor tiles so they do not clash in the first ticks. */
+void hamlet_world_space_village(hamlet_world *w);
+
 #endif

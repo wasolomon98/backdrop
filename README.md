@@ -21,7 +21,7 @@ scratch files under `out/` (gitignored).
 
 ## Usage
 
-    hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [-h | --help]
+    hamlet [--seed N] [--ticks N] [--time SEC] [--ppm PATH] [--cycle-stats] [-h | --help]
 
 `--seed` defaults to 1. `--ticks N` runs N fixed ticks before reading
 commands, with N at most 10,000,000. `--time SEC` and `--ppm PATH` are
@@ -93,18 +93,31 @@ number dropped. Log lines (one event each):
 ## Display frame
 
 `--time SEC` / `--ppm PATH` drive a 1920x1080 Graphite still of the
-starting village, the same frame vigil pins with `--scene hamlet`. This
-path does not print the batch dump: it prints `base`, `cycle`, `seed`,
-`tick`, and `time`. `--time` defaults to 0 when only `--ppm` is given.
+starting village, the same frame vigil pins with `--scene hamlet` (that
+flag is the primary-display mode). This path does not print the batch
+dump: it prints `base`, `cycle`, `seed`, `tick`, and `time`. `--time`
+defaults to 0 when only `--ppm` is given. `--cycle-stats` runs eight
+hours of the display clock and prints how many cycles ran, how many
+ended within 10 ticks, and how many ran the full 600 ticks.
 
-The village stays loaded. The clock is 4 ticks per second. A cycle
+The village stays loaded. The clock is 4 ticks per second. At the start
+of each cycle the two founders are placed on a farthest pair of floor
+tiles, so they do not wipe the village in the first ticks. A cycle
 rerolls the village from a fresh seed (derived from the base seed and
 the cycle number; cycle 1 keeps the base seed) after 600 ticks or when
-no one is left alive, whichever is first. The header shows `THE GARDEN`,
-the cycle, the current seed, and the tick; the event log sits in the
-bottom band. Those labels stay outside the Super+Enter write-panel box
-at (480, 280) 960x520. The frame never shows a host name, IP, user name,
-or path.
+no one is left alive, whichever is first.
+
+If `--seed` is omitted, the display path reads `hamlet.seed` in the
+current directory (a single non-negative integer, or ignored if missing
+or bad) at each cycle start, so a running vigil can be re-seeded
+without a rebuild. `--seed N` pins the base and ignores the file.
+
+The header shows `THE GARDEN`, the cycle, the current seed, and the
+tick; the event log sits in the bottom band, worded for reading
+(`A3 fights B1`, `B2 grows`, `A14 arrives`). Those labels stay outside
+the Super+Enter write-panel box at (480, 280) 960x520. The frame never
+shows a host name, IP, user name, or path. The 25 s still is pinned by
+sha256 in `test/gold/seed1-time25.ppm.sha256`.
 
 The still is Graphite (`bg` `#FAFAFA`, crimson accent only on the title)
 with 8-point layout and 4-point detail spacing.
