@@ -368,34 +368,21 @@ static int text_width(int scale, const char *s)
 }
 
 
-static char faction_letter(int f)
+static char kind_glyph_of(const hamlet_world *w, int id)
 {
-    if (f < 0)
-        f = 0;
-    if (f > 25)
-        f = 25;
-    return (char)('A' + f);
-}
-
-static int faction_of(const hamlet_world *w, int id)
-{
-    int i, a, f, x, y;
-    const char *line;
+    int i;
+    const hamlet_kind *k;
 
     for (i = 0; i < HAMLET_MAX_ACTORS; i++) {
-        if (w->actors[i].id == id)
-            return w->actors[i].faction;
+        if (w->actors[i].id == id) {
+            k = hamlet_defs_kind(w->actors[i].kind);
+            if (k != NULL && k->glyph != '\0')
+                return k->glyph;
+            return '?';
+        }
     }
-    for (i = 0; i < hamlet_log_len(w); i++) {
-        line = hamlet_log_entry(w, i);
-        if (line == NULL)
-            continue;
-        if (sscanf(line, "spawn %d %d %d %d", &a, &f, &x, &y) == 4 && a == id)
-            return f;
-        if (sscanf(line, "create %d", &a) == 1 && a == id)
-            return 0;
-    }
-    return 0;
+    /* Spawned and created folk, if the slot was reused. */
+    return '@';
 }
 
 /* Readable on-screen wording; the batch dump keeps the raw log. */
@@ -411,27 +398,35 @@ static void format_log_line(const hamlet_world *w, const char *raw,
     }
     if (sscanf(raw, "fight %d %d", &a, &b) == 2) {
         snprintf(out, (size_t)cap, "%c%d fights %c%d",
-                 faction_letter(faction_of(w, a)), a,
-                 faction_letter(faction_of(w, b)), b);
+                 kind_glyph_of(w, a), a, kind_glyph_of(w, b), b);
         return;
     }
     if (sscanf(raw, "die %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d dies",
-                 faction_letter(faction_of(w, a)), a);
+        snprintf(out, (size_t)cap, "%c%d dies", kind_glyph_of(w, a), a);
         return;
     }
     if (sscanf(raw, "grow %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d grows",
-                 faction_letter(faction_of(w, a)), a);
+        snprintf(out, (size_t)cap, "%c%d grows", kind_glyph_of(w, a), a);
         return;
     }
     if (sscanf(raw, "spawn %d %d %d %d", &a, &f, &x, &y) == 4) {
-        snprintf(out, (size_t)cap, "%c%d arrives", faction_letter(f), a);
+        snprintf(out, (size_t)cap, "%c%d arrives", kind_glyph_of(w, a), a);
         return;
     }
     if (sscanf(raw, "create %d", &a) == 1) {
-        snprintf(out, (size_t)cap, "%c%d created",
-                 faction_letter(faction_of(w, a)), a);
+        snprintf(out, (size_t)cap, "%c%d created", kind_glyph_of(w, a), a);
+        return;
+    }
+    if (sscanf(raw, "eat %d", &a) == 1) {
+        snprintf(out, (size_t)cap, "%c%d eats", kind_glyph_of(w, a), a);
+        return;
+    }
+    if (sscanf(raw, "sleep %d", &a) == 1) {
+        snprintf(out, (size_t)cap, "%c%d sleeps", kind_glyph_of(w, a), a);
+        return;
+    }
+    if (sscanf(raw, "flee %d", &a) == 1) {
+        snprintf(out, (size_t)cap, "%c%d flees", kind_glyph_of(w, a), a);
         return;
     }
     snprintf(out, (size_t)cap, "%s", raw);
@@ -462,11 +457,12 @@ static char cell_glyph(const hamlet_view *v, int x, int y, uint32_t *col)
             *col = HAMLET_COL_OK;
         else
             *col = HAMLET_COL_FG;
-        if (f < 0)
-            f = 0;
-        if (f > 25)
-            f = 25;
-        return (char)('A' + f);
+        {
+            const hamlet_kind *k = hamlet_defs_kind(a->kind);
+            if (k != NULL && k->glyph != '\0')
+                return k->glyph;
+            return '?';
+        }
     }
     ch = s->tile[y][x];
     if (ch == '#')

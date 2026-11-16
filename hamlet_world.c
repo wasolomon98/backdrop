@@ -42,6 +42,8 @@ typedef hamlet_world world;
 static const char *prog = "hamlet";
 static int g_refused;
 static int g_kind_folk = -1;
+static int g_mat_fiber = -1;
+static char g_glyph_brush;
 
 /* --------------------------------------------------------------------------- */
 
@@ -176,7 +178,41 @@ static int is_corridor(int x, int y)
 
 static int walkable(const scene *s, int x, int y)
 {
-    return in_bounds(x, y) && s->tile[y][x] == '.';
+    const hamlet_tile *t;
+
+    if (!in_bounds(x, y))
+        return 0;
+    t = hamlet_defs_tile_by_glyph(s->tile[y][x]);
+    if (t != NULL)
+        return t->walkable;
+    return s->tile[y][x] == '.';
+}
+
+static int is_food_glyph(char ch)
+{
+    const hamlet_tile *t = hamlet_defs_tile_by_glyph(ch);
+
+    if (t == NULL || !t->walkable)
+        return 0;
+    return g_mat_fiber >= 0 && t->material == g_mat_fiber;
+}
+
+static int clamp_need(int v)
+{
+    if (v < 0)
+        return 0;
+    if (v > 100)
+        return 100;
+    return v;
+}
+
+static char actor_glyph(const actor *a)
+{
+    const hamlet_kind *k = hamlet_defs_kind(a->kind);
+
+    if (k != NULL && k->glyph != '\0')
+        return k->glyph;
+    return '?';
 }
 
 static const scene *find_scene(const world *w, int sx, int sy)
@@ -384,6 +420,22 @@ static void gen_scene(world *w, scene *s, int sx, int sy)
     s->sy = sy;
     gen_terrain(s, seed);
 
+    /* Walkable fiber (brush) is food. Do not spend the terrain
+     * stream on a different seed; later systems already change. */
+    if (g_glyph_brush != '\0') {
+        int x, y;
+        for (y = 0; y < H; y++) {
+            for (x = 0; x < W; x++) {
+                if (s->tile[y][x] != '.')
+                    continue;
+                if (is_corridor(x, y) || is_door(x, y))
+                    continue;
+                if (splitmix32(&s->rng) % 5u == 0)
+                    s->tile[y][x] = g_glyph_brush;
+            }
+        }
+    }
+
     if (sx == 0 && sy == 0) {
         s->tile[3][2] = '.';
         s->tile[3][4] = '.';
@@ -473,6 +525,12 @@ static void world_init(world *w, int seed)
     g_kind_folk = hamlet_defs_kind_id("folk");
     if (g_kind_folk < 0)
         die("folk kind missing");
+    g_mat_fiber = hamlet_defs_material_id("fiber");
+    {
+        int brush = hamlet_defs_tile_id("brush");
+        const hamlet_tile *t = hamlet_defs_tile(brush);
+        g_glyph_brush = (t != NULL) ? t->glyph : '\0';
+    }
     memset(w, 0, sizeof *w);
     w->seed = seed;
     w->next_id = 1;
@@ -602,11 +660,147 @@ static int toward(int from, int to)
     return 0;
 }
 
+enum {
+    ACT_FLEE = 0,
+    ACT_EAT,
+    ACT_SLEEP,
+    ACT_FIGHT,
+    ACT_WANDER,
+    ACT_N,
+    AGG_FIGHT = 50
+};
+
+static int nearest_food(const world *w, const actor *a, int *fx, int *fy)
+{
+    const scene *s;
+    int x, y, d, best = -1;
+
+    s = find_scene(w, a->sx, a->sy);
+    if (s == NULL)
+        return 0;
+    if (is_food_glyph(s->tile[a->y][a->x])) {
+        *fx = a->x;
+        *fy = a->y;
+        return 1;
+    }
+    for (y = 0; y < H; y++) {
+        for (x = 0; x < W; x++) {
+            if (!is_food_glyph(s->tile[y][x]))
+                continue;
+            d = manhattan(a->x, a->y, x, y);
+            if (best < 0 || d < best ||
+                (d == best && (y < *fy || (y == *fy && x < *fx)))) {
+                best = d;
+                *fx = x;
+                *fy = y;
+            }
+        }
+    }
+    return best >= 0;
+}
+
+static void step_toward(world *w, actor *a, int tx, int ty)
+{
+    int dx = 0, dy = 0, ux, uy;
+
+    ux = tx - a->x;
+    uy = ty - a->y;
+    if (ux < 0)
+        ux = -ux;
+    if (uy < 0)
+        uy = -uy;
+    if (ux >= uy)
+        dx = toward(a->x, tx);
+    else
+        dy = toward(a->y, ty);
+    if (try_step(w, a, dx, dy, 0))
+        return;
+    if (dx != 0)
+        (void)try_step(w, a, 0, toward(a->y, ty), 0);
+    else
+        (void)try_step(w, a, toward(a->x, tx), 0, 0);
+}
+
+static void step_away(world *w, actor *a, const actor *e)
+{
+    int dx, dy, ux, uy, dir;
+
+    dx = toward(e->x, a->x);
+    dy = toward(e->y, a->y);
+    ux = a->x - e->x;
+    uy = a->y - e->y;
+    if (ux < 0)
+        ux = -ux;
+    if (uy < 0)
+        uy = -uy;
+    if (ux >= uy) {
+        if (dx != 0 && try_step(w, a, dx, 0, 0))
+            return;
+        if (dy != 0 && try_step(w, a, 0, dy, 0))
+            return;
+    } else {
+        if (dy != 0 && try_step(w, a, 0, dy, 0))
+            return;
+        if (dx != 0 && try_step(w, a, dx, 0, 0))
+            return;
+    }
+    for (dir = 0; dir < 4; dir++) {
+        if (dir_delta(dir, &dx, &dy) && try_step(w, a, dx, dy, 0))
+            return;
+    }
+}
+
+static void tick_needs(world *w, actor *a)
+{
+    actor *e;
+    int adj;
+
+    e = nearest_enemy(w, a);
+    adj = (e != NULL && adjacent(a, e));
+    if (a->traits & HAMLET_TRAIT_LIVING) {
+        a->need[HAMLET_NEED_HUNGER] =
+            clamp_need(a->need[HAMLET_NEED_HUNGER] + 1);
+        if (a->age % 2 == 0)
+            a->need[HAMLET_NEED_REST] =
+                clamp_need(a->need[HAMLET_NEED_REST] + 1);
+        if (a->hp < HP_START && !adj && a->age % 20 == 0)
+            a->hp++;
+    }
+    if (e != NULL) {
+        if (a->hp <= 3 || adj)
+            a->need[HAMLET_NEED_SAFETY] =
+                clamp_need(a->need[HAMLET_NEED_SAFETY] + 20);
+        else
+            a->need[HAMLET_NEED_SAFETY] =
+                clamp_need(a->need[HAMLET_NEED_SAFETY] + 4);
+        a->need[HAMLET_NEED_AGGRESSION] =
+            clamp_need(a->need[HAMLET_NEED_AGGRESSION] + 1);
+    } else {
+        a->need[HAMLET_NEED_SAFETY] =
+            clamp_need(a->need[HAMLET_NEED_SAFETY] - 5);
+        a->need[HAMLET_NEED_AGGRESSION] =
+            clamp_need(a->need[HAMLET_NEED_AGGRESSION] - 1);
+    }
+}
+
+static void needs_scene(world *w, int sx, int sy)
+{
+    int ids[MAX_ACTORS], n, i;
+
+    gather_ids(w, sx, sy, ids, &n);
+    for (i = 0; i < n; i++) {
+        actor *a = find_actor(w, ids[i]);
+        if (a != NULL)
+            tick_needs(w, a);
+    }
+}
+
 static void ai_move(world *w, actor *a)
 {
     scene *s;
     actor *e;
-    int dx = 0, dy = 0, dir;
+    int sc[ACT_N], act, best, i, adj, fx = 0, fy = 0, dx, dy, dir;
+    const scene *view;
 
     if (w->player == a->id)
         return;
@@ -614,24 +808,92 @@ static void ai_move(world *w, actor *a)
     if (s == NULL)
         return;
     e = nearest_enemy(w, a);
-    if (e != NULL) {
-        int adx, ady, ux, uy;
-        if (adjacent(a, e))
+    adj = (e != NULL && adjacent(a, e));
+    view = s;
+
+    sc[ACT_FLEE] = 0;
+    if (e != NULL && a->hp <= 3)
+        sc[ACT_FLEE] = 90 + (HP_START - a->hp) * 10;
+    else if (e != NULL && a->need[HAMLET_NEED_SAFETY] >= 50 &&
+             a->hp < HP_START)
+        sc[ACT_FLEE] = a->need[HAMLET_NEED_SAFETY];
+
+    sc[ACT_EAT] = 0;
+    if ((a->traits & HAMLET_TRAIT_LIVING) &&
+        a->need[HAMLET_NEED_HUNGER] >= 25 &&
+        nearest_food(w, a, &fx, &fy))
+        sc[ACT_EAT] = a->need[HAMLET_NEED_HUNGER] + 5;
+
+    sc[ACT_SLEEP] = 0;
+    if ((a->traits & HAMLET_TRAIT_LIVING) &&
+        a->need[HAMLET_NEED_REST] >= 40 && !adj)
+        sc[ACT_SLEEP] = a->need[HAMLET_NEED_REST];
+
+    sc[ACT_FIGHT] = 0;
+    if (e != NULL && a->hp > 3 &&
+        a->need[HAMLET_NEED_AGGRESSION] >= AGG_FIGHT)
+        sc[ACT_FIGHT] = a->need[HAMLET_NEED_AGGRESSION] + (adj ? 15 : 0);
+
+    sc[ACT_WANDER] = 20;
+
+    act = ACT_FLEE;
+    best = sc[ACT_FLEE];
+    for (i = 1; i < ACT_N; i++) {
+        if (sc[i] > best) {
+            best = sc[i];
+            act = i;
+        }
+    }
+
+    if (act == ACT_FLEE && e != NULL) {
+        step_away(w, a, e);
+        add_log(w, "flee %d", a->id);
+        return;
+    }
+    if (act == ACT_EAT) {
+        if (view->tile[a->y][a->x] == view->tile[fy][fx] &&
+            a->x == fx && a->y == fy) {
+            a->need[HAMLET_NEED_HUNGER] =
+                clamp_need(a->need[HAMLET_NEED_HUNGER] - 40);
+            add_log(w, "eat %d", a->id);
             return;
-        adx = e->x - a->x;
-        ady = e->y - a->y;
-        ux = adx < 0 ? -adx : adx;
-        uy = ady < 0 ? -ady : ady;
-        if (ux >= uy)
-            dx = toward(a->x, e->x);
-        else
-            dy = toward(a->y, e->y);
-        (void)try_step(w, a, dx, dy, 0);
+        }
+        step_toward(w, a, fx, fy);
+        if (is_food_glyph(s->tile[a->y][a->x])) {
+            a->need[HAMLET_NEED_HUNGER] =
+                clamp_need(a->need[HAMLET_NEED_HUNGER] - 40);
+            add_log(w, "eat %d", a->id);
+        }
+        return;
+    }
+    if (act == ACT_SLEEP) {
+        a->need[HAMLET_NEED_REST] =
+            clamp_need(a->need[HAMLET_NEED_REST] - 30);
+        add_log(w, "sleep %d", a->id);
+        return;
+    }
+    if (act == ACT_FIGHT && e != NULL) {
+        if (!adj)
+            step_toward(w, a, e->x, e->y);
+        return;
+    }
+    if (e != NULL && adj) {
+        step_away(w, a, e);
         return;
     }
     dir = (int)(splitmix32(&s->rng) % 4u);
     if (dir_delta(dir, &dx, &dy))
         (void)try_step(w, a, dx, dy, 0);
+}
+
+static int will_fight(const actor *a, const actor *b)
+{
+    if (a->need[HAMLET_NEED_AGGRESSION] >= AGG_FIGHT ||
+        b->need[HAMLET_NEED_AGGRESSION] >= AGG_FIGHT)
+        return 1;
+    if (a->hp < HP_START || b->hp < HP_START)
+        return 1;
+    return 0;
 }
 
 static void grow_scene(world *w, int sx, int sy)
@@ -667,6 +929,8 @@ static void fight_scene(world *w, int sx, int sy)
             if (a == NULL || b == NULL)
                 continue;
             if (!adjacent(a, b) || !hostile(a, b))
+                continue;
+            if (!will_fight(a, b))
                 continue;
             dmg[i] += b->str;
             dmg[j] += a->str;
@@ -762,6 +1026,7 @@ static void world_tick(world *w)
         if (s == NULL)
             continue;
         grow_scene(w, sx[i], sy[i]);
+        needs_scene(w, sx[i], sy[i]);
         gather_ids(w, sx[i], sy[i], ids, &na);
         for (k = 0; k < na; k++) {
             actor *a = find_actor(w, ids[k]);
@@ -913,12 +1178,7 @@ static void dump_world(const world *w, FILE *out)
             if (a != NULL && a->id == w->player)
                 row[x] = '@';
             else if (a != NULL) {
-                int f = a->faction;
-                if (f < 0)
-                    f = 0;
-                if (f > 25)
-                    f = 25;
-                row[x] = (char)('A' + f);
+                row[x] = actor_glyph(a);
             } else {
                 row[x] = s->tile[y][x];
             }

@@ -117,16 +117,6 @@ else
     fail dump-shape "missing headers"
 fi
 
-# Fight: the village's two hostiles meet and clash within 10 ticks.
-"$BIN" --seed 1 --ticks 10 < /dev/null > "$dir/fight" 2>/dev/null
-if awk '/^log$/{p=1;next} p && $1=="fight"{found=1} END{exit found?0:1}' "$dir/fight"
-then
-    pass fight
-else
-    fail fight "no fight line in the log"
-    cat "$dir/fight"
-fi
-
 # possess 1 at tick 0: player is 1, and @ is on the map.
 printf 'possess 1\n' | "$BIN" --seed 1 --ticks 0 > "$dir/pos" 2>/dev/null
 if grep -q '^player 1$' "$dir/pos" &&
@@ -406,34 +396,6 @@ if grep -q '^view 1 1$' "$dir/lru"; then
     fi
 else
     fail rooms-differ-sy "lru walk did not end at view 1 1"
-fi
-
-# Both sides take damage in one clash, and death happens at hp 0
-# (starting hp 6, strength 2).
-"$BIN" --seed 1 --ticks 1 < /dev/null > "$dir/d1" 2>/dev/null
-"$BIN" --seed 1 --ticks 2 < /dev/null > "$dir/d2" 2>/dev/null
-"$BIN" --seed 1 --ticks 3 < /dev/null > "$dir/d3" 2>/dev/null
-hp1=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==1{print $5; exit}' "$dir/d1")
-hp2=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==2{print $5; exit}' "$dir/d1")
-if [ "$hp1" = "4" ] && [ "$hp2" = "4" ]; then
-    pass damage-both
-else
-    fail damage-both "after 1 fight want hp 4 and 4, got $hp1 and $hp2"
-fi
-hp1=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==1{print $5; exit}' "$dir/d2")
-hp2=$(awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && $1==2{print $5; exit}' "$dir/d2")
-if [ "$hp1" = "2" ] && [ "$hp2" = "2" ]; then
-    pass damage-tick2
-else
-    fail damage-tick2 "after 2 fights want hp 2 and 2, got $hp1 and $hp2"
-fi
-if awk '/^log$/{p=1;next} p && $1=="die" && ($2==1 || $2==2){n++} END{exit n==2?0:1}' "$dir/d3" &&
-    ! awk '/^chars$/{p=1;next} p&&/^log$/{exit} p && ($1==1 || $1==2){found=1} END{exit found?0:1}' "$dir/d3"
-then
-    pass death-at-zero
-else
-    fail death-at-zero "after 3 fights (hp lands on 0) both should be dead"
-    cat "$dir/d3"
 fi
 
 # Age and strength: a created character grows at age 10.
@@ -802,6 +764,23 @@ esac
 mkdir -p "$dir/cyclecwd"
 defs_c=
 [ -f hamlet_defs.c ] && defs_c=hamlet_defs.c
+
+# Combat math: two trapped, willing hostiles trade blows (hp 6,
+# strength 2). Both die on the third clash. The old "they rush and
+# fight within 10 ticks" contract no longer holds: folk flee and
+# do not hunt until aggression is high.
+if $hcc -I. -o "$dir/combat" test/combat.c hamlet_world.c $defs_c
+then
+    if HAMLET_DEFS="$HAMLET_DEFS" "$dir/combat"
+    then
+        pass combat
+    else
+        fail combat "trapped hostiles did not trade blows to death"
+    fi
+else
+    fail combat "harness did not compile"
+fi
+
 if $hcc -I. -o "$dir/seed_cycle" test/seed_cycle.c hamlet_view.c hamlet_world.c $defs_c
 then
     hcyc=$(pwd)/$dir/seed_cycle
