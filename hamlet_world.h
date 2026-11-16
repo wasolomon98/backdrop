@@ -64,6 +64,28 @@ enum {
     HAMLET_NVERB
 };
 
+/* What a creature's mind chose on its last turn (hamlet_actor.last_act),
+ * and what refused the first step it then tried (last_block). Both are
+ * written for a reader, a detector or an inspector: no rule reads
+ * them, and the dump does not print them. The numbers are append-only. */
+enum {
+    HAMLET_CHOSE_NONE = 0,      /* no turn yet; the player's is not kept */
+    HAMLET_CHOSE_FLEE,
+    HAMLET_CHOSE_EAT,           /* eat, or walk to the nearest food */
+    HAMLET_CHOSE_SLEEP,
+    HAMLET_CHOSE_FIGHT,         /* close with the nearest enemy */
+    HAMLET_CHOSE_WANDER,
+    HAMLET_NCHOSE
+};
+enum {
+    HAMLET_BLOCK_NONE = 0,      /* nothing did, or it tried no step */
+    HAMLET_BLOCK_WALL,          /* a tile that cannot be walked on */
+    HAMLET_BLOCK_CORRIDOR,      /* the door cross, kept clear of creatures */
+    HAMLET_BLOCK_CREATURE,      /* another creature on the tile */
+    HAMLET_BLOCK_EDGE,          /* the edge of the scene */
+    HAMLET_NBLOCK
+};
+
 typedef struct {
     int id;
     int faction;
@@ -82,6 +104,8 @@ typedef struct {
     unsigned need_mask;         /* which needs are present */
     int need_rate[HAMLET_NNEED];
     unsigned actions;
+    int last_act;               /* HAMLET_CHOSE_ */
+    int last_block;             /* HAMLET_BLOCK_ */
 } hamlet_actor;
 
 typedef struct {
@@ -207,6 +231,11 @@ int hamlet_tuning_set(hamlet_tuning *t, int i, long long value);
 /* -1 if every value of *t is in its range, else the number of the
  * first that is not. */
 int hamlet_tuning_check(const hamlet_tuning *t);
+
+/* The word for a HAMLET_CHOSE_ or a HAMLET_BLOCK_ number ("none",
+ * "eat", "wall"), or "?" for a number that is not one. */
+const char *hamlet_choice_name(int chose);
+const char *hamlet_block_name(int block);
 void hamlet_world_tick(hamlet_world *w);
 void hamlet_world_dump(const hamlet_world *w, FILE *out);
 /* Run one command line, as the batch CLI reads them: 1 to keep

@@ -792,6 +792,17 @@ static int dir_delta(int dir, int *dx, int *dy)
     return 1;
 }
 
+/* A step of a's was refused: keep what refused the first one of its
+ * turn, for a reader (last_block). No rule reads this. (A step of
+ * the player's is kept too, until the tick its move runs wipes it:
+ * ai_move.) Returns 0, try_step's "did not move". */
+static int blocked(actor *a, int by)
+{
+    if (a->last_block == HAMLET_BLOCK_NONE)
+        a->last_block = by;
+    return 0;
+}
+
 /* Try to move actor a by (dx, dy). can_cross lets the player walk through
  * a door into an adjacent scene. Returns 1 if the actor moved. */
 static int try_step(world *w, actor *a, int dx, int dy, int can_cross)
@@ -807,18 +818,18 @@ static int try_step(world *w, actor *a, int dx, int dy, int can_cross)
     ny = a->y + dy;
     if (in_bounds(nx, ny)) {
         if (!walkable(s, nx, ny))
-            return 0;
+            return blocked(a, HAMLET_BLOCK_WALL);
         /* NPCs stay off the door cross so travel lanes stay open. */
         if (!can_cross && is_corridor(nx, ny))
-            return 0;
+            return blocked(a, HAMLET_BLOCK_CORRIDOR);
         if (actor_at(w, a->sx, a->sy, nx, ny) != NULL)
-            return 0;
+            return blocked(a, HAMLET_BLOCK_CREATURE);
         a->x = nx;
         a->y = ny;
         return 1;
     }
     if (!can_cross || !is_door(a->x, a->y))
-        return 0;
+        return blocked(a, HAMLET_BLOCK_EDGE);
     nsx = a->sx + dx;
     nsy = a->sy + dy;
     ex = a->x;
@@ -910,6 +921,12 @@ enum {
     ACT_WANDER,
     ACT_N
 };
+/* last_act is kept as HAMLET_CHOSE_FLEE + the choice, so the public
+ * numbers must run in this order. */
+typedef char chose_follows_act[
+    (HAMLET_CHOSE_WANDER - HAMLET_CHOSE_FLEE == ACT_WANDER - ACT_FLEE &&
+     HAMLET_NCHOSE == ACT_N + 1) ? 1 : -1];
+
 static int nearest_food(const world *w, const actor *a, int *fx, int *fy)
 {
     const scene *s;
@@ -1051,8 +1068,12 @@ static void ai_move(world *w, actor *a)
     int sc[ACT_N], act, best, i, adj, fx = 0, fy = 0, dx, dy, dir;
     const scene *view;
 
-    if (w->player == a->id)
+    if (w->player == a->id) {
+        /* For a reader only: the player's turn is not this mind's. */
+        a->last_act = HAMLET_CHOSE_NONE;
+        a->last_block = HAMLET_BLOCK_NONE;
         return;
+    }
     s = find_scene_mut(w, a->sx, a->sy);
     if (s == NULL)
         return;
@@ -1097,6 +1118,9 @@ static void ai_move(world *w, actor *a)
             act = i;
         }
     }
+    /* For a reader only: the choice, and nothing in its way yet. */
+    a->last_act = HAMLET_CHOSE_FLEE + act;
+    a->last_block = HAMLET_BLOCK_NONE;
 
     if (act == ACT_FLEE && e != NULL) {
         step_away(w, a, e);
@@ -1864,6 +1888,28 @@ int hamlet_tuning_set(hamlet_tuning *t, int i, long long value)
 int hamlet_tuning_check(const hamlet_tuning *t)
 {
     return tuning_check(t);
+}
+
+const char *hamlet_choice_name(int chose)
+{
+    static const char *const names[HAMLET_NCHOSE] = {
+        "none", "flee", "eat", "sleep", "fight", "wander"
+    };
+
+    if (chose < 0 || chose >= HAMLET_NCHOSE)
+        return "?";
+    return names[chose];
+}
+
+const char *hamlet_block_name(int block)
+{
+    static const char *const names[HAMLET_NBLOCK] = {
+        "none", "wall", "corridor", "creature", "edge"
+    };
+
+    if (block < 0 || block >= HAMLET_NBLOCK)
+        return "?";
+    return names[block];
 }
 
 void hamlet_world_tick(hamlet_world *w)
