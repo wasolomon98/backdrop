@@ -8,7 +8,8 @@
  * and a report for each creature its two detectors catch standing
  * still or stepping between two tiles. --set runs it with one of the
  * world's tunables changed, and --compare sets two files of rows side
- * by side.
+ * by side. --mode plate is the plate's runner, tools/batch_plate.c,
+ * which reads its own flags.
  *
  * Assumptions: ISO C99, the hamlet library, and POSIX for the workers
  * of -j (fork, pipe, poll, waitpid) and the clock of the timing line.
@@ -20,6 +21,7 @@
  */
 
 /* Local Headers */
+#include "batch_plate.h"
 #include "hamlet_defs.h"
 #include "hamlet_view.h"
 #include "hamlet_world.h"
@@ -1429,6 +1431,10 @@ static void usage(FILE *out)
             "                    [--stuck K] [--osc M]\n"
             "       hamlet-batch --mode world [--seeds A..B] [--ticks N] "
             "[the same]\n"
+            "       hamlet-batch --mode plate [--seeds A..B] [--days N] "
+            "[-j N] [--rows PATH]\n"
+            "                    [--ledger] [--stuck K] [--osc M] "
+            "[--edition NAME]\n"
             "       hamlet-batch --compare A.tsv B.tsv\n"
             "       hamlet-batch -h | --help\n");
 }
@@ -1474,10 +1480,20 @@ static void help(FILE *out)
                 hamlet_tuning_name(i), lo, hi, hamlet_tuning_get(&def, i));
     }
     fprintf(out,
+            "Plate mode plays the plate of each seed for N days of the "
+            "calendar\n"
+            "(seeds 1..100, 2 days): a row a seed, with its state hash, "
+            "the pieces\n"
+            "stockpiled, and three counts that must be 0.\n"
+            "  --ledger         count the plate's matter over again after "
+            "every tick\n"
+            "  --edition NAME   the edition whose plate it is (the "
+            "first)\n"
             "The summary is on stdout; the time taken is on stderr. "
             "The exit is 1\n"
-            "for a refusal, a file that cannot be written, or a world "
-            "that stopped.\n");
+            "for a refusal, a file that cannot be written, a world that "
+            "stopped, or\n"
+            "in plate mode a count that must be 0 and is not.\n");
 }
 
 /* "A..B" or "A": the seeds, 0 to INT_MAX, A no greater than B. */
@@ -1636,6 +1652,13 @@ int main(int argc, char **argv)
     long long v, rows;
     int i, have_cycles = 0, have_ticks = 0, have_run = 0;
 
+    /* The plate's runs are a runner of their own: its flags are not
+     * these. */
+    for (i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--mode") == 0 &&
+            strcmp(argv[i + 1], "plate") == 0)
+            return batch_plate(argc, argv, usage);
+    }
     columns_init();
     c.mode = MODE_DISPLAY;
     c.seed_lo = 1;
@@ -1681,7 +1704,7 @@ int main(int argc, char **argv)
         have_run = 1;
         if (strcmp(flag, "--mode") == 0) {
             if (strcmp(val, "display") != 0 && strcmp(val, "world") != 0)
-                return refuse("bad mode, want display or world", val);
+                return refuse("bad mode, want display, world or plate", val);
             c.mode = strcmp(val, "world") == 0 ? MODE_WORLD : MODE_DISPLAY;
         } else if (strcmp(flag, "--seeds") == 0) {
             if (!parse_seeds(val, &c))

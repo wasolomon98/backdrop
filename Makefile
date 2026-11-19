@@ -14,8 +14,8 @@ CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Wpedantic \
 # athanor's box of chunks, vendored unchanged as vendor/athanor/chunk.c
 # (see SOURCE.md there). The sheet reads this line as it is written,
 # so it names every file and uses no other variable.
-SRC = hamlet.c hamlet_world.c hamlet_roll.c hamlet_view.c hamlet_defs.c hamlet_dump.c hamlet_sha256.c hamlet_tables.c vendor/athanor/chunk.c
-HDR = hamlet_world.h hamlet_roll.h hamlet_view.h hamlet_defs.h hamlet_dump.h hamlet_sha256.h hamlet_tables.h vendor/athanor/chunk.h
+SRC = hamlet.c hamlet_world.c hamlet_roll.c hamlet_view.c hamlet_defs.c hamlet_dump.c hamlet_sha256.c hamlet_tables.c hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_cli.c vendor/athanor/chunk.c
+HDR = hamlet_world.h hamlet_roll.h hamlet_view.h hamlet_defs.h hamlet_dump.h hamlet_sha256.h hamlet_tables.h hamlet_ground.h hamlet_path.h hamlet_plate.h hamlet_plate_in.h hamlet_plate_cli.h vendor/athanor/chunk.h
 LDLIBS = -lm
 # hamlet's own sources hold no assert, and the sheet checks that, so
 # NDEBUG reaches only athanor's chunk.c: its five asserts guard
@@ -23,7 +23,8 @@ LDLIBS = -lm
 # not end the process.
 VENDOR_FLAGS = -DNDEBUG
 # The batch runner: one file of its own over the library. Not vendored.
-BATCH_SRC = tools/batch.c hamlet_world.c hamlet_roll.c hamlet_view.c hamlet_defs.c
+BATCH_SRC = tools/batch.c tools/batch_plate.c hamlet_world.c hamlet_roll.c hamlet_view.c hamlet_defs.c hamlet_sha256.c hamlet_tables.c hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c vendor/athanor/chunk.c
+BATCH_HDR = tools/batch_plate.h tools/plate_check.h
 EMBED = hamlet_defs_embed.h
 TEMBED = hamlet_tables_embed.h
 DEFS_TXT = defs/categories.txt defs/kinds.txt defs/flags.txt \
@@ -44,8 +45,8 @@ $(EMBED) $(TEMBED): $(DEFS_TXT) $(PLATE_TXT) scripts/embed_defs.py
 bin/hamlet: $(SRC) $(HDR) $(EMBED) $(TEMBED) | bin
 	$(CC) $(CFLAGS) $(VENDOR_FLAGS) -o $@ $(SRC) $(LDLIBS)
 
-bin/hamlet-batch: $(BATCH_SRC) $(HDR) $(EMBED) | bin
-	$(CC) $(CFLAGS) -I. -o $@ $(BATCH_SRC)
+bin/hamlet-batch: $(BATCH_SRC) $(BATCH_HDR) $(HDR) $(EMBED) $(TEMBED) | bin
+	$(CC) $(CFLAGS) $(VENDOR_FLAGS) -I. -Itools -o $@ $(BATCH_SRC) $(LDLIBS)
 
 test: all
 	sh test.sh
@@ -66,8 +67,9 @@ sanitize: bin $(EMBED) $(TEMBED)
 		-o bin/hamlet-sanitize $(SRC) $(LDLIBS)
 	$(CC) -std=c99 -D_POSIX_C_SOURCE=200809L -O1 -g -Wall -Wextra -Wpedantic \
 		-Werror=implicit-function-declaration \
-		-fsanitize=address,undefined -fno-omit-frame-pointer \
-		-I. -o bin/hamlet-batch-sanitize $(BATCH_SRC)
+		$(VENDOR_FLAGS) -fsanitize=address,undefined \
+		-fno-omit-frame-pointer \
+		-I. -Itools -o bin/hamlet-batch-sanitize $(BATCH_SRC) $(LDLIBS)
 	BIN=bin/hamlet-sanitize BATCH=bin/hamlet-batch-sanitize sh test.sh
 
 check:

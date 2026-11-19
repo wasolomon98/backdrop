@@ -16,6 +16,7 @@
 
 /* Local Headers */
 #include "hamlet_dump.h"
+#include "hamlet_plate_cli.h"
 #include "hamlet_world.h"
 #include "hamlet_view.h"
 
@@ -40,6 +41,10 @@ static void usage(FILE *out)
             " [--drift X,Y | --drift vigil]\n"
             "              [--dim F] [--max-frames N]\n"
             "       hamlet [--seed N] --cycle-stats\n"
+            "       hamlet --plate [--seed N] (--ticks N | --days N)"
+            " [--map W,H]\n"
+            "              [--events] [--hash] [--edition NAME]"
+            " [--watch [--speed N]]\n"
             "       hamlet -h | --help\n");
 }
 
@@ -55,7 +60,13 @@ static void help(FILE *out)
             "them on stdout, or with --frames-out in DIR beside the frames,\n"
             "and a contact sheet with --sheet. The display steps four times\n"
             "a second, so times less than 0.25 apart repeat a frame. The\n"
-            "fourth counts display cycles.\n");
+            "fourth counts display cycles. The fifth is the plate: a world\n"
+            "of tiles from a seed, in which a founding party gathers into a\n"
+            "stockpile. It reads no stdin, runs for N ticks or N days of\n"
+            "the calendar, and prints its dump; then the state hash, a map\n"
+            "W columns by H rows about the founding spot, and the table of\n"
+            "events, each if asked for. --watch draws the map in place as\n"
+            "the plate runs, at N times the pace of bodies (1 to 1000).\n");
 }
 
 static int is_numeral(const char *s)
@@ -528,6 +539,75 @@ static int frame_dump(int have_seed, int seed, const char *from_arg,
     return rc;
 }
 
+/* The plate (request E1-01): its flags' values read, and the run
+ * handed to hamlet_plate_cli. --ticks was read with the first form's
+ * bound, which the plate keeps. */
+static int plate(int seed, long long ticks, const char *days_arg,
+                 const char *map_arg, const char *edition_arg,
+                 const char *speed_arg, int events, int hash, int watch)
+{
+    hamlet_plate_opts o;
+    long long v;
+
+    memset(&o, 0, sizeof o);
+    o.prog = prog;
+    o.seed = (uint32_t)seed;
+    o.ticks = ticks;
+    o.days = -1;
+    o.events = events;
+    o.hash = hash;
+    o.watch = watch;
+    o.speed = 1;
+    o.edition = edition_arg;
+    if (days_arg != NULL) {
+        if (!hamlet_parse_u(days_arg, (long long)INT_MAX, &v, 0))
+            return 1;
+        o.days = v;
+    }
+    if ((ticks >= 0) == (days_arg != NULL)) {
+        fprintf(stderr, "%s: --plate takes one of --ticks N and --days N\n",
+                prog);
+        return 1;
+    }
+    if (map_arg != NULL) {
+        const char *comma = strchr(map_arg, ',');
+        char wide[16];
+        long long tall;
+
+        if (comma == NULL || comma == map_arg ||
+            (size_t)(comma - map_arg) >= sizeof wide) {
+            fprintf(stderr, "%s: bad map, want W,H: %s\n", prog, map_arg);
+            return 1;
+        }
+        memcpy(wide, map_arg, (size_t)(comma - map_arg));
+        wide[comma - map_arg] = '\0';
+        if (!hamlet_parse_u(wide, 4096, &v, 0) ||
+            !hamlet_parse_u(comma + 1, 4096, &tall, 0))
+            return 1;
+        if (v < 1 || tall < 1) {
+            fprintf(stderr, "%s: bad map, want W,H: %s\n", prog, map_arg);
+            return 1;
+        }
+        o.map_w = (int)v;
+        o.map_h = (int)tall;
+    }
+    if (speed_arg != NULL) {
+        if (!watch) {
+            fprintf(stderr, "%s: --speed goes with --watch\n", prog);
+            return 1;
+        }
+        if (!hamlet_parse_u(speed_arg, 1000, &v, 0))
+            return 1;
+        if (v < 1) {
+            fprintf(stderr, "%s: bad speed, want 1 to 1000: %s\n", prog,
+                    speed_arg);
+            return 1;
+        }
+        o.speed = (int)v;
+    }
+    return hamlet_plate_cli(&o);
+}
+
 int main(int argc, char **argv)
 {
     hamlet_world w;
@@ -545,6 +625,10 @@ int main(int argc, char **argv)
     const char *at_arg = NULL, *frames_dir = NULL, *sheet_path = NULL;
     const char *drift_arg = NULL, *dim_arg = NULL;
     long long max_frames = HAMLET_DUMP_DEFAULT_FRAMES, have_max = 0;
+    /* The plate: its own flags, as they were written. */
+    const char *days_arg = NULL, *map_arg = NULL, *edition_arg = NULL;
+    const char *speed_arg = NULL;
+    int have_plate = 0, have_hash = 0, have_watch = 0;
 
     for (i = 1; i < argc; i++) {
         if (argv[i][0] != '-' || is_numeral(argv[i]) ||
@@ -612,6 +696,32 @@ int main(int argc, char **argv)
             have_replay = 1;
             continue;
         }
+        if (hamlet_eq(argv[i], "--plate")) {
+            have_plate = 1;
+            continue;
+        }
+        if (hamlet_eq(argv[i], "--hash")) {
+            have_hash = 1;
+            continue;
+        }
+        if (hamlet_eq(argv[i], "--watch")) {
+            have_watch = 1;
+            continue;
+        }
+        if (hamlet_eq(argv[i], "--days") || hamlet_eq(argv[i], "--map") ||
+            hamlet_eq(argv[i], "--edition") || hamlet_eq(argv[i], "--speed")) {
+            const char **slot = hamlet_eq(argv[i], "--days") ? &days_arg :
+                                hamlet_eq(argv[i], "--map") ? &map_arg :
+                                hamlet_eq(argv[i], "--edition") ? &edition_arg
+                                                                : &speed_arg;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "%s: missing value for %s\n", prog, argv[i]);
+                return 1;
+            }
+            *slot = argv[++i];
+            continue;
+        }
         if (dump_flag(argv[i]) != NULL) {
             const char **slot;
 
@@ -646,6 +756,26 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: unexpected operand: %s\n", prog, argv[i]);
         usage(stderr);
         return 1;
+    }
+    if (have_plate || days_arg != NULL || map_arg != NULL ||
+        edition_arg != NULL || speed_arg != NULL || have_hash || have_watch) {
+        /* The forms do not mix, and the plate reads no stdin. */
+        if (!have_plate) {
+            fprintf(stderr, "%s: --days, --map, --hash, --edition, --watch "
+                    "and --speed go with --plate\n", prog);
+            return 1;
+        }
+        if (have_replay || have_time || ppm_path != NULL || have_stats ||
+            from_arg != NULL || to_arg != NULL || every_arg != NULL ||
+            at_arg != NULL || frames_dir != NULL || sheet_path != NULL ||
+            drift_arg != NULL || dim_arg != NULL || have_max) {
+            fprintf(stderr, "%s: --plate cannot be combined with --replay, "
+                    "--time, --ppm, --cycle-stats or the frame dump\n", prog);
+            return 1;
+        }
+        return plate(have_seed ? seed : 1, ticks, days_arg, map_arg,
+                     edition_arg, speed_arg, have_events, have_hash,
+                     have_watch);
     }
     if (from_arg != NULL || to_arg != NULL || every_arg != NULL ||
         at_arg != NULL || frames_dir != NULL || sheet_path != NULL ||

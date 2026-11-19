@@ -28,3 +28,47 @@ as in lexicon.proposal.md II.A.6: scalars replace; attr
 and temper merge field by field; flags and feats are
 additive, and `-name` removes one; body, actions and
 skills replace as a whole.
+
+## Request E1-01: ahead of the design tree
+
+Written on 2026-11-19 (America/Chicago) by Mythos. The plate's tables
+were made in this repository, with request E1-01, and the design tree
+does not have them yet. Until it takes them this folder is not a copy
+of it: two of the files above differ from the design source, and
+thirteen are new. `e1-01-defs.patch`, handed back with the request in
+`~/code/hamlet-mythos/out/`, is the whole difference as one patch
+against the design tree (from `hamlet-design/`, `patch -p1 <
+e1-01-defs.patch`). When the design tree has taken it, copy afresh
+and replace this section with the copy's date and hashes.
+
+Changed, sha256 now:
+
+    e130dbef5655e3843f86f86d257a16080409a6f579a8db82a60357bf4bcc9a95  kinds.txt
+    c53b297408b183060e387ff18bf168a24376790de8ae52a22d54b5f0b5dd620e  materials.txt
+
+- `kinds.txt`: `tabula_rasa` gains `speed`, `step`, `room` and `carry`;
+  `folk` may `take`, `lift` and `put`.
+- `materials.txt`: every record gains `density`; `dirt`, `sand`,
+  `stone` and `water` gain a `glyph`; new records `air`, `dirt`,
+  `fruit` and `sand`.
+
+New, sha256 now:
+
+    335e699059c7448acd1aee3fc90678259b488e12badcbc33be95c11e069d7bc2  world.txt
+    37cac2b7326ab8cd0af4f77e7805b896c5d6f458a9a576cca4cbefcbf08ec3b2  world.fields
+    163c638ac76d5ac88dfdab9f6858c15b0417064d70bf2f12d990adfefeca6681  time.txt
+    2a53d190f3f4f748a95358f093e7c1df492bab5871cf32f9753d2a243255f9d2  time.fields
+    616f654a5ab65c79dc3a2634feee2e7824c045e9f842ac904823795c0f3ad06c  forms.txt
+    3a4d4a163a33eb789216e15418f3b45c9194c94ed501b452a3a78a197fa8a9de  forms.fields
+    19f4df49ad780b86bd8a312b773dfa51f9c4f16e30859c9bc89e17e56ff30cea  nodes.txt
+    540040caf4522f933b8c27bed1c6a697e47b14d6ae8408a6a17ecb3dcfbe90d7  nodes.fields
+    7bceb65c7e1b0441aea734ae4532e1f487ca8f77d526cae6c98ff861a137a2f6  verbs.txt
+    f6db96e57016d90d0d66b2205492faeb40965f7681fadfe4724b33beecbc00a4  verbs.fields
+    e7b2457013645b197502b10bcc9d0fcb3499e1bf3963370c7e811b0cae56ecfe  editions.txt
+    bf155c38404bebc427e52f9e4245de03748d582e2b22307745b4d6a93f7e1212  editions.fields
+    6ae9ee5e7f458487819e11e79cd89b93125624154d29386f53bc4d75583a55ed  materials.sources.txt
+
+The load order of the six new tables is world, time, forms, nodes,
+verbs, editions, after the old seven. The densities in `materials.txt`
+are written from memory of reference figures and are marked so in
+`materials.sources.txt` until Scribe cites them (MAT-5).
