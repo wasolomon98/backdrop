@@ -68,6 +68,8 @@ USAGE="usage: hamlet [--seed N] [--ticks N] [--replay] [--events]
               [--frames-out DIR] [--sheet PATH] [--drift X,Y | --drift vigil]
               [--dim F] [--max-frames N]
        hamlet [--seed N] --cycle-stats
+       hamlet --plate [--seed N] (--ticks N | --days N) [--map W,H]
+              [--events] [--hash] [--edition NAME] [--watch [--speed N]]
        hamlet -h | --help"
 HELP="$USAGE
 The forms do not mix. The first reads commands on stdin (with
@@ -77,7 +79,13 @@ third dumps display frames at the times named: an index of
 them on stdout, or with --frames-out in DIR beside the frames,
 and a contact sheet with --sheet. The display steps four times
 a second, so times less than 0.25 apart repeat a frame. The
-fourth counts display cycles."
+fourth counts display cycles. The fifth is the plate: a world
+of tiles from a seed, in which a founding party gathers into a
+stockpile. It reads no stdin, runs for N ticks or N days of
+the calendar, and prints its dump; then the state hash, a map
+W columns by H rows about the founding spot, and the table of
+events, each if asked for. --watch draws the map in place as
+the plate runs, at N times the pace of bodies (1 to 1000)."
 want help-stdout "$HELP" "$BIN" --help
 want help-h      "$HELP" "$BIN" -h
 
@@ -901,6 +909,15 @@ roll_c=
 dump_c=
 dump_l=
 [ -f hamlet_dump.c ] && dump_c="hamlet_dump.c hamlet_sha256.c" && dump_l=-lm
+# Request E1-01: hamlet.c calls the plate's command too, so such a
+# harness is given the plate as well, with athanor's chunk.c built as
+# the Makefile builds it, and the plate's tables baked in.
+if [ -f hamlet_plate_cli.c ]; then
+    dump_c="$dump_c hamlet_plate_cli.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_ground.c hamlet_path.c hamlet_tables.c vendor/athanor/chunk.c"
+    dump_l="-DNDEBUG $dump_l"
+    [ -f hamlet_tables_embed.h ] ||
+        python3 scripts/embed_defs.py defs hamlet_defs_embed.h hamlet_tables_embed.h
+fi
 
 # Combat math: two trapped, willing hostiles trade blows (hp 6,
 # strength 2). Both die on the third clash. The old "they rush and
@@ -2975,7 +2992,16 @@ fi
 #   stopped     a world that stops ends its cycle as an error
 #   rows        a rows file read back by its column names
 bu_modes="lead percentile stuck osc monitor conserve ends collect world stopped rows"
-if $hcc -I. -o "$dir/batch_unit" test/batch_unit.c hamlet_world.c $roll_c hamlet_view.c $defs_c
+# (Request E1-01: the runner's main hands --mode plate to
+# tools/batch_plate.c, so the runner now links the plate, and
+# athanor's chunk.c with NDEBUG as the Makefile builds it.)
+if [ ! -f hamlet_tables_embed.h ]; then
+    python3 scripts/embed_defs.py defs hamlet_defs_embed.h hamlet_tables_embed.h
+fi
+if $hcc -DNDEBUG -I. -Itools -o "$dir/batch_unit" test/batch_unit.c tools/batch_plate.c \
+    hamlet_world.c $roll_c hamlet_view.c $defs_c hamlet_sha256.c hamlet_tables.c \
+    hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c \
+    hamlet_plate_text.c vendor/athanor/chunk.c -lm
 then
     mkdir -p "$dir/burows"
     for m in $bu_modes; do
@@ -3376,6 +3402,8 @@ BTUSAGE="usage: hamlet-batch [--mode display] [--seeds A..B] [--cycles K] [-j N]
                     [--rows PATH] [--reports PATH] [--set NAME=VALUE]...
                     [--stuck K] [--osc M]
        hamlet-batch --mode world [--seeds A..B] [--ticks N] [the same]
+       hamlet-batch --mode plate [--seeds A..B] [--days N] [-j N] [--rows PATH]
+                    [--ledger] [--stuck K] [--osc M] [--edition NAME]
        hamlet-batch --compare A.tsv B.tsv
        hamlet-batch -h | --help"
 rok=1
@@ -3399,7 +3427,7 @@ bt_refused "hamlet-batch: bad -j, want 1 to 64: 65" -j 65 || rok=0
 bt_refused "hamlet-batch: bad --stuck: 0" --stuck 0 || rok=0
 bt_refused "hamlet-batch: bad --osc, want 4 to 64: 3" --osc 3 || rok=0
 bt_refused "hamlet-batch: bad --osc, want 4 to 64: 65" --osc 65 || rok=0
-bt_refused "hamlet-batch: bad mode, want display or world: view" --mode view || rok=0
+bt_refused "hamlet-batch: bad mode, want display, world or plate: view" --mode view || rok=0
 bt_refused "hamlet-batch: unknown name in --set: speed=3" --set speed=3 || rok=0
 bt_refused "hamlet-batch: bad --set, want NAME=VALUE: agg_fight" --set agg_fight || rok=0
 bt_refused "hamlet-batch: bad --set, want NAME=VALUE: =3" --set =3 || rok=0
@@ -3480,7 +3508,7 @@ h1=$?
 h2=$?
 hok=1
 [ "$h1" -eq 0 ] && [ "$h2" -eq 0 ] && [ ! -s "$dir/bh.err" ] && cmp -s "$dir/bh.out" "$dir/bh2.out" &&
-    [ "$(sed -n '1,6p' "$dir/bh.out")" = "$BTUSAGE" ] || hok=0
+    [ "$(sed -n '1,8p' "$dir/bh.out")" = "$BTUSAGE" ] || hok=0
 for want in 'hp_start     1 to 1000 (6)' 'str_start    0 to 1000 (2)' \
     'grow_every   1 to 1000000 (10)' 'spawn_mod    1 to 1000000 (8)' \
     'village_cap  0 to 64 (16)' 'agg_fight    0 to 101 (50)' \
@@ -3946,6 +3974,711 @@ else
         fail "tables-$m" "harness did not compile"
     done
     sed -n '1,6p' "$dir/tables.cc"
+fi
+
+
+# The plate itself (request E1-01, design C to H; its criteria 4 to
+# 19). Its laws are held by harnesses of their own:
+#   test/path.c         reach and routes, against a plain search
+#   test/ground.c       the ground in athanor's box
+#   test/plate.c        the laws over whole runs of seeds
+#   test/plate_board.c  the laws on boards laid by hand (test/board.h)
+# and tools/plate_check.h is the second opinion they and the batch
+# runner share: the ledger, a plainer search for work, the detectors.
+#
+# How far the spans are thinned. The request asks for seeds 1 to 100
+# over two days with the state hashed at every tick. Here seeds 1 to
+# 4 are hashed at every tick and seeds 5 to 100 at every 32nd and at
+# the end; every other law is held at every tick of all hundred. The
+# watched run maps the whole box at every tick for seeds 1 and 2 and
+# at every 16th for seeds 3 to 10, and looks at every creature's tile
+# at every tick for all ten. Under make sanitize, where a tick costs
+# several times as much: seeds 1 and 2 at every tick and 3 to 24 at
+# every 32nd; the watched run seeds 1 to 3, mapped at every 16th
+# tick; the ground's tiles for 12 seeds and founding for 150.
+plate_c="hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
+pl_parts="1:4:1 5:36:32 37:68:32 69:100:32"
+pl_seeds=100
+pl_watch="1:2:16:1 3:10:32:16"
+pl_ground=100
+pl_found=1000
+case $BIN in
+    *sanitize*)
+        pl_parts="1:2:1 3:13:32 14:24:32"
+        pl_seeds=24
+        pl_watch="1:3:32:16"
+        pl_ground=12
+        pl_found=150
+        ;;
+esac
+# The value of one line of a harness's counts, summed over files.
+pl_sum() {
+    pl_key=$1
+    shift
+    awk -v k="$pl_key" '$1 == k { n += $2; seen = 1 }
+        END { if (seen) print n; else print "none" }' "$@" 2> /dev/null
+}
+
+# Reach and routes (design E.2, E.4, E.5): the step rule on grids
+# written out by hand (mutant: cut a corner); a step can be taken back;
+# every distance is a plain search's and every way adds up; reach
+# agrees with routes; the nearest wanted column is the nearest, with
+# and without a place to head for; and one search serves them all.
+if $hcc -I. -o "$dir/path" test/path.c hamlet_path.c 2> "$dir/path.cc" &&
+    "$dir/path" 400 > "$dir/path.out" 2> "$dir/path.err" &&
+    grep -q -E '^path: 400 grids and [0-9]+ nearest searches agree with a plain search$' "$dir/path.out"
+then
+    pass path-laws
+else
+    fail path-laws "$(sed -n '1p' "$dir/path.out" "$dir/path.err" "$dir/path.cc" 2> /dev/null | sed -n '1p')"
+fi
+
+# Criterion 4, the ground. Every tile of the box is 64 cells of one
+# kind in athanor's chunks, and that kind is the land rule's (mutant:
+# shape the land a cell at a time). No two columns that share a face
+# differ by more than a tile. The box made forwards and made backwards
+# has the same checksums. And a board's ground is flat, dry dirt.
+if $pcc -I. -o "$dir/ground" test/ground.c hamlet_ground.c $tables_c $roll_c -lm \
+    2> "$dir/ground.cc"
+then
+    "$dir/ground" tiles 1 "$pl_ground" > "$dir/gt.out" 2> "$dir/gt.err"
+    if [ "$(pl_sum breaks "$dir/gt.out")" = 0 ] &&
+        [ "$(pl_sum tiles "$dir/gt.out")" = $((pl_ground * 128 * 128 * 32)) ] &&
+        [ "$(pl_sum dense "$dir/gt.out")" -gt 0 ]
+    then
+        pass ground-tiles
+    else
+        fail ground-tiles "a tile is not 64 cells of the land rule's kind: $(tr '\n' ' ' < "$dir/gt.out")"
+    fi
+    "$dir/ground" banks 1 100 > "$dir/gb.out" 2> "$dir/gb.err"
+    if [ "$(pl_sum breaks "$dir/gb.out")" = 0 ] &&
+        [ "$(pl_sum columns "$dir/gb.out")" = $((100 * 144 * 144)) ]
+    then
+        pass ground-banks
+    else
+        fail ground-banks "$(tr '\n' ' ' < "$dir/gb.out")"
+    fi
+    gok=1
+    for gs in 1 7; do
+        [ "$("$dir/ground" order "$gs" 2> /dev/null | tr '\n' ' ')" = "chunks 1024 breaks 0 " ] || gok=0
+    done
+    if [ "$gok" -eq 1 ]; then
+        pass ground-order
+    else
+        fail ground-order "the box made backwards is not the box made forwards"
+    fi
+    if [ "$("$dir/ground" flat 2> /dev/null | tr '\n' ' ')" = "tiles 880 breaks 0 " ]; then
+        pass ground-flat
+    else
+        fail ground-flat "a board's ground is not flat, dry dirt over stone"
+    fi
+else
+    for m in tiles banks order flat; do
+        fail "ground-$m" "harness did not compile"
+    done
+    sed -n '1,6p' "$dir/ground.cc"
+fi
+
+# Copies of the tables for the laws that are held under other tables:
+#   quick   a bush bears a day after it is first taken from, and the
+#           node that is felled comes back in one to three days and
+#           grows in eight: bearing, sprouting and growing all fall
+#           within a few days' run
+#   more    one more kind of node, first in the table's order
+#   named   every node, form, material and kind renamed
+pl_defs=$(pwd)/defs
+pl_tmp=$(CDPATH= cd -- "$dir" && pwd)
+rm -rf "$pl_tmp/quick" "$pl_tmp/more" "$pl_tmp/named"
+cp -r defs "$pl_tmp/quick"
+cp -r defs "$pl_tmp/more"
+sed -e '/^node  *bush/,/^$/ s/^bears .*/bears       1/' \
+    -e '/^node  *tree/,$ s/^grow .*/grow        8/' \
+    -e '/^node  *tree/,$ s/^wild .*/wild        spacing 2  share 600  wait 2/' \
+    defs/nodes.txt > "$pl_tmp/quick/nodes.txt"
+awk '/^node  *boulder/ && !done {
+        print "node        aspen"
+        print "material    wood"
+        print "amount      250000"
+        print "piece       log"
+        print "work        60"
+        print "form        tree"
+        print "grow        3600"
+        print "ground      dirt"
+        print "wild        spacing 2  share 600  wait 90"
+        print "bears       -"
+        print "glyph       A a"
+        print ""
+        done = 1
+    }
+    { print }' defs/nodes.txt > "$pl_tmp/more/nodes.txt"
+cat > "$dir/rename.py" <<'PY'
+import os, sys
+
+src, dst = sys.argv[1], sys.argv[2]
+os.makedirs(dst, exist_ok=True)
+
+def names(table, word):
+    out = set()
+    for line in open(os.path.join(src, table)):
+        t = line.split()
+        if len(t) >= 2 and t[0] == word:
+            out.add(t[1])
+    return out
+
+held = (names('materials.txt', 'material') | names('kinds.txt', 'kind') |
+        names('forms.txt', 'form') | names('nodes.txt', 'node'))
+
+def new(tok):
+    return 'x' + tok if tok in held else tok
+
+# The keys whose values name a record, and which of the values do.
+ALL = None
+refs = {
+    'materials.txt': {'material': [0]},
+    'kinds.txt': {'kind': [0], 'parent': [0], 'material': [0]},
+    'tiles.txt': {'material': [0]},
+    'forms.txt': {'form': [0], 'matter': [1]},
+    'nodes.txt': {'node': [0], 'material': [0], 'piece': [0], 'form': [0],
+                  'ground': ALL},
+    'editions.txt': {'kind': [0]},
+}
+for name in sorted(os.listdir(src)):
+    path = os.path.join(src, name)
+    if not name.endswith('.txt'):
+        open(os.path.join(dst, name), 'wb').write(open(path, 'rb').read())
+        continue
+    out = []
+    kinds_record = False
+    for line in open(path):
+        t = line.split()
+        if not t or t[0].startswith('#'):
+            out.append(line)
+            if not t:
+                kinds_record = False
+            continue
+        if name == 'world.txt':
+            # The record "kinds" maps athanor's names, which stay, to
+            # materials, which do not.
+            if t[0] == 'world':
+                kinds_record = t[1] == 'kinds'
+            elif kinds_record:
+                t[1] = new(t[1])
+        else:
+            which = refs.get(name, {}).get(t[0], [])
+            if which is ALL:
+                which = range(len(t) - 1)
+            for i in which:
+                if i + 1 < len(t):
+                    t[i + 1] = new(t[i + 1])
+        out.append(t[0].ljust(11) + ' ' + '  '.join(t[1:]) + '\n')
+    open(os.path.join(dst, name), 'w').write(''.join(out))
+print(' '.join(sorted(held)))
+PY
+pl_names=$(python3 "$dir/rename.py" defs "$pl_tmp/named" 2> /dev/null)
+
+pl_built=0
+if $pcc -I. -o "$dir/plate" test/plate.c $plate_c -lm 2> "$dir/plate.cc" &&
+    $pcc -I. -o "$dir/plate_board" test/plate_board.c $plate_c -lm 2>> "$dir/plate.cc"
+then
+    pl_built=1
+fi
+if [ "$pl_built" -eq 1 ]; then
+    # The long runs go first, in the background, and are read below.
+    pl_n=0
+    for part in $pl_parts; do
+        pl_n=$((pl_n + 1))
+        ( IFS=:; set -- $part
+          "$dir/plate" laws "$1" "$2" 2 "$3" > "$dir/laws.$pl_n.out" 2> "$dir/laws.$pl_n.err"
+          echo $? > "$dir/laws.$pl_n.rc" ) &
+    done
+    "$dir/plate" found 1 "$pl_found" > "$dir/found.out" 2> "$dir/found.err" &
+
+    # Criterion 5, sites. No two sites of one kind are nearer than its
+    # spacing, and what holds a column is the first kind, in the
+    # table's order, whose site it is and whose ground it suits. With
+    # one more kind in the tables every other kind's sites are where
+    # they were (mutant: name a kind's draw by its place in the table).
+    "$dir/plate" sites 1 100 > "$dir/sites.out" 2> "$dir/sites.err"
+    if [ "$(pl_sum near "$dir/sites.out")" = 0 ] &&
+        [ "$(pl_sum claims "$dir/sites.out")" = 0 ] &&
+        [ "$(pl_sum sites "$dir/sites.out")" -gt 30000 ]
+    then
+        pass plate-sites
+    else
+        fail plate-sites "$(tr '\n' ' ' < "$dir/sites.out")"
+    fi
+    sok=1
+    for ss in 1 2 3; do
+        "$dir/plate" sites-dump "$ss" boulder bush tree > "$dir/sd.plain" 2> /dev/null || sok=0
+        HAMLET_DEFS="$pl_tmp/more" "$dir/plate" sites-dump "$ss" boulder bush tree \
+            > "$dir/sd.more" 2> /dev/null || sok=0
+        HAMLET_DEFS="$pl_tmp/more" "$dir/plate" sites-dump "$ss" aspen \
+            > "$dir/sd.aspen" 2> /dev/null || sok=0
+        [ "$(wc -l < "$dir/sd.plain")" -gt 100 ] && [ -s "$dir/sd.aspen" ] &&
+            cmp -s "$dir/sd.plain" "$dir/sd.more" || sok=0
+    done
+    if [ "$sok" -eq 1 ]; then
+        pass plate-sites-new-kind
+    else
+        fail plate-sites-new-kind "one more kind of node moved another kind's sites"
+    fi
+
+    # Criterion 17: the scenario. One founder, one node of two pieces,
+    # one stockpile tile; the lines below were worked out by hand from
+    # the tables before the plate was built (the request's Scenario),
+    # and are the tick, the verb, who, the job, the node, the form,
+    # the count, the ml, the owner and the tile of each event. The
+    # node comes up again on a day the seed sets, from 45 to 135 days
+    # after it was felled.
+    SCENARIO="0 job 1 take 6,2,1 - 0 0 0 6 2 1
+248 take 1 - 6,2,1 log 1 62500 0 5 2 1
+249 job 1 haul - - 0 0 0 5 2 1
+252 lift 1 - - log 1 62500 0 5 2 1
+268 put 1 - - log 1 62500 1 0 2 1
+269 job 1 take 6,2,1 - 0 0 0 6 2 1
+520 take 1 - 6,2,1 log 1 62500 0 5 2 1
+520 spent 1 - 6,2,1 - 0 0 0 6 2 1
+521 job 1 haul - - 0 0 0 5 2 1
+524 lift 1 - - log 1 62500 0 5 2 1
+540 put 1 - - log 1 62500 1 0 2 1
+541 idle 1 - - - 0 0 0 1 2 1"
+    "$dir/plate" scenario > "$dir/scen.out" 2> "$dir/scen.err"
+    scrc=$?
+    scgot=$(awk -F '\t' 'NR > 1 && NR < 14 { print $2, $4, $5, $6, $7, $9, $11, $12, $13, $14, $15, $16 }' "$dir/scen.out")
+    scday=$(awk -F '\t' 'NR == 14 && $4 == "sprout" && $7 == "6,2,1" && $2 % 5760 == 0 { print $2 / 5760 }' "$dir/scen.out")
+    if [ "$scrc" -eq 0 ] && [ "$scgot" = "$SCENARIO" ] &&
+        [ "$(wc -l < "$dir/scen.out")" -eq 14 ] && [ -n "$scday" ] &&
+        [ "$scday" -ge 45 ] && [ "$scday" -le 135 ] &&
+        [ "$(sed -n '2p' "$dir/scen.out" | cut -f 3)" = "1-01-01 00:00:00" ] &&
+        [ "$(sed -n '3p' "$dir/scen.out" | cut -f 3)" = "1-01-01 01:02:00" ] &&
+        [ "$(sed -n '13p' "$dir/scen.out" | cut -f 3)" = "1-01-01 02:15:15" ]
+    then
+        pass plate-scenario
+    else
+        fail plate-scenario "the scenario's events are not the request's: $(sed -n '1p' "$dir/scen.err")"
+        echo "$scgot" | sed -n '1,14p'
+    fi
+    # Criterion 19: the scenario's events, every byte, sprout and all.
+    pl_gold=test/gold/plate-scenario.events.sha256
+    if [ -f "$pl_gold" ] &&
+        [ "$(sha256sum < "$dir/scen.out" | awk '{ print $1 }')" = "$(tr -d ' \t\r\n' < "$pl_gold")" ]
+    then
+        pass plate-scenario-gold
+    else
+        fail plate-scenario-gold "the scenario's events are not the gold's"
+    fi
+    # The scenario's map: what a tile shows is the first of a
+    # creature, a lying thing, a node, an empty stockpile tile and
+    # the ground.
+    MAPS="........
+........
+_.@...T.
+........
+........
+
+........
+........
+_....@T.
+........
+........
+
+........
+........
+=....@T.
+........
+........
+
+........
+........
+=@......
+........
+........"
+    if [ "$("$dir/plate_board" map 2> /dev/null)" = "$MAPS" ]; then
+        pass plate-map
+    else
+        fail plate-map "the scenario's map is not as drawn by hand"
+    fi
+
+    # The laws on boards (test/plate_board.c says what each lays):
+    #   work   criterion 9 (mutant: bank work at every tick)
+    #   room   criterion 12 (mutant: let a body into a tile whatever is
+    #          in it)
+    #   mass   criterion 13
+    #   walk   design E.4
+    #   claim  design G.4
+    #   drop   design G.5 (mutant: keep a reservation after its job is
+    #          dropped)
+    for m in work room mass walk claim drop; do
+        if "$dir/plate_board" "$m" > "$dir/pb.out" 2> "$dir/pb.err" &&
+            grep -q "^$m: " "$dir/pb.out" && [ "$(wc -l < "$dir/pb.out")" -eq 1 ]
+        then
+            pass "plate-$m"
+        else
+            fail "plate-$m" "$(sed -n '1p' "$dir/pb.err")"
+        fi
+    done
+
+    # Criterion 6, wild growth. A felled node's site comes up on the
+    # day the seed sets and holds what its age gives, whether the
+    # worker stays by it or is carried far off (mutant: draw the wait
+    # from the tick the site opened and not from its day); and a plate
+    # nobody touches is, after a year, the plate of its first day.
+    # Both under the tables as they are and under quick ones.
+    wok=1
+    : > "$dir/wild.err"
+    for wd in "$pl_defs" "$pl_tmp/quick"; do
+        HAMLET_DEFS="$wd" "$dir/plate_board" wild > "$dir/wild.out" 2>> "$dir/wild.err" &&
+            grep -q '^wild: felled day 0, up day [0-9]*, [0-9]* ml after a year, whoever is near$' "$dir/wild.out" || wok=0
+        [ "$(HAMLET_DEFS="$wd" "$dir/plate" untouched 1 360 2>> "$dir/wild.err" | sed -n '1p')" = "untouched 0" ] || wok=0
+    done
+    if [ "$wok" -eq 1 ]; then
+        pass plate-wild
+    else
+        fail plate-wild "$(sed -n '1p' "$dir/wild.err")"
+    fi
+
+    # Criterion 14 on tables in which matter comes into the plate
+    # within the span: eight days of three seeds under the quick
+    # tables, with every law of the long runs held, and nodes that
+    # sprouted, grew and bore to hold them to.
+    HAMLET_DEFS="$pl_tmp/quick" "$dir/plate" laws 1 3 8 64 > "$dir/quick.out" 2> "$dir/quick.err"
+    qok=1
+    for k in sound books taking room missed stuck replay wheel; do
+        [ "$(pl_sum "$k" "$dir/quick.out")" = 0 ] || qok=0
+    done
+    for k in sprouts grows bears spents; do
+        [ "$(pl_sum "$k" "$dir/quick.out")" != none ] &&
+            [ "$(pl_sum "$k" "$dir/quick.out")" -gt 0 ] || qok=0
+    done
+    if [ "$qok" -eq 1 ]; then
+        pass plate-books-growing
+    else
+        fail plate-books-growing "$(tr '\n' ' ' < "$dir/quick.out") $(sed -n '1p' "$dir/quick.err")"
+    fi
+
+    # Criterion 18: no rule names a record. Under a copy of the tables
+    # with every node, form, material and kind renamed, the scenario
+    # gives the same events up to the founder's first wait, names
+    # aside, and a day of two seeds keeps every law. (The day a node
+    # comes up, and where the seed's nodes stand, are draws named by a
+    # kind's name, so that a new row moves no other kind's: under
+    # other names they are other draws, by design C.5.) And no source
+    # of the plate holds the name of a record of those four tables.
+    nok=1
+    "$dir/plate" scenario bare > "$dir/bare.plain" 2> /dev/null || nok=0
+    HAMLET_DEFS="$pl_tmp/named" "$dir/plate" scenario bare > "$dir/bare.named" 2> /dev/null || nok=0
+    [ "$(wc -l < "$dir/bare.plain")" -eq 12 ] && cmp -s "$dir/bare.plain" "$dir/bare.named" || nok=0
+    HAMLET_DEFS="$pl_tmp/named" "$dir/plate" scenario 2> /dev/null | grep -q 'xlog.xwood' || nok=0
+    HAMLET_DEFS="$pl_tmp/named" "$dir/plate" laws 1 2 1 64 > "$dir/named.out" 2> /dev/null || nok=0
+    for k in sound books taking room missed stuck replay wheel; do
+        [ "$(pl_sum "$k" "$dir/named.out")" = 0 ] || nok=0
+    done
+    [ "$(pl_sum takes "$dir/named.out")" != none ] && [ "$(pl_sum takes "$dir/named.out")" -gt 0 ] || nok=0
+    : > "$dir/named.hits"
+    [ "$(echo "$pl_names" | wc -w)" -ge 20 ] || nok=0
+    for nm in $pl_names; do
+        grep -n "\"$nm\"" hamlet_ground.c hamlet_ground.h hamlet_path.c hamlet_path.h \
+            hamlet_plate.c hamlet_plate.h hamlet_plate_in.h hamlet_plate_tick.c \
+            hamlet_plate_text.c hamlet_plate_cli.c hamlet_plate_cli.h hamlet_tables.c \
+            hamlet_tables.h tools/batch_plate.c tools/plate_check.h >> "$dir/named.hits"
+    done
+    [ ! -s "$dir/named.hits" ] || nok=0
+    if [ "$nok" -eq 1 ]; then
+        pass plate-names
+    else
+        fail plate-names "a rule of the plate knows a record by its name"
+        sed -n '1,4p' "$dir/named.hits"
+    fi
+
+    # Criterion 15: watching changes nothing. A run in which the box
+    # is mapped and every creature's tile looked at through athanor's
+    # box has the state hashes of the silent run, and looking did
+    # make chunks (mutant: put the count of chunks made into the
+    # state).
+    wok=1
+    for part in $pl_watch; do
+        ( IFS=:; set -- $part
+          "$dir/plate" watch "$1" "$2" 2 "$3" "$4" ) > "$dir/watch.out" 2> "$dir/watch.err" || wok=0
+        [ "$(tr '\n' ' ' < "$dir/watch.out" | sed 's/maps [0-9]* looks [0-9]* //')" = "watch 0 chunks made " ] || wok=0
+    done
+    if [ "$wok" -eq 1 ]; then
+        pass plate-watching
+    else
+        fail plate-watching "a watched run is not the silent run: $(tr '\n' ' ' < "$dir/watch.out")"
+    fi
+
+    # The long runs: seeds 1 to 100 for two days (thinned as said at
+    # the head of this block). A line a law:
+    #   one-place    criterion 11: the plate counted over after every
+    #                tick; no thing in two places or in none, no
+    #                reservation without its job, nothing overdue
+    #   books        criterion 14: the ledger (mutant: make a second
+    #                piece at a stroke)
+    #   taking       criterion 10: each node an event names holds what
+    #                the events say
+    #   room-held    criterion 12: no tile a creature is in holds more
+    #                than its room
+    #   nobody-stuck criterion 16: no choice to wait while a plainer
+    #                search found a job, and nobody a detector caught
+    #                with a job open
+    #   replays      criterion 7: a second run has the same hashes
+    #   wheel        criterion 8: so has a run that asks everyone at
+    #                every tick (mutant: file a creature a tick late)
+    wait
+    pl_n=0
+    pl_files=
+    lok=1
+    for part in $pl_parts; do
+        pl_n=$((pl_n + 1))
+        [ "$(cat "$dir/laws.$pl_n.rc" 2> /dev/null)" = 0 ] || lok=0
+        pl_files="$pl_files $dir/laws.$pl_n.out"
+    done
+    [ "$(pl_sum seeds $pl_files)" = "$pl_seeds" ] || lok=0
+    [ "$(pl_sum ticks $pl_files)" = $((pl_seeds * 11520)) ] || lok=0
+    [ "$(pl_sum takes $pl_files)" != none ] && [ "$(pl_sum takes $pl_files)" -gt $((pl_seeds * 100)) ] || lok=0
+    if [ "$lok" -ne 1 ]; then
+        echo "plate: the long runs did not run: $(sed -n '1p' "$dir"/laws.*.err | sed -n '1p')"
+    fi
+    for pair in one-place:sound books:books taking:taking room-held:room \
+        replays:replay wheel:wheel; do
+        if [ "$lok" -eq 1 ] && [ "$(pl_sum "${pair#*:}" $pl_files)" = 0 ]; then
+            pass "plate-${pair%%:*}"
+        else
+            fail "plate-${pair%%:*}" "${pair#*:} $(pl_sum "${pair#*:}" $pl_files) over seeds 1..$pl_seeds"
+        fi
+    done
+    if [ "$lok" -eq 1 ] && [ "$(pl_sum missed $pl_files)" = 0 ] &&
+        [ "$(pl_sum stuck $pl_files)" = 0 ]
+    then
+        pass plate-nobody-stuck
+    else
+        fail plate-nobody-stuck "missed $(pl_sum missed $pl_files), stuck $(pl_sum stuck $pl_files) over seeds 1..$pl_seeds"
+    fi
+    # Founding (design G.1) is refused for no seed, and is each time
+    # the spot, the strip and the founders a plain search gives.
+    if [ "$(tr '\n' ' ' < "$dir/found.out")" = "refused 0 found 0 " ]; then
+        pass plate-founding
+    else
+        fail plate-founding "seeds 1..$pl_found: $(tr '\n' ' ' < "$dir/found.out") $(sed -n '1p' "$dir/found.err")"
+    fi
+else
+    for m in sites sites-new-kind scenario scenario-gold map work room mass walk claim \
+        drop wild books-growing names watching one-place books taking room-held \
+        replays wheel nobody-stuck founding; do
+        fail "plate-$m" "harness did not compile"
+    done
+    sed -n '1,8p' "$dir/plate.cc"
+fi
+
+# The command's fifth form (design H.5). Its dump is the same bytes
+# for the same seed and span, from the tables in defs/ or from those
+# baked into the binary, and it reads no stdin.
+plok=1
+"$BIN" --plate --seed 1 --ticks 0 < /dev/null > "$dir/pl0.out" 2> "$dir/pl0.err" || plok=0
+[ ! -s "$dir/pl0.err" ] || plok=0
+[ "$(sed -n '1,5p' "$dir/pl0.out" | tr '\n' ' ')" = "plate seed 1 edition e1 tick 0 date 1-01-01 00:00:00 " ] || plok=0
+[ "$(sed -n '8p' "$dir/pl0.out")" = "creatures 7" ] || plok=0
+[ "$(sed -n '9,15p' "$dir/pl0.out" | awk '$2 == "folk" && $6 == "-" && $7 == "none" && $8 == "-"' | wc -l)" -eq 7 ] || plok=0
+[ "$(sed -n '16,$p' "$dir/pl0.out" | tr '\n' ' ')" = "things bunch stockpile 0 outside 0 held 0 log stockpile 0 outside 0 held 0 nodes spent 0 sprouted 0 " ] || plok=0
+"$BIN" --plate --seed 1 --days 1 --hash < /dev/null > "$dir/pl1.out" 2> /dev/null || plok=0
+"$BIN" --plate --seed 1 --ticks 5760 --hash < /dev/null > "$dir/pl2.out" 2> /dev/null || plok=0
+cmp -s "$dir/pl1.out" "$dir/pl2.out" || plok=0
+[ "$(sed -n '4,5p' "$dir/pl1.out" | tr '\n' ' ')" = "tick 5760 date 1-01-02 00:00:00 " ] || plok=0
+( cd "$dir/emptycwd" && env -u HAMLET_DEFS "$absbin" --plate --seed 1 --days 1 --hash \
+    < /dev/null > "$absdir/pl3.out" 2> /dev/null ) || plok=0
+cmp -s "$dir/pl1.out" "$dir/pl3.out" || plok=0
+printf 'create\nlook\n' > "$dir/pl.in"
+( "$BIN" --plate --ticks 3 > /dev/null 2>&1; cat ) < "$dir/pl.in" > "$dir/pl.left"
+cmp -s "$dir/pl.left" "$dir/pl.in" || plok=0
+if [ "$plok" -eq 1 ]; then
+    pass plate-cli
+else
+    fail plate-cli "the plate's dump is not as laid down, or not the same twice"
+    sed -n '1,3p' "$dir/pl0.err"
+fi
+
+# Criterion 19: the state of seed 1 at the end of day 2, and its map
+# at tick 0, whole box. The hash the command prints is the sha256 of
+# the state as text, which no other check pins.
+pl_gold=test/gold/plate-seed1-day2.state.sha256
+got=$("$BIN" --plate --seed 1 --days 2 --hash < /dev/null 2> /dev/null | sed -n 's/^hash //p')
+if [ -f "$pl_gold" ] && [ -n "$got" ] && [ "$got" = "$(tr -d ' \t\r\n' < "$pl_gold")" ]; then
+    pass plate-gold-state
+else
+    fail plate-gold-state "sha256 $got is not the gold's"
+fi
+pl_gold=test/gold/plate-seed1.map.sha256
+"$BIN" --plate --seed 1 --ticks 0 --map 128,128 < /dev/null 2> /dev/null |
+    sed '1,/^map 128 128$/d' > "$dir/pl.map"
+got=$(sha256sum < "$dir/pl.map" | awk '{ print $1 }')
+if [ -f "$pl_gold" ] && [ "$(wc -l < "$dir/pl.map")" -eq 128 ] &&
+    [ "$got" = "$(tr -d ' \t\r\n' < "$pl_gold")" ]
+then
+    pass plate-gold-map
+else
+    fail plate-gold-map "sha256 $got is not the gold's"
+fi
+
+# The table of --events: a header, then every event of the run in
+# order, numbered from 0 with none left out; and the map of --map is
+# as many rows and columns as were asked for.
+"$BIN" --plate --seed 3 --ticks 2000 --events --map 31,9 < /dev/null > "$dir/ple.out" 2> /dev/null
+erc=$?
+sed '1,/^seq\t/d' "$dir/ple.out" > "$dir/ple.rows"
+if [ "$erc" -eq 0 ] && [ "$(grep -c '^seq	tick	time	verb	who	job	node	thing	form	material	count	ml	owner	x	y	z$' "$dir/ple.out")" -eq 1 ] &&
+    [ "$(wc -l < "$dir/ple.rows")" -gt 20 ] &&
+    [ "$(awk -F '\t' '$1 != NR - 1 || NF != 16 { bad = 1 } END { print bad + 0 }' "$dir/ple.rows")" = 0 ] &&
+    [ "$(awk -F '\t' 'NR > 1 && $2 < last { bad = 1 } { last = $2 } END { print bad + 0 }' "$dir/ple.rows")" = 0 ] &&
+    [ "$(sed -n '/^map 31 9$/,/^seq/p' "$dir/ple.out" | sed -e '1d' -e '$d' | awk 'length($0) != 31 { bad = 1 } END { print NR, bad + 0 }')" = "9 0" ]
+then
+    pass plate-cli-events
+else
+    fail plate-cli-events "the table of events or the map is not as laid down"
+fi
+
+# The forms do not mix, and a flag that is no flag of the plate is
+# refused by name with nothing on stdout.
+pl_refused() {
+    pl_want=$1
+    shift
+    "$BIN" "$@" < /dev/null > "$dir/plr.out" 2> "$dir/plr.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/plr.out" ] &&
+        [ "$(sed -n '1p' "$dir/plr.err")" = "$pl_want" ]
+}
+rok=1
+pl_refused "hamlet: --plate takes one of --ticks N and --days N" --plate || rok=0
+pl_refused "hamlet: --plate takes one of --ticks N and --days N" --plate --ticks 4 --days 1 || rok=0
+pl_refused "hamlet: --days, --map, --hash, --edition, --watch and --speed go with --plate" --days 1 || rok=0
+pl_refused "hamlet: --days, --map, --hash, --edition, --watch and --speed go with --plate" --ticks 5 --hash || rok=0
+pl_refused "hamlet: --plate cannot be combined with --replay, --time, --ppm, --cycle-stats or the frame dump" --plate --ticks 1 --time 5 || rok=0
+pl_refused "hamlet: --plate cannot be combined with --replay, --time, --ppm, --cycle-stats or the frame dump" --plate --ticks 1 --replay || rok=0
+pl_refused "hamlet: --plate cannot be combined with --replay, --time, --ppm, --cycle-stats or the frame dump" --plate --days 1 --at 5 || rok=0
+pl_refused "hamlet: bad map, want W,H: 40" --plate --ticks 1 --map 40 || rok=0
+pl_refused "hamlet: bad map, want W,H: 0,5" --plate --ticks 1 --map 0,5 || rok=0
+pl_refused "hamlet: no such edition: e9" --plate --ticks 1 --edition e9 || rok=0
+pl_refused "hamlet: --speed goes with --watch" --plate --ticks 1 --speed 2 || rok=0
+pl_refused "hamlet: bad speed, want 1 to 1000: 0" --plate --ticks 1 --watch --speed 0 || rok=0
+pl_refused "hamlet: missing value for --days" --plate --days || rok=0
+pl_refused "hamlet: bad days: over 347222" --plate --days 347223 || rok=0
+if [ "$rok" -eq 1 ]; then
+    pass plate-cli-refusals
+else
+    fail plate-cli-refusals "a bad flag was taken, or not refused by name"
+    cat "$dir/plr.err"
+fi
+
+# The batch runner's plate mode (design H.6). What it prints does not
+# depend on -j; a row's state is the hash the command prints; with
+# --ledger the three counts that must be 0 are 0 and the exit is 0.
+bpok=1
+"$BATCH" --mode plate --seeds 1..6 --days 2 --ledger --rows "$dir/bp1.tsv" \
+    > "$dir/bp1.out" 2> "$dir/bp1.err" || bpok=0
+"$BATCH" --mode plate --seeds 1..6 --days 2 --ledger -j 4 --rows "$dir/bp4.tsv" \
+    > "$dir/bp4.out" 2> "$dir/bp4.err" || bpok=0
+cmp -s "$dir/bp1.out" "$dir/bp4.out" && cmp -s "$dir/bp1.tsv" "$dir/bp4.tsv" || bpok=0
+[ "$(wc -l < "$dir/bp1.err")" -eq 1 ] && grep -q -E "$BTCLOCK" "$dir/bp1.err" || bpok=0
+[ "$(sed -n '1,8p' "$dir/bp1.out" | tr '\t\n' '  ')" = "mode plate seeds 1..6 days_per_seed 2 edition e1 stuck_k 100 osc_m 8 ledger on rows 6 " ] || bpok=0
+for k in stopped ledger_breaks missed_jobs stuck_with_job drops; do
+    [ "$(awk -F '\t' -v k="$k" '$1 == k { print $2 }' "$dir/bp1.out")" = 0 ] || bpok=0
+done
+[ "$(awk -F '\t' '$1 == "ticks" { print $2 }' "$dir/bp1.out")" = 69120 ] || bpok=0
+[ "$(sed -n '1p' "$dir/bp1.tsv")" = "# hamlet-batch rows, one line for each seed" ] || bpok=0
+[ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR == 2 { print $1, $2, $3, $4 }')" = \
+    "1 11520 $(tr -d ' \t\r\n' < test/gold/plate-seed1-day2.state.sha256 2> /dev/null) 0" ] || bpok=0
+[ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR > 1 { n++ } NF != 20 { bad = 1 } END { print n, bad + 0 }')" = "6 0" ] || bpok=0
+if [ "$bpok" -eq 1 ]; then
+    pass plate-batch
+else
+    fail plate-batch "plate mode's rows or summary are not as laid down, or depend on -j"
+    sed -n '1,3p' "$dir/bp1.err"
+fi
+bp_refused() {
+    bp_want=$1
+    shift
+    "$BATCH" "$@" < /dev/null > "$dir/bpr.out" 2> "$dir/bpr.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/bpr.out" ] &&
+        [ "$(sed -n '1p' "$dir/bpr.err")" = "$bp_want" ]
+}
+rok=1
+bp_refused "hamlet-batch: not a flag of --mode plate: --cycles" --mode plate --cycles 3 || rok=0
+bp_refused "hamlet-batch: not a flag of --mode plate: --set" --mode plate --set hp_start=3 || rok=0
+bp_refused "hamlet-batch: unknown flag: --frob" --mode plate --frob 1 || rok=0
+bp_refused "hamlet-batch: bad days: 0" --mode plate --days 0 || rok=0
+bp_refused "hamlet-batch: bad seeds, want A..B: 5..2" --mode plate --seeds 5..2 || rok=0
+bp_refused "hamlet-batch: bad -j, want 1 to 64: 65" --mode plate -j 65 || rok=0
+bp_refused "hamlet-batch: no such edition: e9" --mode plate --seeds 1..1 --days 1 --edition e9 || rok=0
+bp_refused "hamlet-batch: missing value for: --days" --mode plate --days || rok=0
+bp_refused "hamlet-batch: cannot write: $dir/nodir/rows.tsv" --mode plate --seeds 1..1 --days 1 --rows "$dir/nodir/rows.tsv" || rok=0
+if [ "$rok" -eq 1 ]; then
+    pass plate-batch-refusals
+else
+    fail plate-batch-refusals "a bad flag was taken, or not refused by name"
+    cat "$dir/bpr.err"
+fi
+
+# README 5.1, 5.9 and 5.10 for the plate's sources, as the old world's
+# are held above. Nothing in them ends the process: no call spelled,
+# and no such symbol wanted by the objects (athanor's chunk.c as the
+# Makefile builds it, with NDEBUG). None keeps anything between calls
+# but the tables, which hamlet_tables.c keeps as hamlet_defs.c does;
+# none shares data under a name. None holds a fraction, and none asks
+# the machine for a clock or a draw of its own.
+pl_lib="hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_tables.c"
+stok=1
+: > "$dir/plstatic"
+for src in $pl_lib vendor/athanor/chunk.c; do
+    [ -s "$src" ] || stok=0
+    if [ "$src" != vendor/athanor/chunk.c ]; then
+        grep -n -E "$ends" "$src" >> "$dir/plstatic"
+        [ $? -eq 1 ] || stok=0
+        grep -n -w -E 'float|double' "$src" >> "$dir/plstatic"
+        [ $? -eq 1 ] || stok=0
+        [ "$(shares "$src")" = 0 ] || stok=0
+    fi
+    if cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -DNDEBUG -I. -c -o "$dir/pllib.o" "$src" \
+        2> /dev/null && nm -u "$dir/pllib.o" > "$dir/pllib.sym"
+    then
+        awk '{ print $NF }' "$dir/pllib.sym" | grep -x -E \
+            '_?exit|_Exit|quick_exit|abort|__assert_fail|__assert|rand|srand|random|srandom|drand48|time|clock|clock_gettime|gettimeofday|getpid' \
+            >> "$dir/plstatic" && stok=0
+    else
+        stok=0
+    fi
+done
+for src in hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c; do
+    [ -z "$(keeps "$src")" ] || stok=0
+done
+[ "$(keeps hamlet_tables.c)" = "g_edition[HAMLET_TAB_MAX] g_form[HAMLET_TAB_MAX] g_loaded g_nedition g_nform g_nnode g_node[HAMLET_TAB_MAX] g_time g_verb[HAMLET_NDO] g_world " ] || stok=0
+if [ "$stok" -eq 1 ]; then
+    pass plate-static
+else
+    fail plate-static "a source of the plate can end the process, keeps something, or reads a clock"
+    sed -n '1,6p' "$dir/plstatic"
+fi
+# The tables that are ahead of the design tree are the ones
+# defs/SOURCE.md records under the request: fifteen files, each with
+# the sha256 written there, so the record cannot go stale unseen.
+dok=1
+sed -n '/^## Request E1-01/,$p' defs/SOURCE.md |
+    sed -n 's/^    \([0-9a-f]\{64\}\)  \([a-z.]*\)$/\1 \2/p' > "$dir/defs.rec"
+[ "$(wc -l < "$dir/defs.rec")" -eq 15 ] || dok=0
+while read -r dsha dname; do
+    [ "$(sha256sum "defs/$dname" 2> /dev/null | cut -d ' ' -f 1)" = "$dsha" ] || dok=0
+done < "$dir/defs.rec"
+if [ "$dok" -eq 1 ]; then
+    pass plate-defs-recorded
+else
+    fail plate-defs-recorded "defs/SOURCE.md does not record the tables as they are"
+fi
+# And the runner's plate mode compiles without a warning, as every
+# source of the Makefile's does above.
+if $hcc -I. -Itools -Werror -c -o "$dir/warn.o" tools/batch_plate.c 2> "$dir/plwarn.err" &&
+    [ ! -s "$dir/plwarn.err" ]
+then
+    pass plate-no-warnings
+else
+    fail plate-no-warnings "tools/batch_plate.c warns"
+    sed -n '1,6p' "$dir/plwarn.err"
 fi
 
 
