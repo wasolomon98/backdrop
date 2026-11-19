@@ -3766,5 +3766,188 @@ else
     fail roll-no-stream "the world still has a generator, or somewhere to keep one"
 fi
 
+# ----------------------------------------------------------------------
+# Request E1-01: the plate, a second world beside the old one. The
+# checks below are its sheet; the old world's are above and do not
+# change. Every harness of the plate is built with the build's flags
+# and NDEBUG, as the Makefile builds athanor's chunk.c.
+pcc="$hcc -DNDEBUG"
+tables_c="hamlet_tables.c hamlet_defs.c hamlet_sha256.c vendor/athanor/chunk.c"
+if [ ! -f hamlet_tables_embed.h ]; then
+    python3 scripts/embed_defs.py defs hamlet_defs_embed.h hamlet_tables_embed.h
+fi
+
+# The ground is athanor's. Its two files are vendored unchanged: their
+# sha256 is the one vendor/athanor/SOURCE.md records, and athanor's own
+# tests, which are in chunk.c, still pass when hamlet builds them.
+# (p and f are the sheet's two counts: no loop here may use the names.)
+vok=1
+for vf in chunk.c chunk.h; do
+    have=$(sha256sum "vendor/athanor/$vf" 2> /dev/null | cut -d ' ' -f 1)
+    [ -n "$have" ] && grep -q "^    $have  $vf " vendor/athanor/SOURCE.md || vok=0
+done
+if [ "$vok" -eq 1 ]; then
+    pass athanor-vendored
+else
+    fail athanor-vendored "vendor/athanor is not what SOURCE.md records"
+fi
+if cc -std=c99 -O2 -DCHUNK_TEST -o "$dir/chunk_test" vendor/athanor/chunk.c -lm \
+    2> /dev/null && "$dir/chunk_test" > "$dir/chunk_test.out" 2>&1 &&
+    grep -q '^ok ' "$dir/chunk_test.out"
+then
+    pass athanor-chunk
+else
+    fail athanor-chunk "athanor's own chunk tests fail here"
+fi
+
+# The roll at a place. test/roll_at.c holds its laws, one a mode:
+#   known   answers pinned from the model before the C was written
+#   place   x, y and z each count, bit by bit, and none stands for
+#           another
+#   name    a name is part of the draw's name
+#   dist    the outcomes of n = 7 come up evenly along each axis
+# and the model works the table out again: hamlet_roll_at in another
+# language, from the words of hamlet_roll.h alone, for the known
+# answers and 20,000 more.
+rat_modes="known place name dist"
+if [ -n "$roll_c" ] && $hcc -I. -o "$dir/roll_at" test/roll_at.c $roll_c 2> /dev/null
+then
+    for m in $rat_modes; do
+        if "$dir/roll_at" "$m" > "$dir/rat.out" 2> "$dir/rat.err" &&
+            [ ! -s "$dir/rat.out" ]
+        then
+            pass "roll-at-$m"
+        else
+            fail "roll-at-$m" "harness exit $?"
+            sed -n '1,4p' "$dir/rat.err"
+        fi
+    done
+    cat > "$dir/roll_at_model.py" <<'PY'
+import sys
+M = (1 << 64) - 1
+
+def mix(z):
+    z = ((z ^ (z >> 30)) * 0xbf58476d1ce4e5b9) & M
+    z = ((z ^ (z >> 27)) * 0x94d049bb133111eb) & M
+    return z ^ (z >> 31)
+
+def roll_at(seed, tick, x, y, z, why, name, n):
+    h = 0x9e3779b97f4a7c15
+    for w in (seed, tick & M, x & M, y & M, z & M, why):
+        h = mix(h ^ w)
+    if name is not None:
+        for b in name.encode():
+            h = mix(h ^ b)
+        h = mix(h ^ 0x100)
+    return ((h >> 32) * n) >> 32
+
+lines = bad = 0
+for line in sys.stdin:
+    f = line.split()
+    name = None if f[6] == '-' else ('' if f[6] == '=' else f[6])
+    lines += 1
+    if roll_at(int(f[0]), int(f[1]), int(f[2]), int(f[3]), int(f[4]),
+               int(f[5]), name, int(f[7])) != int(f[8]):
+        bad += 1
+print(lines, bad)
+PY
+    if [ "$("$dir/roll_at" table | python3 "$dir/roll_at_model.py")" = "20011 0" ]
+    then
+        pass roll-at-model
+    else
+        fail roll-at-model "the C and the model disagree"
+    fi
+else
+    for m in $rat_modes model; do
+        fail "roll-at-$m" "harness did not compile"
+    done
+fi
+
+# The plate's six tables. test/tables.c holds their laws:
+#   load      they load, and what follows from them is as worked by
+#             hand (a tree is eight logs; a log is 240,000 units)
+#   calendar  TIME-23: 360 days after any date, the day and the month
+#             are the same and the year is one more; a day is 5,760
+#             ticks; a tick turned into a date and back is the tick
+#   refuse    a copy with one fault is refused by the fault's name:
+#             68 faults, a missing file, an unknown field, a duplicate,
+#             a value out of range, a name another table lacks, and
+#             one table against another; then the good copy loads
+#   old       the same for nine faults in materials and kinds, whose
+#             new fields are asked for only when the plate's tables
+#             load: a process each, named if it fails
+#   seven     a folder with the old seven alone still serves the old
+#             world, and the plate's load is refused by name
+if $pcc -I. -o "$dir/tables" test/tables.c $tables_c -lm 2> "$dir/tables.cc"
+then
+    for m in load calendar; do
+        if "$dir/tables" "$m" 2> "$dir/tables.err"; then
+            pass "tables-$m"
+        else
+            fail "tables-$m" "$(sed -n '1p' "$dir/tables.err")"
+        fi
+    done
+    for m in refuse seven; do
+        rm -rf "$dir/tables_tmp"
+        if HAMLET_TEST_SRC="$(pwd)/defs" HAMLET_TEST_TMP="$dir/tables_tmp" \
+            "$dir/tables" "$m" 2> "$dir/tables.err"
+        then
+            pass "tables-$m"
+        else
+            fail "tables-$m" "$(sed -n '1,3p' "$dir/tables.err")"
+        fi
+    done
+    told=
+    for c in $("$dir/tables" old list); do
+        rm -rf "$dir/tables_tmp"
+        HAMLET_TEST_SRC="$(pwd)/defs" HAMLET_TEST_TMP="$dir/tables_tmp" \
+            "$dir/tables" old "$c" 2> "$dir/tables.err" || told="$told $c"
+    done
+    if [ -z "$told" ] && [ "$("$dir/tables" old list | wc -l)" -eq 9 ]; then
+        pass tables-refuse-old
+    else
+        fail tables-refuse-old "not refused by name:$told"
+    fi
+
+    # Each table's schema is the .fields file beside it (BOOK-5): the
+    # keys the loader takes are the fields it names, in its order.
+    for t in world time forms nodes verbs editions; do
+        sed -e '/^#/d' -e '/^[a-z]*: /d' -e '/^$/d' "defs/$t.fields" |
+            awk -v t="$t" '{ print t, $1 }'
+    done > "$dir/fields.txt"
+    if "$dir/tables" schema > "$dir/schema.txt" &&
+        [ -s "$dir/fields.txt" ] && cmp -s "$dir/fields.txt" "$dir/schema.txt"
+    then
+        pass tables-fields
+    else
+        fail tables-fields "a .fields file and the loader disagree"
+        diff "$dir/fields.txt" "$dir/schema.txt" | sed -n '1,6p'
+    fi
+
+    # The tables baked into the binary are the folder's, and what the
+    # plate reads of them does not change with a comment or a space.
+    mkdir -p "$dir/tables_plain"
+    for tf in defs/*.txt; do
+        sed -e '/^#/d' -e 's/  */ /g' "$tf" > "$dir/tables_plain/$(basename "$tf")"
+    done
+    "$dir/tables" text > "$dir/tables.dir"
+    ( cd "$dir" && env -u HAMLET_DEFS ./tables text ) > "$dir/tables.embed"
+    HAMLET_DEFS="$dir/tables_plain" "$dir/tables" text > "$dir/tables.plain"
+    if [ -s "$dir/tables.dir" ] && cmp -s "$dir/tables.dir" "$dir/tables.embed" &&
+        cmp -s "$dir/tables.dir" "$dir/tables.plain" &&
+        [ "$(tail -n 1 "$dir/tables.dir" | wc -c)" -eq 65 ]
+    then
+        pass tables-text
+    else
+        fail tables-text "the baked tables, or a copy without comments, read otherwise"
+    fi
+else
+    for m in load calendar refuse seven refuse-old fields text; do
+        fail "tables-$m" "harness did not compile"
+    done
+    sed -n '1,6p' "$dir/tables.cc"
+fi
+
+
 echo "== $p pass, $f fail"
 [ "$f" -eq 0 ]
