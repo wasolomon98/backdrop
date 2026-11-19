@@ -1,6 +1,7 @@
 /*
  * hamlet_roll.c -- the world's dice: a pure function, with no state.
- * Provides: hamlet_roll, and the keys that name a scene or a tile.
+ * Provides: hamlet_roll, the keys that name a scene or a tile, and
+ * hamlet_roll_at, the roll at a place.
  * Assumptions: ISO C99 only; uint64_t arithmetic wraps, as the
  * standard says it does. hamlet_roll.h says how a roll is worked out;
  * the sheet holds this file to a model written from that description
@@ -9,6 +10,9 @@
 
 /* Local Headers */
 #include "hamlet_roll.h"
+
+/* Standard Headers */
+#include <stddef.h>
 
 /* The key's fields (hamlet_roll.h). */
 enum {
@@ -59,5 +63,30 @@ uint32_t hamlet_roll(uint32_t seed, int64_t tick, uint32_t who,
     h = mix(h ^ (uint64_t)why);
     /* The top half of the hash is a fraction of 2^32; times n, its
      * whole part is below n. With n of 0 that is 0. */
+    return (uint32_t)(((h >> 32) * (uint64_t)n) >> 32);
+}
+
+/* A word no byte is: it ends a name, so that no name is the start of
+ * another. */
+static const uint64_t NAME_END = 0x100;
+
+uint32_t hamlet_roll_at(uint32_t seed, int64_t tick, int32_t x, int32_t y,
+                        int32_t z, uint32_t why, const char *name,
+                        uint32_t n)
+{
+    uint64_t h = START;
+    const unsigned char *p;
+
+    h = mix(h ^ (uint64_t)seed);
+    h = mix(h ^ (uint64_t)tick);
+    h = mix(h ^ (uint64_t)(int64_t)x);
+    h = mix(h ^ (uint64_t)(int64_t)y);
+    h = mix(h ^ (uint64_t)(int64_t)z);
+    h = mix(h ^ (uint64_t)why);
+    if (name != NULL) {
+        for (p = (const unsigned char *)name; *p != 0; p++)
+            h = mix(h ^ (uint64_t)*p);
+        h = mix(h ^ NAME_END);
+    }
     return (uint32_t)(((h >> 32) * (uint64_t)n) >> 32);
 }

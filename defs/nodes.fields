@@ -1,0 +1,19 @@
+stream: nodes
+version: 1
+about: one record per kind of node: a source of pieces on the land (WORLD-18)
+source: defs
+rotate: none
+interval: -
+key: node
+# field        type                                                                 unit   null  description
+node           id                                                                   -      no    the node's name, on the record's first line
+material       ref(materials)                                                       -      no    what it holds
+amount         int(1..1000000000)                                                   ml     no    how much, full grown; a whole number of its pieces
+piece          ref(forms)                                                           -      yes   the form it yields; - for a node that is not worked
+work           int(1..1000000)                                                      s      yes   seconds of plain labour for each piece; - with piece
+form           ref(forms)                                                           -      no    the thing or fixture it is (THING-20)
+grow           int(1..1000000)                                                      d      yes   days from coming up to its full amount (WORLD-19); - for what never comes up
+ground         list(ref(materials))                                                 -      no    the materials it comes up on (WORLD-32)
+wild           parts(spacing:int(0..16) share:int(0..1000) wait:int(1..1000000))     -      no    its sites: spacing in tiles, how many in a thousand are kept, and the days an open one waits (wait may be -)
+bears          int(1..1000000)                                                      d      yes   days until what was taken is back (WORLD-31); - for a node that is spent when empty
+glyph          parts(char char)                                                     -      no    how the plate's map prints it: full grown, and come up with nothing yet

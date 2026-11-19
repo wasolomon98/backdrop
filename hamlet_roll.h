@@ -3,8 +3,9 @@
  *
  * Provides: hamlet_roll, a whole number from 0 to n - 1 that depends
  * on its five arguments and on nothing else, the same on every
- * machine and in every build; the reasons a draw is made (why); and
- * the keys that name a scene or a tile (who). Nothing is kept between
+ * machine and in every build; the reasons a draw is made (why); the
+ * keys that name a scene or a tile (who); and hamlet_roll_at, the
+ * same roll for a place in a world of tiles. Nothing is kept between
  * calls: one draw cannot move another, there is nothing to save, and
  * any draw can be worked out again from its name. ISO C99 only, no
  * allocation, no way to fail. hamlet_world.c needs this file wherever
@@ -28,6 +29,18 @@ enum {
     HAMLET_WHY_SPAWN_GATE = 4,      /* a scene: does it spawn this tick? */
     HAMLET_WHY_SPAWN_PICK = 5,      /* a scene: on which free tile */
     HAMLET_WHY_SPAWN_FACTION = 6,   /* a scene: of which faction */
+    /* The plate's draws, each through hamlet_roll_at, below. */
+    HAMLET_WHY_LAND = 7,            /* a point of the land's lattice: its
+                                     * height (tick 0) */
+    HAMLET_WHY_SITE = 8,            /* a column: its draw as a site of a
+                                     * kind of node (tick 0; the kind's
+                                     * name) */
+    HAMLET_WHY_SITE_KEPT = 9,       /* a column: is that site kept?
+                                     * (tick 0; the kind's name) */
+    HAMLET_WHY_SPROUT = 10,         /* a site: the days it waits before
+                                     * a node comes up (the first tick
+                                     * of the day it fell open; the
+                                     * kind's name) */
     HAMLET_WHY_TEST = 255           /* for tests; no rule draws with it */
 };
 
@@ -95,5 +108,32 @@ uint32_t hamlet_roll_tile_key(int sx, int sy, int index);
  * which is the point. */
 uint32_t hamlet_roll(uint32_t seed, int64_t tick, uint32_t who,
                      uint32_t why, uint32_t n);
+
+/* The roll at a place */
+/* The same roll, for a draw that belongs to a place in a world of
+ * tiles, where the 32 bits of who cannot name the place. A whole
+ * number from 0 to n - 1; 0 if n is 0. The draw's name is (seed,
+ * tick, x, y, z, why) and, when name is not NULL, the bytes of that
+ * string too. name is the name of a record of the tables: a draw
+ * made for one kind of thing is then not another kind's draw at the
+ * same place, and it does not move when the table gains a row, as it
+ * would if the kind were named by its place in the table.
+ *
+ * How it is worked out, with hamlet_roll's start and its mix:
+ *     h = 0x9e3779b97f4a7c15
+ *     for each of seed, tick, x, y, z, why, in that order:
+ *         h = mix(h ^ word)
+ *     if name is not NULL: for each byte of it, in order,
+ *         h = mix(h ^ byte); and then h = mix(h ^ 0x100), a word no
+ *         byte is, which ends the name
+ *     the roll is ((h >> 32) * n) >> 32
+ * seed and why go in with zeros above their 32 bits; tick, x, y and
+ * z as their two's complement bits in 64; a byte as 0 to 255. An
+ * empty name is not no name: it is ended like any other. hamlet_roll
+ * is not a case of this one, since its who is one word where this
+ * has three. n scales the draw as it does there. */
+uint32_t hamlet_roll_at(uint32_t seed, int64_t tick, int32_t x, int32_t y,
+                        int32_t z, uint32_t why, const char *name,
+                        uint32_t n);
 
 #endif

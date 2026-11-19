@@ -1,0 +1,24 @@
+# verbs.txt -- what an act costs in time (working names)
+# Sorted by verb name. Request E1-01; MAKE-1 to MAKE-5, TIME-5, TIME-6.
+# key order: verb, stroke, work, time.
+#   stroke  seconds between the moments at which work is banked and
+#           anything is decided (MAKE-4). A whole number of ticks.
+#   work    seconds of plain labour the act takes (MAKE-2). A verb
+#           whose work is named by what it works, as take's is by the
+#           node, writes none.
+#   time    seconds an act lasts that changes nothing (MAKE-1).
+# A verb writes stroke, and work if it has its own; or time alone.
+
+verb        lift
+stroke      1
+work        1
+
+verb        put
+stroke      1
+work        1
+
+verb        take
+stroke      1
+
+verb        wait
+time        4

@@ -1,0 +1,13 @@
+stream: editions
+version: 1
+about: one record per edition: what the first plate is and who founds it. The figures of GAME-50's measures join it later (Shamash's pass, section 2.2)
+source: defs
+rotate: none
+interval: -
+key: edition
+# field        type                                                     unit   null  description
+edition        id                                                       -      no    the edition's name, on the record's first line
+box            parts(east:int(1..1024) north:int(1..1024) up:int(2..64))  chunk  no    the size of the first plate (WORLD-15); up is even, so that half lies below z = 0
+kind           ref(kinds)                                               -      no    the kind of the founding party (GAME-39, GAME-41)
+founders       int(1..64)                                               -      no    how many found the settlement (GAME-41)
+stockpile      parts(north:int(1..2) east:int(1..64))                   tile   no    the strip the party stores in; no more than two tiles north, so that each has a neighbour outside it

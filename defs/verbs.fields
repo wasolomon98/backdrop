@@ -1,0 +1,12 @@
+stream: verbs
+version: 1
+about: one record per verb of the plate: what an act of it costs in time. The verbs are a closed set that the code knows by name, as it knows the actions
+source: defs
+rotate: none
+interval: -
+key: verb
+# field        type              unit   null  description
+verb           id                -      no    the verb's name, on the record's first line: lift, put, take or wait
+stroke         int(1..3600)      s      yes   seconds between strokes (MAKE-4); a whole number of ticks; written by a verb of work
+work           int(1..1000000)   s      yes   seconds of plain labour for the act (MAKE-2); absent where what is worked names it
+time           int(1..86400)     s      yes   how long an act lasts that changes nothing (MAKE-1); written alone

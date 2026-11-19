@@ -2,9 +2,13 @@
 # Names are Ruled-provisional. Block records, one key value
 # per line. tabula_rasa is first and lists every field.
 # Children list kind, parent, and overrides only.
-# key order: kind, parent, body, organ, size, material, attr,
-# flags, need, temper, sense, life, grow, faction, attitude,
-# actions, skills, skill_w, feats, glyph.
+# key order: kind, parent, body, organ, size, speed, step, room,
+# carry, material, attr, flags, need, temper, sense, life, grow,
+# faction, attitude, actions, skills, skill_w, feats, glyph.
+# speed (mm a second), step (mm), room (parts of a tile's 64) and
+# carry (grams borne freely) are the plate's: how fast a body moves
+# (TIME-9), the bank it steps without climbing (WORLD-8), the room
+# it needs to stand in a tile (WORLD-7) and its load (THING-9).
 # organ lines are sense parts with a parent (Q-LX-7).
 # See lexicon.proposal.md sections II and III.C. E-tags in
 # comments are lore extensions (proposal section IX).
@@ -21,6 +25,10 @@ organ       ear   parent head
 organ       ear   parent head
 organ       nose  parent head
 size        3
+speed       1400
+step        1000
+room        24
+carry       50000
 material    flesh
 attr        str 10  agi 10  tou 10  int 10  wis 10  spi 10  ego 10
 flags       -
@@ -46,7 +54,7 @@ kind        folk
 parent      tabula_rasa
 flags       living sapient
 temper      social 1  curious 1
-actions     move wait look eat sleep fight flee talk
+actions     move wait look eat sleep fight flee talk take lift put
 glyph       @
 
 # E3: half-grown Spill leftover; parts, spread, and max are flagged.

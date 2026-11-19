@@ -20,6 +20,8 @@ typedef struct {
 typedef struct {
     char name[HAMLET_DEFS_NAME];
     int plant;
+    int density;                /* kg for a cubic metre; 0: not written */
+    char glyph;                 /* the plate's map; 0: not written */
 } material_rec;
 
 typedef struct {
@@ -55,11 +57,14 @@ typedef struct {
     int has_body, has_organs, has_skills, has_skill_w;
     int has_size, has_material, has_sense, has_life, has_grow;
     int has_faction, has_attitude;
+    int has_speed, has_step, has_room, has_carry;   /* the plate's */
+    int speed, step, room, carry;
     int resolved;
     int resolving;
 } kind_raw;
 
 static int g_loaded;
+static char g_dir[512];         /* where the tables came from; "": baked in */
 static int g_nkind, g_nmat, g_nfeat, g_ncall, g_ncat, g_ntile, g_nflag;
 static kind_raw g_raw[HAMLET_DEFS_MAX];
 static hamlet_kind g_kind[HAMLET_DEFS_MAX];
@@ -253,6 +258,12 @@ unsigned hamlet_action_bit(const char *name)
         return HAMLET_ACT_HIDE;
     if (strcmp(name, "talk") == 0)
         return HAMLET_ACT_TALK;
+    if (strcmp(name, "take") == 0)
+        return HAMLET_ACT_TAKE;
+    if (strcmp(name, "lift") == 0)
+        return HAMLET_ACT_LIFT;
+    if (strcmp(name, "put") == 0)
+        return HAMLET_ACT_PUT;
     return 0;
 }
 
@@ -590,6 +601,29 @@ static int parse_kinds(FILE *fp)
                 return -1;
             }
             cur.has_size = 1;
+        } else if (strcmp(key, "speed") == 0 || strcmp(key, "step") == 0 ||
+                   strcmp(key, "room") == 0 || strcmp(key, "carry") == 0) {
+            /* The plate's (request E1-01): mm a second, mm, parts of
+             * a tile's 64, grams. */
+            long v, max = key[0] == 'r' ? 64 :
+                          key[0] == 'c' ? 1000000000L : 100000;
+            if (parse_int(val, key[0] == 'r' ? 1 : 0, max, &v) != 0) {
+                fprintf(stderr, "hamlet: bad %s for '%s'\n", key, cur.name);
+                return -1;
+            }
+            if (strcmp(key, "speed") == 0) {
+                cur.speed = (int)v;
+                cur.has_speed = 1;
+            } else if (strcmp(key, "step") == 0) {
+                cur.step = (int)v;
+                cur.has_step = 1;
+            } else if (strcmp(key, "room") == 0) {
+                cur.room = (int)v;
+                cur.has_room = 1;
+            } else {
+                cur.carry = (int)v;
+                cur.has_carry = 1;
+            }
         } else if (strcmp(key, "material") == 0) {
             cur.has_material = 1;
         } else if (strcmp(key, "sense") == 0) {
@@ -662,6 +696,10 @@ static int resolve_kind(int id)
             if (r->temper_mask & (1u << i))
                 k->temper[i] = r->temper[i];
         }
+        k->speed = r->has_speed ? r->speed : -1;
+        k->step = r->has_step ? r->step : -1;
+        k->room = r->has_room ? r->room : -1;
+        k->carry = r->has_carry ? r->carry : -1;
         r->resolved = 1;
         return 0;
     }
@@ -703,6 +741,14 @@ static int resolve_kind(int id)
         k->glyph = r->glyph;
     if (r->has_actions)
         k->actions = r->actions;
+    if (r->has_speed)
+        k->speed = r->speed;
+    if (r->has_step)
+        k->step = r->step;
+    if (r->has_room)
+        k->room = r->room;
+    if (r->has_carry)
+        k->carry = r->carry;
     r->resolved = 1;
     return 0;
 }
@@ -1042,6 +1088,21 @@ static int parse_materials(FILE *fp)
                 return -1;
             }
             cur.plant = (int)v;
+        } else if (strcmp(key, "density") == 0) {
+            long v;
+            /* The plate's (request E1-01): kg for a cubic metre. */
+            if (parse_int(val, 1, 100000, &v) != 0) {
+                fprintf(stderr, "hamlet: bad density for '%s'\n", cur.name);
+                return -1;
+            }
+            cur.density = (int)v;
+        } else if (strcmp(key, "glyph") == 0) {
+            if (val[0] == '\0' || val[1] != '\0' ||
+                val[0] < 0x21 || val[0] > 0x7e) {
+                fprintf(stderr, "hamlet: bad glyph for '%s'\n", cur.name);
+                return -1;
+            }
+            cur.glyph = val[0];
         } else if (strcmp(key, "hardness") == 0 ||
                    strcmp(key, "weight") == 0 ||
                    strcmp(key, "edge") == 0 ||
@@ -1255,8 +1316,18 @@ int hamlet_defs_load(const char *dir)
     }
     if (load_dir(dir) != 0)
         return -1;
+    if (strlen(dir) >= sizeof g_dir) {
+        fprintf(stderr, "hamlet: defs path too long\n");
+        return -1;
+    }
+    memcpy(g_dir, dir, strlen(dir) + 1);
     g_loaded = 1;
     return 0;
+}
+
+const char *hamlet_defs_dir(void)
+{
+    return g_loaded && g_dir[0] != '\0' ? g_dir : NULL;
 }
 
 int hamlet_defs_kind_id(const char *name)
@@ -1280,6 +1351,26 @@ const hamlet_kind *hamlet_defs_kind(int id)
 int hamlet_defs_material_id(const char *name)
 {
     return find_mat(name);
+}
+
+int hamlet_defs_material_count(void)
+{
+    return g_nmat;
+}
+
+const char *hamlet_defs_material_name(int id)
+{
+    return id >= 0 && id < g_nmat ? g_mat[id].name : NULL;
+}
+
+int hamlet_defs_material_density(int id)
+{
+    return id >= 0 && id < g_nmat ? g_mat[id].density : -1;
+}
+
+char hamlet_defs_material_glyph(int id)
+{
+    return id >= 0 && id < g_nmat ? g_mat[id].glyph : 0;
 }
 
 int hamlet_defs_material_plant(int id)

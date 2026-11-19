@@ -1,0 +1,22 @@
+# materials.sources.txt -- where each measured value came from (MAT-5)
+# One line for a material and a field: material, field, value, source.
+# Scribe's to keep. A value marked "memory" was written by Mythos on
+# 2026-11-19 from memory of reference figures, to the nearest round
+# number, and waits for a citation. Nothing reads this file.
+
+air       density  1     memory: dry air near 1.2 kg/m3 at sea level, to a whole number
+bone      density  1900  memory: compact bone
+clay      density  1750  memory: packed clay
+cloth     density  400   memory: woven cloth in bulk
+dirt      density  1500  memory: soil in place
+fiber     density  300   memory: plant fibre in bulk
+flesh     density  1050  memory: muscle
+fruit     density  600   memory: small fruit in bulk
+gel       density  1100  memory: a thick fluid, a little over water
+glass     density  2500  memory: soda-lime glass
+hide      density  900   memory: leather
+metal     density  7850  memory: iron and mild steel
+sand      density  1600  memory: dry sand in bulk
+stone     density  2700  memory: granite
+water     density  1000  memory: fresh water
+wood      density  700   memory: seasoned oak

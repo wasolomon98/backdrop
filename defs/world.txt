@@ -1,0 +1,33 @@
+# world.txt -- the plate's grid and its first land (working names)
+# One record for each subject; the record word is world. Sorted by
+# record name. Request E1-01; the World chapter of the Core Rulebook.
+# key order: world, then the record's own fields.
+#   chunk  edge: tiles along a chunk (WORLD-11). It must be athanor's
+#          chunk in tiles: 32 cells of a quarter metre are 8.
+#   kinds  one line for each of athanor's kinds of cell, by its name
+#          there: the material it is (WORLD-17).
+#   land   the first land, in tiles (WORLD-16). reach: how far apart
+#          the points are at which a height is drawn. relief: the most
+#          the ground stands above its lowest. sea: the level water
+#          fills to. soil: how deep the soil lies over stone.
+#   tile   edge: millimetres along a tile (WORLD-1). It must be four
+#          of athanor's cells.
+
+world       chunk
+edge        8
+
+world       kinds
+air         air
+dirt        dirt
+sand        sand
+stone       stone
+water       water
+
+world       land
+reach       16
+relief      8
+sea         2
+soil        2
+
+world       tile
+edge        1000

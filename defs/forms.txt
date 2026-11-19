@@ -1,0 +1,41 @@
+# forms.txt -- what a thing is: its form (working names)
+# Sorted by form name. Request E1-01; THING-1, THING-4, THING-7,
+# THING-8, THING-20.
+# key order: form, matter, size, hands, fixed, glyph.
+#   matter  a component, the material it is made of and its volume in
+#           millilitres (THING-4). The form of a node writes none: a
+#           node's matter is its amount.
+#   size    the box the thing fits in, in millimetres
+#   hands   how many hands hold it; 0 for what is not held (THING-8)
+#   fixed   1 for a fixture, which stands where it is (THING-20)
+#   glyph   one ASCII character for the plate's map, on a form that
+#           can lie in the world as a piece
+
+form        boulder
+size        x 1000  y 1000  z 750
+hands       2
+fixed       0
+
+form        bunch
+matter      body fruit 500
+size        x 100  y 100  z 100
+hands       1
+fixed       0
+glyph       *
+
+form        bush
+size        x 1000  y 1000  z 1000
+hands       0
+fixed       1
+
+form        log
+matter      body wood 62500
+size        x 250  y 250  z 1000
+hands       2
+fixed       0
+glyph       =
+
+form        tree
+size        x 1000  y 1000  z 6000
+hands       0
+fixed       1

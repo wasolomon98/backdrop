@@ -1,0 +1,58 @@
+# nodes.txt -- sources of pieces on the land (working names)
+# Sorted by node name. Request E1-01; WORLD-18, WORLD-19, WORLD-31,
+# WORLD-32, MAKE-10.
+# key order: node, material, amount, piece, work, form, grow, ground,
+# wild, bears, glyph.
+#   material  what it holds
+#   amount    how much, full grown, in millilitres: a whole number of
+#             its pieces
+#   piece     the form it yields, or - for a node that is not worked
+#   work      seconds of plain labour for each piece, or -
+#   form      the thing or fixture it is (THING-20)
+#   grow      days from coming up to its full amount, or - for what
+#             never comes up
+#   ground    the materials it comes up on
+#   wild      spacing: no two of its sites are nearer than this, in
+#             tiles. share: how many in a thousand of the places the
+#             spacing allows are sites. wait: the days an open site
+#             waits, or - for what never comes back
+#   bears     days after it is first taken from until what was taken
+#             is back, or - for a node that is spent when it is empty
+#   glyph     two ASCII characters for the plate's map: full grown,
+#             and come up with nothing yet
+
+node        boulder
+material    stone
+amount      750000
+piece       -
+work        -
+form        boulder
+grow        -
+ground      dirt sand
+wild        spacing 5  share 250  wait -
+bears       -
+glyph       0 0
+
+node        bush
+material    fruit
+amount      4000
+piece       bunch
+work        5
+form        bush
+grow        720
+ground      dirt
+wild        spacing 1  share 100  wait 60
+bears       30
+glyph       & ,
+
+node        tree
+material    wood
+amount      500000
+piece       log
+work        60
+form        tree
+grow        3600
+ground      dirt
+wild        spacing 2  share 600  wait 90
+bears       -
+glyph       T t

@@ -1,0 +1,16 @@
+# editions.txt -- one record for each edition of the game (GAME-47)
+# Request E1-01 writes only what a rule reads today; the figures of
+# GAME-50's measures are not here yet.
+# key order: edition, box, kind, founders, stockpile.
+#   box        the size of the first plate, in chunks: east, north and
+#              up (WORLD-15)
+#   kind       the kind of the founding party (GAME-39, GAME-41)
+#   founders   how many they are. Solomon, 2026-11-19: seven
+#   stockpile  the strip of tiles the party stores in: tiles north and
+#              tiles east (a default until the Settlement chapter)
+
+edition     e1
+box         east 16  north 16  up 4
+kind        folk
+founders    7
+stockpile   north 2  east 8

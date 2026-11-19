@@ -1,0 +1,13 @@
+stream: time
+version: 1
+about: the plate's clock and calendar; one record for each subject, so a field is written record.field
+source: defs
+rotate: none
+interval: -
+key: time
+# field        type              unit   null  description
+time           id                -      no    the record's name, on its first line: day, month, tick or year
+day.seconds    int(1..86400)     s      no    a day of the calendar, in seconds of bodies' time (TIME-11); a whole number of ticks
+month.days     int(1..1000)      d      no    the days in a month (TIME-23)
+tick.ms        int(1..60000)     ms     no    a tick, in milliseconds of bodies' time (TIME-1)
+year.months    int(1..1000)      -      no    the months in a year (TIME-23)

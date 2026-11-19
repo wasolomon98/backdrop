@@ -1,0 +1,23 @@
+# time.txt -- the plate's clock and calendar (working names)
+# One record for each subject; the record word is time. Sorted by
+# record name. Request E1-01; the Time chapter of the Core Rulebook.
+# key order: time, then the record's own fields.
+#   day    seconds: how long a day of the calendar lasts, in seconds
+#          of bodies' time (TIME-11). 1440 is a minute of the calendar
+#          for each second of bodies.
+#   month  days: the days in a month (TIME-23).
+#   tick   ms: the length of a tick, in milliseconds of bodies' time
+#          (TIME-1).
+#   year   months: the months in a year (TIME-23).
+
+time        day
+seconds     1440
+
+time        month
+days        30
+
+time        tick
+ms          250
+
+time        year
+months      12

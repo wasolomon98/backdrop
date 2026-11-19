@@ -50,7 +50,12 @@ enum {
     HAMLET_ACT_FIGHT = 1u << 5,
     HAMLET_ACT_FLEE  = 1u << 6,
     HAMLET_ACT_HIDE  = 1u << 7,
-    HAMLET_ACT_TALK  = 1u << 8
+    HAMLET_ACT_TALK  = 1u << 8,
+    /* The plate's verbs of work (request E1-01). The old world reads
+     * none of them. */
+    HAMLET_ACT_TAKE  = 1u << 9,
+    HAMLET_ACT_LIFT  = 1u << 10,
+    HAMLET_ACT_PUT   = 1u << 11
 };
 
 enum {
@@ -76,6 +81,12 @@ typedef struct {
     hamlet_need_spec need[HAMLET_NNEED];
     unsigned actions;
     int temper[HAMLET_NTEMPER];
+    /* The plate's four (request E1-01), each -1 where no record in
+     * the kind's line of parents writes it. The old world reads none. */
+    int speed;                  /* mm a second (TIME-9) */
+    int step;                   /* mm it steps without climbing (WORLD-8) */
+    int room;                   /* parts of a tile it needs (WORLD-7) */
+    int carry;                  /* grams it bears freely (THING-9) */
 } hamlet_kind;
 
 typedef struct {
@@ -106,6 +117,19 @@ int hamlet_defs_feat_id(const char *name);
 int hamlet_defs_calling_id(const char *name);
 int hamlet_defs_flag_id(const char *name);
 int hamlet_defs_material_plant(int id);          /* 0, 1, or -1 if missing */
+/* The plate's reads (request E1-01). The materials are ids 0 to
+ * count - 1, in the table's order. density is kilograms for a cubic
+ * metre, or 0 where the record writes none; glyph is the map's
+ * character, or 0 likewise. NULL, -1 and 0 for an id outside the
+ * table. */
+int hamlet_defs_material_count(void);
+const char *hamlet_defs_material_name(int id);
+int hamlet_defs_material_density(int id);
+char hamlet_defs_material_glyph(int id);
+/* The folder the tables were read from, or NULL for the ones baked
+ * into the binary (and before any load). The plate's own tables are
+ * read from the same place. */
+const char *hamlet_defs_dir(void);
 unsigned hamlet_trait_bit(const char *name);
 unsigned hamlet_action_bit(const char *name);
 

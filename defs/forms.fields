@@ -1,0 +1,14 @@
+stream: forms
+version: 1
+about: one record per form: what a thing is, apart from what it is made of (THING-1)
+source: defs
+rotate: none
+interval: -
+key: form
+# field        type                                                           unit   null  description
+form           id                                                             -      no    the form's name, on the record's first line
+matter         parts(body:ref(materials) int(1..1000000))                     ml     yes   the material and volume of the thing (THING-4); the form of a node writes none
+size           parts(x:int(1..100000) y:int(1..100000) z:int(1..100000))      mm     no    the box the thing fits in
+hands          int(0..2)                                                      -      no    hands that hold it; 0 for what is not held (THING-8)
+fixed          int(0..1)                                                      -      no    1 for a fixture (THING-20)
+glyph          char                                                           -      yes   how the plate's map prints it; on a form that is some node's piece

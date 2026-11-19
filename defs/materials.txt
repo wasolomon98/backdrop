@@ -1,11 +1,28 @@
 # materials.txt -- part and object matter (working names)
 # key order: material, phase, hardness, weight, edge, flammability,
-# plant, note. Integers are 0..10 and are a stand-in, not SI units
-# from University Physics (N83). phase is solid, fluid, gas, or fire.
+# plant, density, glyph, note. The integers from hardness to
+# flammability are 0..10 and are a stand-in, not SI units from
+# University Physics (N83). phase is solid, fluid, gas, or fire.
 # plant is 0 or 1; forage uses plant 1 (N74).
+# density is kilograms for a cubic metre (MAT-6): the one measured
+# value, read by the plate for the mass of a thing. The values are
+# from memory of reference figures and are marked so in
+# materials.sources.txt until Scribe cites them (MAT-5).
+# glyph is one ASCII character, on the materials that can be the top
+# of a column of ground: how the plate's map prints them.
 # Sorted by material name. E4: lore.md does not name this list;
 # it is a practical starter for plates and the Spill.
 # Gel is matter, not a populated ooze kind.
+
+material        air
+phase           gas
+hardness        0
+weight          0
+edge            0
+flammability    0
+plant           0
+density         1
+note            what a place holds where it holds nothing else (MAT-20)
 
 material        bone
 phase           solid
@@ -14,6 +31,7 @@ weight          3
 edge            2
 flammability    1
 plant           0
+density         1900
 note            hard tissue from a body, able to hold an edge
 
 material        clay
@@ -23,6 +41,7 @@ weight          4
 edge            0
 flammability    0
 plant           0
+density         1750
 note            packed earth, used for paths
 
 material        cloth
@@ -32,7 +51,19 @@ weight          1
 edge            0
 flammability    6
 plant           0
+density         400
 note            woven fabric
+
+material        dirt
+phase           solid
+hardness        2
+weight          4
+edge            0
+flammability    0
+plant           0
+density         1500
+glyph           .
+note            soil, the ground a plate grows on
 
 material        fiber
 phase           solid
@@ -41,6 +72,7 @@ weight          1
 edge            0
 flammability    5
 plant           1
+density         300
 note            plant strands, as in grass or brush
 
 material        flesh
@@ -50,7 +82,18 @@ weight          3
 edge            0
 flammability    3
 plant           0
+density         1050
 note            soft bodily tissue, the default part material
+
+material        fruit
+phase           solid
+hardness        1
+weight          2
+edge            0
+flammability    1
+plant           1
+density         600
+note            what a bush bears, counted in bulk
 
 material        gel
 phase           fluid
@@ -59,6 +102,7 @@ weight          3
 edge            0
 flammability    1
 plant           0
+density         1100
 note            a thick fluid
 
 material        glass
@@ -68,6 +112,7 @@ weight          3
 edge            3
 flammability    0
 plant           0
+density         2500
 note            a hard, clear, brittle solid, as in a vat
 
 material        hide
@@ -77,6 +122,7 @@ weight          3
 edge            0
 flammability    3
 plant           0
+density         900
 note            treated skin
 
 material        metal
@@ -86,7 +132,19 @@ weight          7
 edge            3
 flammability    0
 plant           0
+density         7850
 note            worked hard metal
+
+material        sand
+phase           solid
+hardness        1
+weight          5
+edge            0
+flammability    0
+plant           0
+density         1600
+glyph           :
+note            loose sand, as at the edge of water
 
 material        stone
 phase           solid
@@ -95,6 +153,8 @@ weight          6
 edge            1
 flammability    0
 plant           0
+density         2700
+glyph           #
 note            rock, as in walls and floors
 
 material        water
@@ -104,6 +164,8 @@ weight          3
 edge            0
 flammability    0
 plant           0
+density         1000
+glyph           ~
 note            liquid water
 
 material        wood
@@ -113,4 +175,5 @@ weight          3
 edge            1
 flammability    5
 plant           1
+density         700
 note            plant timber, as in a tree or a door

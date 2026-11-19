@@ -1,0 +1,23 @@
+stream: world
+version: 1
+about: the plate's grid and its first land; one record for each subject, so a field is written record.field
+source: defs
+rotate: none
+interval: -
+key: world
+# Types beyond FORMATS section 2, as Shamash's pass of 2026-11-18 proposes them:
+# int(lo..hi), ref(table), list(T). One more here, parts(name:T ...), for a line
+# of named parts in the house form ("attr str 10 agi 10").
+# field        type              unit   null  description
+world          id                -      no    the record's name, on its first line: chunk, kinds, land or tile
+chunk.edge     int(1..1024)      tile   no    tiles along a chunk (WORLD-11); athanor's chunk in tiles
+kinds.air      ref(materials)    -      no    the material of athanor's kind of that name (WORLD-17)
+kinds.dirt     ref(materials)    -      no    the same
+kinds.sand     ref(materials)    -      no    the same
+kinds.stone    ref(materials)    -      no    the same
+kinds.water    ref(materials)    -      no    the same
+land.reach     int(2..1024)      tile   no    how far apart the points are at which a height is drawn (WORLD-16)
+land.relief    int(0..64)        tile   no    the most the ground stands above its lowest; under two thirds of reach, so that no bank is over a tile
+land.sea       int(0..64)        tile   no    the level water fills to
+land.soil      int(1..64)        tile   no    how deep the soil lies over stone
+tile.edge      int(1..100000)    mm     no    millimetres along a tile (WORLD-1); four of athanor's cells

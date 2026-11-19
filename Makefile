@@ -9,25 +9,40 @@ CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Wpedantic \
 
 # hamlet_dump.c and hamlet_sha256.c are the CLI's own: vigil vendors
 # neither, and only the dump needs libm (vigil's drift formula).
-SRC = hamlet.c hamlet_world.c hamlet_roll.c hamlet_view.c hamlet_defs.c hamlet_dump.c hamlet_sha256.c
-HDR = hamlet_world.h hamlet_roll.h hamlet_view.h hamlet_defs.h hamlet_dump.h hamlet_sha256.h
+# The plate (request E1-01) is a second world beside the old one:
+# hamlet_tables.c and what follows it on the line. Its ground is
+# athanor's box of chunks, vendored unchanged as vendor/athanor/chunk.c
+# (see SOURCE.md there). The sheet reads this line as it is written,
+# so it names every file and uses no other variable.
+SRC = hamlet.c hamlet_world.c hamlet_roll.c hamlet_view.c hamlet_defs.c hamlet_dump.c hamlet_sha256.c hamlet_tables.c vendor/athanor/chunk.c
+HDR = hamlet_world.h hamlet_roll.h hamlet_view.h hamlet_defs.h hamlet_dump.h hamlet_sha256.h hamlet_tables.h vendor/athanor/chunk.h
 LDLIBS = -lm
+# hamlet's own sources hold no assert, and the sheet checks that, so
+# NDEBUG reaches only athanor's chunk.c: its five asserts guard
+# arguments that hamlet's caller checks itself, and library code may
+# not end the process.
+VENDOR_FLAGS = -DNDEBUG
 # The batch runner: one file of its own over the library. Not vendored.
 BATCH_SRC = tools/batch.c hamlet_world.c hamlet_roll.c hamlet_view.c hamlet_defs.c
 EMBED = hamlet_defs_embed.h
+TEMBED = hamlet_tables_embed.h
 DEFS_TXT = defs/categories.txt defs/kinds.txt defs/flags.txt \
            defs/materials.txt defs/tiles.txt defs/feats.txt defs/callings.txt
+PLATE_TXT = defs/world.txt defs/time.txt defs/forms.txt defs/nodes.txt \
+            defs/verbs.txt defs/editions.txt
 
 all: bin/hamlet bin/hamlet-batch
 
 bin:
 	mkdir -p bin
 
-$(EMBED): $(DEFS_TXT) scripts/embed_defs.py
-	python3 scripts/embed_defs.py defs $@
+# One run of the script writes both headers; each names the other's
+# tables as well, so a change to any table makes both again.
+$(EMBED) $(TEMBED): $(DEFS_TXT) $(PLATE_TXT) scripts/embed_defs.py
+	python3 scripts/embed_defs.py defs $(EMBED) $(TEMBED)
 
-bin/hamlet: $(SRC) $(HDR) $(EMBED) | bin
-	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDLIBS)
+bin/hamlet: $(SRC) $(HDR) $(EMBED) $(TEMBED) | bin
+	$(CC) $(CFLAGS) $(VENDOR_FLAGS) -o $@ $(SRC) $(LDLIBS)
 
 bin/hamlet-batch: $(BATCH_SRC) $(HDR) $(EMBED) | bin
 	$(CC) $(CFLAGS) -I. -o $@ $(BATCH_SRC)
@@ -44,9 +59,9 @@ batch: bin/hamlet-batch
 	cat out/batch/summary.txt
 
 # Optional; not part of make test. Memory-handling review under ASan (STYLE T6).
-sanitize: bin $(EMBED)
+sanitize: bin $(EMBED) $(TEMBED)
 	$(CC) -std=c99 -D_POSIX_C_SOURCE=200809L -O1 -g -Wall -Wextra -Wpedantic \
-		-Werror=implicit-function-declaration \
+		-Werror=implicit-function-declaration $(VENDOR_FLAGS) \
 		-fsanitize=address,undefined -fno-omit-frame-pointer \
 		-o bin/hamlet-sanitize $(SRC) $(LDLIBS)
 	$(CC) -std=c99 -D_POSIX_C_SOURCE=200809L -O1 -g -Wall -Wextra -Wpedantic \
@@ -61,6 +76,6 @@ check:
 
 clean:
 	rm -f bin/hamlet bin/hamlet-sanitize bin/hamlet-batch \
-		bin/hamlet-batch-sanitize $(EMBED)
+		bin/hamlet-batch-sanitize $(EMBED) $(TEMBED)
 
 .PHONY: all test batch sanitize check clean
