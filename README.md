@@ -13,6 +13,10 @@ same `--seed` and the same inputs produce byte-identical output. A
 live input source drives a world through the library's input queue
 (see Input frames); `--replay` runs a recorded session of it.
 
+Beside that world there is now a second one, the plate: the first
+request of Edition 1 of the Core Rulebook. It is a form of the command
+of its own and changes nothing above (see The plate).
+
 ## Build and test
 
     make
@@ -31,12 +35,15 @@ scratch files under `out/` (gitignored). `make batch` plays the first
            [--frames-out DIR] [--sheet PATH] [--drift X,Y | --drift vigil]
            [--dim F] [--max-frames N]
     hamlet [--seed N] --cycle-stats
+    hamlet --plate [--seed N] (--ticks N | --days N) [--map W,H]
+           [--events] [--hash] [--edition NAME] [--watch [--speed N]]
     hamlet -h | --help
 
-The command has four forms and they do not mix: a batch run, one
-display frame, a dump of display frames (see Frame dump), and cycle
-statistics. A flag of one form beside a flag of another is refused,
-and nothing is run. `--help` prints these lines and says the same.
+The command has five forms and they do not mix: a batch run, one
+display frame, a dump of display frames (see Frame dump), cycle
+statistics, and the plate (see The plate). A flag of one form beside
+a flag of another is refused, and nothing is run. `--help` prints
+these lines and says the same.
 
 `--seed` defaults to 1. `--ticks N` runs N fixed ticks before reading
 commands, with N at most 10,000,000. `--replay` reads stdin as a
@@ -489,6 +496,10 @@ well. The exit is also 1 if a world stopped; its cycle's outcome is
 The numbers are of factions 0 and 1 and of the village, which is all
 there is to count until the tables name more.
 
+`--mode plate` is the plate's runner, with flags and rows of its own
+(see The plate). It shares `--seeds`, `-j`, `--rows`, `--stuck` and
+`--osc` with the modes above and takes none of their other flags.
+
 ## Frame dump
 
     hamlet --seed 1 --from 0 --to 30 --every 0.25 \
@@ -620,3 +631,137 @@ with 8-point layout and 4-point detail spacing.
   each tick; both deal their current strength at once.
 
 Repo: `/workspace/hamlet`. Local commits only; do not push.
+
+## The plate
+
+    hamlet --plate --seed 1 --days 2 --hash --map 79,31
+    hamlet --plate --seed 1 --ticks 600 --events
+    hamlet --plate --seed 1 --days 3 --watch --speed 40
+    hamlet-batch --mode plate --seeds 1..100 --days 2 -j 4 --ledger
+
+A second world beside the old one: request E1-01, the first turn of
+Edition 1's loop (Core Rulebook, GAME-43). On a plate made from a seed
+a founding party fells trees, picks bushes and carries what it takes
+to a stockpile. Every act takes time on one clock, the books of matter
+balance at every tick, and the same seed gives the same run. The old
+world, the monitor and both old golds are as they were: nothing above
+this section changed but the usage lines. The request and the book
+are in `~/code/hamlet-mythos/out/`; where the two and this text
+disagree, the book governs, then the request.
+
+**The world.** A tile is a cube of a metre: three whole numbers, x
+east, y north, z up. The ground is athanor's box of chunks
+(`vendor/athanor/`, unchanged, at a commit `SOURCE.md` there names): a
+tile is four of its cells on a side, and every tile is 64 cells of one
+kind. Hamlet's own generator fills a chunk a tile at a time from the
+land rule, a height for each column that is a function of the seed and
+the place alone (`hamlet_ground.c`). The first edition's box is 128 by
+128 tiles and 32 deep. A chunk is made when somebody looks at it, and
+a chunk that only a look made is not state.
+
+**The tables.** `defs/world.txt`, `time.txt`, `forms.txt`, `nodes.txt`,
+`verbs.txt` and `editions.txt`, each with a `.fields` schema beside it,
+and new fields of `materials.txt` and `kinds.txt`. They are baked in
+and replaced by `$HAMLET_DEFS` as the old seven are, and are asked for
+only when a plate is made, so an older folder still serves the old
+world. No rule of the plate names a record: a kind, a form or a
+material is known by its fields. `hamlet_tables.h` is the loader, and
+it gives the tables as one text with a sha256 by which a state names
+the tables it was made under.
+
+**The clock.** A tick is 250 ms of bodies' time; a day of the calendar
+is 1,440 s of it, so 5,760 ticks; a year is twelve months of thirty
+days. Tick 0 is midnight on 1-01-01. A tick runs in one order: the
+wheel hands over what is filed under it; every creature that is due
+with nothing in hand chooses, each from the plate as the tick began;
+then creatures act in order of id, one that chose first taking up what
+it chose if it is still there; then, on the first tick of a day, nodes
+sprout, bear and grow in order of address; then the events are
+written. A step of n ticks that begins in tick t ends in tick
+t + n - 1 and its events carry that tick. Work is counted in
+thousandths of a tick of plain labour and is banked at strokes, so an
+act broken off keeps what its last stroke banked and no more.
+
+**Bodies and things.** A creature's place is a point in whole
+millimetres, and the tile that holds the point is the tile it is in. A
+walk is a route of tiles, a step to a side 1,000 mm and a diagonal one
+1,414, covered at the kind's speed; a diagonal step needs both tiles
+it passes between. A tile has 1,000,000 ml of room: what lies there
+takes its volume, a rooted node its form's box, a body its kind's
+room. Nothing enters or is put where the sum would pass that, and a
+body waits at a tile's edge for as long as an idle one waits before
+it gives its job up. Things alike in one tile are one stack. Mass is
+density times volume, and a creature lifts as many of a stack as its
+load allows.
+
+**Jobs.** A free creature hauls before it takes: the nearest stack
+lying outside the stockpile, then the nearest node with a piece left,
+while the stockpile has room nobody has reserved. Taking a job
+reserves its target and, for a haul, the room it will fill; of two
+that choose one target in a tick the lower id has it. A step that
+cannot be done drops the job and frees what it reserved; what is left
+in hand is carried to the stockpile, or put down. With nothing to do a
+creature waits four seconds and looks again. This is the plainest form
+of GAME-44 and stands in for chapters the book has not written.
+
+**Growth.** The seed names the sites of each kind of node; a plate
+begins with a full-grown node on every open site, and a node nobody
+has touched is not in the state. A node that is worked to nothing is
+gone, unless its kind bears, and its site comes up again after a wait
+the seed sets; what came up grows a piece at a time. Growing and
+bearing are the only ways matter enters the plate, and each is an
+event that declares its volume.
+
+**What the command prints.** The dump: `plate`, the seed, the edition,
+the tick and its date, the founding spot and the stockpile, a line for
+each creature (`id kind x y z job act` and what it holds), the things
+by form in the stockpile, lying outside it and in hands, and the nodes
+spent and come up. With `--hash`, a line `hash` and the state's sha256.
+With `--map W,H`, a line `map W H` and the surface about the founding
+spot, north at the top, a glyph to a tile: of a creature, a lying
+thing, a node, an empty stockpile tile (`_`) and the ground, the first
+there is. With `--events`, the table of every event of the run, a
+header and a tab-separated line each: `seq tick time verb who job node
+thing form material count ml owner x y z`. The verbs are `job`,
+`take`, `lift`, `put`, `spent`, `sprout`, `grow`, `bear`, `idle` and
+`drop`. `--watch` draws the map in place as the plate runs, at
+`--speed N` times the pace of bodies; it reads the wall clock and the
+plate does not. The form reads no stdin.
+
+**The state.** `hamlet_plate_write` puts the whole state out as text
+in a fixed order, a record to a line with every table's record by
+name: the tables' sha256, the seed, the tick, the next ids, each
+creature with its job, its act and its route, each thing, each node
+that is not as its seed made it, and the room reserved in the
+stockpile. No chunk is in it. `hamlet_plate_hash` is its sha256.
+Loading it back is a later request.
+
+**The runner.** `hamlet-batch --mode plate [--seeds A..B] [--days N]
+[-j N] [--rows PATH] [--ledger] [--stuck K] [--osc M] [--edition
+NAME]` plays the plate of each seed for N days (seeds 1..100, 2 days)
+and prints a summary; `--rows` writes a line a seed with its final
+state hash, the things stockpiled and elsewhere by form, the nodes
+spent and come up, the events, the jobs dropped, creature-ticks and
+those spent waiting, the route searches, and what athanor held at the
+end. Three counts must be 0, and the exit is 1 if one is not:
+`ledger_breaks`, the ticks after which the matter of the plate,
+counted afresh, was not what the tick's events declared (counted with
+`--ledger`, `-` without); `missed_jobs`, the choices to wait at which
+a plainer search found a job the creature could take; and
+`stuck_with_job`, the creatures a detector caught standing or
+stepping between two tiles while it had a job or one was open. The
+plainer search and the detectors are `tools/plate_check.h`, which the
+sheet's harnesses share.
+
+**The sheet.** `test/path.c` holds reach and routes to a plain search;
+`test/ground.c` the ground in athanor's box; `test/plate.c` the laws
+over whole runs of seeds; `test/plate_board.c` the laws on boards laid
+by hand (`test/board.h`), the request's scenario among them. Three
+golds pin the scenario's events, the map of seed 1 at tick 0 and the
+state of seed 1 at the end of day 2. The head of the plate's block in
+`test.sh` says how far the long runs are thinned, and how much further
+under `make sanitize`.
+
+**Not built.** Eating, sleeping and night; building; arrivals; loading
+a save; anything beyond the box; the plate on the monitor. They are
+the requests after this one.
