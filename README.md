@@ -15,7 +15,9 @@ live input source drives a world through the library's input queue
 
 Beside that world there is now a second one, the plate: the first
 request of Edition 1 of the Core Rulebook. It is a form of the command
-of its own and changes nothing above (see The plate).
+of its own and changes nothing above (see The plate). A tool of its
+own, `hamlet-view`, draws the plate in the round through sigl (see
+The plate in the round).
 
 ## Build and test
 
@@ -23,7 +25,11 @@ of its own and changes nothing above (see The plate).
     make test
 
 The binaries are `bin/hamlet` and `bin/hamlet-batch`, the batch
-runner (see Batch runner). Nothing is installed. The sheet writes
+runner (see Batch runner). `make view` builds a third,
+`bin/hamlet-view`, where sigl is built beside this repository or
+where `SIGL` says (see The plate in the round); `make` and
+`make test` do not need it.
+Nothing is installed. The sheet writes
 scratch files under `out/` (gitignored). `make batch` plays the first
 200 seeds and writes their numbers to `out/batch/`.
 
@@ -765,3 +771,96 @@ under `make sanitize`.
 **Not built.** Eating, sleeping and night; building; arrivals; loading
 a save; anything beyond the box; the plate on the monitor. They are
 the requests after this one.
+
+## The plate in the round
+
+    make -C ../sigl libsigl.a && make view    # or: make view SIGL=DIR
+    bin/hamlet-view --seed 1 --ticks 0 --tile 8 -o ppm:plate.ppm
+    bin/hamlet-view --seed 1 --days 2 --every 96 --speed 400 -o gif:two-days.gif
+    frame -w -c "$XDG_RUNTIME_DIR/sigl/hamlet" &
+    bin/hamlet-view --seed 1 --days 3 -o "shm:$XDG_RUNTIME_DIR/sigl/hamlet"
+
+Request E1-01a. The plate is a grid of cubes a metre on a side, and
+`hamlet-view` draws it as one: every column of ground with its top
+and the two sides that show, in the materials it is made of down its
+side; water at the sea's level; and on the ground what stands and
+lies there, each a box or a drum of its own height. The picture is
+painted by sigl (`~/code/sigl`, a sibling house library, not
+vendored), and goes wherever sigl can reach. hamlet itself draws
+nothing and links nothing of sigl's: this is a tool beside it, and
+vigil links none of it.
+
+**The view** is athanor's observer with a pose in three dimensions
+(its `DESIGN-SCENE.md`, IV): orthographic, heading north-east and
+looking down by thirty degrees, taken to whole pixels. A tile is
+`--tile` pixels across on the canvas (8 to 128 in eights; 16) and
+half that from front to back; a metre of height is five eighths of
+it. `--at X,Y` puts a tile at the middle; the founding spot is there
+otherwise. Nearer things cover farther ones because they are painted
+later: columns from the north-east corner to the south-west one, each
+from its ground up, and a body with the nearest tile it stands in.
+
+**The drawing** (`tools/plate_draw.c`) is triangles on sigl's own
+grid: every corner is worked in whole numbers from millimetres and
+handed to `sigl_tri_fx` already snapped, so faces that share an edge
+meet with no gap and no overlap (sigl's `docs/DESIGN-TRI.md`), no
+fraction is kept and libm is not asked. Fills are flat: a face is its
+mark's colour in one of three lights, by whether it faces up, west or
+south. So every pixel is one of a few dozen exact colours, which is
+what sigl's gif target asks of a frame. It reads the plate through
+its public header and changes nothing; it looks into no chunk.
+
+**The marks** (`defs/marks.txt`, with its `.fields`) are how each
+sort of thing is drawn, as data: the ground by its material, a tile
+of the stockpile, a node full and bare, a stack lying and in hand,
+and a creature, each with a shape (scry's two kinds: `rect`, a box;
+`disc`, a drum), a box in millimetres, a depth for a view from above
+and a fill. A mark with a `least` grows with what it holds, by
+volume: a stack by its share of a tile's room, a node by its share of
+its full amount. No rule of the drawing names a record. The marks are
+read only by what draws (`hamlet_marks_load`), so a folder without
+them still makes a plate, and they are no part of the tables' text:
+no state depends on how it is drawn. The look is the Screen chapter's
+to settle; these are first values.
+
+**Where the frames go**, with `-o` as sigl names a surface or a
+target (`include/sigl.h`):
+
+- `ppm:-`: every frame on stdout as P6 pictures back to back: one as
+  the plate is made and one after every `--every` ticks (4). The
+  default; refused if stdout is a terminal.
+- `ppm:PATH`: the last frame, in a file.
+- `shm:` or `shm:PATH`: sigl's shared canvas, which spellbook's
+  `frame` presents on the Wayland display (and backdrop's extension
+  under GNOME's windows). The picture is drawn at the canvas's own
+  size, a frame at a time, at `--speed` times the pace of bodies (40;
+  1 to 1000). It is written as backdrop writes it: drawn off to the
+  side and copied in at once, and if `frame` puts a new canvas in the
+  old one's place (a new size) the next frame follows it, so the two
+  may start in either order. Ctrl-C finishes the frame in hand. This
+  reads the wall clock for its pace; the plate does not.
+- `gif:PATH`: every frame as a looping GIF at that pace, through
+  sigl's gif target.
+
+`-s WxH` is the picture where the surface has no size of its own
+(1280x720). The flags are refused by name; the form reads no stdin.
+
+**The sheet.** `test/view.c` holds the drawing to figures worked by
+hand and to boards laid by hand, pixel by pixel: where a point lands,
+how a mark grows, each face's colour and light, what covers what, a
+heap, a thing in hand, a body at a tile's edge. Drawing changes no
+state hash and makes no chunk, a plate drawn twice is the same
+pixels, and every pixel of a run is a palette colour. A canvas put
+in the old one's place while the command runs gets its frames. Two
+golds pin the whole plate of seed 1 and its founding spot after a
+day. These
+checks need sigl: where it is not built, at `../sigl` or where
+`$SIGL` says, the sheet says `SKIP view-*` and counts none of them
+(245 pass with them left out, 256 with them).
+
+**Not built.** A timeline of scry records: the plate written out as
+`DEF`, `PLACE` and `MOVE` for scry to compose. A first cut wrote the
+plate flat, from above, and was set aside for that; the records that
+fit this picture are boxes with their own heights, or a `TILE` once
+scry freezes one. Text on the picture (sigl has no text call). The
+sun and its shadows. The observer as a seat with a camera to move.
