@@ -1,0 +1,80 @@
+/*
+ * tools/plate_draw.h -- the plate drawn in the round, through sigl
+ * (request E1-01a). A tool's, not the library's: nothing vigil links
+ * and nothing the plate needs.
+ *
+ * Provides: one picture of a plate on a sigl canvas. The plate is a
+ * grid of cubes a metre on a side (WORLD-3), and it is drawn as one:
+ * every column of ground with its top and the sides that show, in
+ * the materials it is made of down its side; water at the sea's
+ * level; and on the ground what stands and lies there, each as its
+ * mark says (hamlet_tables.h): a box or a drum of its own height,
+ * as large as what it holds makes it.
+ *
+ * The view is athanor's observer with a pose in three dimensions
+ * (its DESIGN-SCENE.md, IV): orthographic, heading north-east and
+ * looking down by thirty degrees, taken to whole pixels. A tile is
+ * `tile` pixels across on the canvas and half that from front to
+ * back, and a metre of height is five eighths of it. Nearer things
+ * cover farther ones because they are painted later: columns from
+ * the north-east to the south-west, each from the ground up.
+ *
+ * Every vertex is worked in whole numbers and handed to sigl already
+ * on its grid (sigl_tri_fx), so faces that share an edge meet with
+ * no gap and no overlap, and the same plate gives the same pixels on
+ * any machine. Fills are flat and exact: every pixel is one of the
+ * colours plate_draw_palette names, which is what sigl's gif target
+ * asks for.
+ *
+ * Reads the plate and changes nothing; looks into no chunk
+ * (GAME-50i). Needs sigl (../sigl, a sibling house library).
+ */
+#ifndef PLATE_DRAW_H
+#define PLATE_DRAW_H
+
+/* Local Headers */
+#include "hamlet_plate.h"
+#include "sigl.h"
+
+enum {
+    PLATE_DRAW_FULL = 50,           /* the scale of a mark at its size */
+    PLATE_DRAW_TILE_MIN = 8,        /* pixels across a tile: a multiple */
+    PLATE_DRAW_TILE_MAX = 128       /* of 8 between these */
+};
+
+/* Where the observer looks: the point of the plate, in millimetres,
+ * that lands on the middle of the canvas, and how large a tile is. */
+typedef struct {
+    int tile;                       /* pixels across a tile */
+    int x, y, z;                    /* mm: east, north, up */
+} plate_view;
+
+/* Loads the marks (and the tables under them). 0, or -1 with the
+ * fault named on stderr. */
+int plate_draw_load(void);
+/* The view about a tile at its ground's height. A tile outside the
+ * plate is taken at height 0. */
+void plate_view_at(const hamlet_plate *p, int tile, int x, int y,
+                   plate_view *v);
+/* The view about the founding spot, or about the middle of a plate
+ * that has none. */
+void plate_view_home(const hamlet_plate *p, int tile, plate_view *v);
+/* Where a point of the plate lands on a canvas w by h, in sigl's
+ * fixed point (pixels times SIGL_SUBPX). */
+sigl_ptfx plate_view_fx(const plate_view *v, int w, int h, long long x,
+                        long long y, long long z);
+/* The scale a mark is drawn at when it holds num of den: the whole
+ * part of FULL times the cube root of the share, so that what is
+ * drawn has that share of the mark's volume; no less than the mark's
+ * least, and no more than FULL. FULL for a mark with no least. */
+int plate_draw_scale(const hamlet_mark *m, long long num, long long den);
+/* Draws the plate on the whole of a canvas. 0; or -1 for a view
+ * whose tile is out of range or marks that are not loaded (EINVAL),
+ * or out of memory (ENOMEM), with nothing promised of the canvas. */
+int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f);
+/* Every colour a picture can hold: the paper, and each mark's fill
+ * in the three lights a face is drawn in. 0, or -1 if there are more
+ * than a palette holds. */
+int plate_draw_palette(sigl_palette *pal);
+
+#endif

@@ -54,6 +54,10 @@ static int g_nnode;
 static hamlet_verb g_verb[HAMLET_NDO];
 static hamlet_edition g_edition[HAMLET_TAB_MAX];
 static int g_nedition;
+/* The marks, loaded apart (hamlet_marks_load). */
+static int g_marks;
+static hamlet_mark g_mark[HAMLET_TAB_MAX];
+static int g_nmark;
 
 static const char *const DO_NAME[HAMLET_NDO] = { "take", "lift", "put", "wait" };
 
@@ -81,6 +85,9 @@ static const char *const KEYS_VERB[] = {
 };
 static const char *const KEYS_EDITION[] = {
     "edition", "box", "kind", "founders", "stockpile", NULL
+};
+static const char *const KEYS_MARK[] = {
+    "mark", "of", "shape", "size", "least", "depth", "fill", NULL
 };
 
 /* ---------------------------------------------------------------- */
@@ -200,6 +207,8 @@ static const char *embedded(const char *file)
         return hamlet_embed_verbs;
     if (strcmp(file, "editions.txt") == 0)
         return hamlet_embed_editions;
+    if (strcmp(file, "marks.txt") == 0)
+        return hamlet_embed_marks;
     return NULL;
 }
 
@@ -1086,6 +1095,263 @@ static int check_glyphs(void)
     return 0;
 }
 
+/* ---------------------------------------------------------------- */
+/* The marks                                                         */
+
+static const hamlet_mark *mark_of(int of, int ref)
+{
+    int i;
+
+    for (i = 0; i < g_nmark; i++) {
+        if (g_mark[i].of == of &&
+            (of == HAMLET_MARK_STOCK || g_mark[i].ref == ref))
+            return &g_mark[i];
+    }
+    return NULL;
+}
+
+/* A mark's subject: what it draws, and of which record. */
+static int mark_subject(const record *r, hamlet_mark *m)
+{
+    const char *v = get(r, "of"), *table = NULL;
+    char what[TOK_CAP], name[TOK_CAP], state[TOK_CAP];
+    int n;
+
+    if (v == NULL)
+        return lacks("mark", r, "of");
+    n = token_count(v);
+    what[0] = name[0] = state[0] = '\0';
+    if (n < 1 || n > 3 || token(v, 0, what, sizeof what) != 0 ||
+        (n > 1 && token(v, 1, name, sizeof name) != 0) ||
+        (n > 2 && token(v, 2, state, sizeof state) != 0))
+        return bad("mark", r, "of");
+    m->ref = -1;
+    if (strcmp(what, "stock") == 0 && n == 1) {
+        m->of = HAMLET_MARK_STOCK;
+        return 0;
+    }
+    if (strcmp(what, "ground") == 0 && n == 2) {
+        m->of = HAMLET_MARK_GROUND;
+        m->ref = hamlet_defs_material_id(name);
+        table = "material";
+    } else if (strcmp(what, "node") == 0 && n == 3 &&
+               (strcmp(state, "full") == 0 || strcmp(state, "bare") == 0)) {
+        m->of = state[0] == 'f' ? HAMLET_MARK_NODE_FULL
+                                : HAMLET_MARK_NODE_BARE;
+        m->ref = hamlet_tab_node_id(name);
+        table = "node";
+    } else if (strcmp(what, "thing") == 0 && n == 2) {
+        m->of = HAMLET_MARK_THING;
+        m->ref = hamlet_tab_form_id(name);
+        table = "form";
+    } else if (strcmp(what, "held") == 0 && n == 2) {
+        m->of = HAMLET_MARK_HELD;
+        m->ref = hamlet_tab_form_id(name);
+        table = "form";
+    } else if (strcmp(what, "creature") == 0 && n == 2) {
+        m->of = HAMLET_MARK_CREATURE;
+        m->ref = hamlet_defs_kind_id(name);
+        table = "kind";
+    } else {
+        return bad("mark", r, "of");
+    }
+    if (m->ref < 0) {
+        fprintf(stderr, "hamlet: mark '%s': no %s '%s'\n", r->name, table,
+                name);
+        return -1;
+    }
+    return 0;
+}
+
+/* Six hex digits as 0xRRGGBB. */
+static int parse_fill(const char *v, unsigned long *out)
+{
+    unsigned long rgb = 0;
+    int i;
+
+    if (v == NULL || strlen(v) != 6)
+        return -1;
+    for (i = 0; i < 6; i++) {
+        char c = v[i];
+        int d = c >= '0' && c <= '9' ? c - '0' :
+                c >= 'A' && c <= 'F' ? c - 'A' + 10 :
+                c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+
+        if (d < 0)
+            return -1;
+        rgb = rgb * 16 + (unsigned long)d;
+    }
+    *out = rgb;
+    return 0;
+}
+
+static int no_mark(const char *what, const char *name)
+{
+    fprintf(stderr, "hamlet: marks.txt has no mark of %s%s%s\n", what,
+            name != NULL ? " " : "", name != NULL ? name : "");
+    return -1;
+}
+
+static int load_marks(record *recs)
+{
+    int n, i, j, k;
+
+    if (read_table("marks.txt", "mark", recs, &n) != 0)
+        return -1;
+    g_nmark = 0;
+    for (i = 0; i < n; i++) {
+        const record *r = &recs[i];
+        hamlet_mark *m = &g_mark[i];
+        const char *v;
+        int tile;
+        long x;
+
+        memset(m, 0, sizeof *m);
+        memcpy(m->name, r->name, sizeof m->name);
+        if (check_keys("mark", r, KEYS_MARK, NULL) != 0 ||
+            mark_subject(r, m) != 0)
+            return -1;
+        if (mark_of(m->of, m->ref) != NULL) {
+            fprintf(stderr, "hamlet: mark '%s': draws what mark '%s' "
+                    "draws\n", r->name, mark_of(m->of, m->ref)->name);
+            return -1;
+        }
+        tile = m->of == HAMLET_MARK_GROUND || m->of == HAMLET_MARK_STOCK;
+        v = get(r, "shape");
+        if (v == NULL)
+            return lacks("mark", r, "shape");
+        if (strcmp(v, "disc") == 0)
+            m->shape = HAMLET_SHAPE_DISC;
+        else if (strcmp(v, "rect") == 0)
+            m->shape = HAMLET_SHAPE_RECT;
+        else
+            return bad("mark", r, "shape");
+        if (tile && m->shape != HAMLET_SHAPE_RECT) {
+            fprintf(stderr, "hamlet: mark '%s': ground and stock are "
+                    "rect\n", r->name);
+            return -1;
+        }
+        v = get(r, "size");
+        if (v == NULL || strcmp(v, "-") == 0) {
+            if (!tile)
+                return lacks("mark", r, "size");
+        } else {
+            static const char *const side[] = { "x", "y", "z" };
+
+            if (tile) {
+                fprintf(stderr, "hamlet: mark '%s': ground and stock are "
+                        "their tiles, and write no size\n", r->name);
+                return -1;
+            }
+            for (j = 0; j < 3; j++) {
+                if (need_part("mark", r, "size", side[j], 3, 100,
+                              j == 2 ? 8000 : 4000, 0, &x) != 0)
+                    return -1;
+                if (x % 100 != 0) {
+                    fprintf(stderr, "hamlet: mark '%s': size is not in "
+                            "whole hundreds of millimetres\n", r->name);
+                    return -1;
+                }
+                m->size[j] = (int)x;
+            }
+        }
+        if (may_long("mark", r, "least", 100, 4000, &x) != 0)
+            return -1;
+        if (x != 0 && (x > m->size[0] ||
+                       (m->of != HAMLET_MARK_THING &&
+                        m->of != HAMLET_MARK_NODE_FULL))) {
+            fprintf(stderr, "hamlet: mark '%s': least is for a thing or a "
+                    "full node, and is no more than size x\n", r->name);
+            return -1;
+        }
+        m->least = (int)x;
+        if (need_long("mark", r, "depth", 0, 15, &x) != 0)
+            return -1;
+        m->depth = (int)x;
+        v = get(r, "fill");
+        if (v == NULL)
+            return lacks("mark", r, "fill");
+        if (parse_fill(v, &m->fill) != 0)
+            return bad("mark", r, "fill");
+        g_nmark = i + 1;
+    }
+    /* Everything the plate can show has its mark. */
+    for (k = 0; k < CHUNK_KINDS; k++) {
+        int id = g_world.kind_material[k];
+
+        if (k != CHUNK_AIR && mark_of(HAMLET_MARK_GROUND, id) == NULL)
+            return no_mark("ground", hamlet_defs_material_name(id));
+    }
+    if (mark_of(HAMLET_MARK_STOCK, -1) == NULL)
+        return no_mark("stock", NULL);
+    for (i = 0; i < g_nnode; i++) {
+        if (mark_of(HAMLET_MARK_NODE_FULL, i) == NULL) {
+            fprintf(stderr, "hamlet: marks.txt has no mark of node %s "
+                    "full\n", g_node[i].name);
+            return -1;
+        }
+        if (g_node[i].piece < 0)
+            continue;
+        if (mark_of(HAMLET_MARK_NODE_BARE, i) == NULL) {
+            fprintf(stderr, "hamlet: marks.txt has no mark of node %s "
+                    "bare\n", g_node[i].name);
+            return -1;
+        }
+        if (mark_of(HAMLET_MARK_THING, g_node[i].piece) == NULL)
+            return no_mark("thing", g_form[g_node[i].piece].name);
+        if (mark_of(HAMLET_MARK_HELD, g_node[i].piece) == NULL)
+            return no_mark("held", g_form[g_node[i].piece].name);
+    }
+    for (i = 0; i < g_nedition; i++) {
+        if (mark_of(HAMLET_MARK_CREATURE, g_edition[i].kind) == NULL)
+            return no_mark("creature",
+                           hamlet_defs_kind(g_edition[i].kind)->name);
+    }
+    return 0;
+}
+
+int hamlet_marks_load(void)
+{
+    record *recs;
+    int rc;
+
+    if (g_marks)
+        return 0;
+    if (hamlet_tables_load() != 0)
+        return -1;
+    recs = malloc(HAMLET_TAB_MAX * sizeof *recs);
+    if (recs == NULL) {
+        fprintf(stderr, "hamlet: out of memory reading the marks\n");
+        return -1;
+    }
+    rc = load_marks(recs);
+    free(recs);
+    if (rc != 0) {
+        g_nmark = 0;
+        return -1;
+    }
+    g_marks = 1;
+    return 0;
+}
+
+int hamlet_tab_mark_count(void)
+{
+    return g_marks ? g_nmark : 0;
+}
+
+const hamlet_mark *hamlet_tab_mark(int id)
+{
+    return g_marks && id >= 0 && id < g_nmark ? &g_mark[id] : NULL;
+}
+
+const hamlet_mark *hamlet_tab_mark_of(int of, int ref)
+{
+    return g_marks ? mark_of(of, ref) : NULL;
+}
+
+/* ---------------------------------------------------------------- */
+/* Loading the six                                                   */
+
 int hamlet_tables_load(void)
 {
     record *recs;
@@ -1297,7 +1563,7 @@ void hamlet_tables_schema(FILE *out)
     } all[] = {
         { "world", KEYS_WORLD }, { "time", KEYS_TIME }, { "forms", KEYS_FORM },
         { "nodes", KEYS_NODE }, { "verbs", KEYS_VERB },
-        { "editions", KEYS_EDITION }
+        { "editions", KEYS_EDITION }, { "marks", KEYS_MARK }
     };
     size_t t;
     int i;

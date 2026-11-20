@@ -1,0 +1,149 @@
+# marks.txt -- how the plate is drawn: a mark for each sort of thing
+# a view can show (working names)
+# Sorted by mark name. Request E1-01a. The look is the Screen
+# chapter's to settle: these are first values, and no state depends on
+# one of them.
+# key order: mark, of, shape, size, least, depth, fill.
+#   of     what it draws, one of:
+#            ground <material>   a column whose face is that material
+#            stock               a tile of the stockpile
+#            node <node> full    a node of that kind with something to
+#                                take
+#            node <node> bare    one standing with nothing to take
+#            thing <form>        a stack of that form lying in a tile
+#            held <form>         a stack of that form in a creature's
+#                                hands
+#            creature <kind>     a creature of that kind
+#   shape  disc or rect, scry's two kinds: seen from above a round
+#          or a square, and in the round a drum or a box. rect for
+#          ground and stock
+#   size   its box at full size, in millimetres: x east, y north and
+#          z up, each a multiple of 100. - for ground and stock: they
+#          are their tiles
+#   least  for a mark that grows with what it holds, the least its x
+#          side is drawn, in millimetres. A thing grows by its share
+#          of a tile's room, a full node by its share of its full
+#          amount, each by volume. - for a mark that is always its
+#          size
+#   depth  what is drawn over what: the greater is drawn later
+#   fill   its colour, six hex digits: red, green, blue
+
+mark        boulder
+of          node boulder full
+shape       rect
+size        x 800  y 800  z 700
+least       -
+depth       4
+fill        6B6B70
+
+mark        bunch
+of          thing bunch
+shape       disc
+size        x 800  y 800  z 400
+least       300
+depth       3
+fill        8E2B57
+
+mark        bunch_held
+of          held bunch
+shape       disc
+size        x 300  y 300  z 300
+least       -
+depth       6
+fill        8E2B57
+
+mark        bush
+of          node bush full
+shape       disc
+size        x 700  y 700  z 800
+least       -
+depth       4
+fill        8E2B57
+
+mark        bush_bare
+of          node bush bare
+shape       disc
+size        x 700  y 700  z 800
+least       -
+depth       4
+fill        6F9B4A
+
+mark        dirt
+of          ground dirt
+shape       rect
+size        -
+least       -
+depth       0
+fill        ECE7DB
+
+mark        folk
+of          creature folk
+shape       disc
+size        x 600  y 600  z 1700
+least       -
+depth       5
+fill        202124
+
+mark        log
+of          thing log
+shape       rect
+size        x 900  y 900  z 900
+least       300
+depth       2
+fill        8A5A2B
+
+mark        log_held
+of          held log
+shape       rect
+size        x 300  y 300  z 300
+least       -
+depth       6
+fill        8A5A2B
+
+mark        sand
+of          ground sand
+shape       rect
+size        -
+least       -
+depth       0
+fill        E3D5A3
+
+mark        stock
+of          stock
+shape       rect
+size        -
+least       -
+depth       1
+fill        D4CCB8
+
+mark        stone
+of          ground stone
+shape       rect
+size        -
+least       -
+depth       0
+fill        B9B9BF
+
+mark        tree
+of          node tree full
+shape       disc
+size        x 900  y 900  z 6000
+least       400
+depth       4
+fill        2E6E32
+
+mark        tree_bare
+of          node tree bare
+shape       disc
+size        x 300  y 300  z 600
+least       -
+depth       4
+fill        7FAE82
+
+mark        water
+of          ground water
+shape       rect
+size        -
+least       -
+depth       0
+fill        7FA6D6

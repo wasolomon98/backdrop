@@ -11,6 +11,11 @@
  * here, so a folder without them still serves the old world. ISO C99
  * and libc. Nothing here ends the process: a bad table is refused by
  * name on stderr and the load returns -1.
+ *
+ * And a seventh, marks (request E1-01a): how the plate is drawn. It
+ * is asked for only by what draws (hamlet_marks_load), so a folder
+ * without it still makes a plate, and it is no part of the tables'
+ * text: a state does not depend on how it is drawn.
  */
 #ifndef HAMLET_TABLES_H
 #define HAMLET_TABLES_H
@@ -116,6 +121,38 @@ typedef struct {
     int mm_per_tick;                /* the kind's speed, a tick */
 } hamlet_edition;
 
+/* marks: how a view draws one sort of thing on the plate (request
+ * E1-01a). */
+enum {
+    HAMLET_MARK_GROUND = 0,         /* a column's face, by its material */
+    HAMLET_MARK_STOCK,              /* a tile of the stockpile */
+    HAMLET_MARK_NODE_FULL,          /* a node with something to take */
+    HAMLET_MARK_NODE_BARE,          /* a node standing with nothing */
+    HAMLET_MARK_THING,              /* a stack lying in a tile, by form */
+    HAMLET_MARK_HELD,               /* a stack in hands, by form */
+    HAMLET_MARK_CREATURE,           /* a creature, by kind */
+    HAMLET_NMARK_OF
+};
+
+enum {
+    HAMLET_SHAPE_DISC = 0,          /* scry's two kinds: from above a
+                                     * round or a square, in the round a
+                                     * drum or a box */
+    HAMLET_SHAPE_RECT
+};
+
+typedef struct {
+    char name[HAMLET_DEFS_NAME];
+    int of;                         /* HAMLET_MARK_ */
+    int ref;                        /* the material, node, form or kind
+                                     * it draws; -1 for the stockpile */
+    int shape;                      /* HAMLET_SHAPE_ */
+    int size[3];                    /* mm: x, y, z; 0 for ground and stock */
+    int least;                      /* mm; 0: always its size */
+    int depth;
+    unsigned long fill;             /* 0xRRGGBB */
+} hamlet_mark;
+
 /* A date of the calendar (TIME-12, TIME-23). year, month and day
  * count from 1. */
 typedef struct {
@@ -148,18 +185,35 @@ int hamlet_tab_edition_count(void);
 const hamlet_edition *hamlet_tab_edition(int id);
 int hamlet_tab_edition_id(const char *name);
 
+/* The marks */
+/* Reads marks from where the six were read, loading those first if
+ * nobody has. It holds the table to the others: every material the
+ * ground can show, the stockpile, every node (bare as well, for a
+ * kind that is worked), every form that is some node's piece, lying
+ * and held, and every kind an edition founds has one mark and no
+ * more. 0, or -1 on a refusal (stderr names the mark and the fault).
+ * A good load is kept. */
+int hamlet_marks_load(void);
+int hamlet_tab_mark_count(void);
+const hamlet_mark *hamlet_tab_mark(int id);
+/* The mark of a subject: of is a HAMLET_MARK_ and ref the id it
+ * draws (any for the stockpile). NULL before a good load, and for a
+ * subject no mark draws. */
+const hamlet_mark *hamlet_tab_mark_of(int of, int ref);
+
 /* The tables as text */
 /* Everything the plate reads, in a fixed order with every name
  * written out: the six tables, and of materials and kinds the fields
  * the plate reads. Two folders that differ only in comments, spacing
- * or a field the plate does not read give the same text. */
+ * or a field the plate does not read give the same text. The marks
+ * are not in it. */
 void hamlet_tables_write(FILE *out);
 /* The sha256 of that text, as 64 hex digits and a NUL. A state names
  * the tables it was made under by this. */
 void hamlet_tables_sha256(char hex[65]);
 /* Each key the loader takes, one to a line as "table key", in the
- * tables' load order and the keys' order: what the .fields files are
- * held to. */
+ * tables' load order and the keys' order, the marks last: what the
+ * .fields files are held to. */
 void hamlet_tables_schema(FILE *out);
 
 /* The calendar */

@@ -16,7 +16,8 @@ FILES = (
     "callings.txt",
 )
 
-# The plate's tables (request E1-01), in their load order.
+# The plate's tables (request E1-01), in their load order, and the
+# marks it is drawn by (E1-01a).
 PLATE_FILES = (
     "world.txt",
     "time.txt",
@@ -24,6 +25,7 @@ PLATE_FILES = (
     "nodes.txt",
     "verbs.txt",
     "editions.txt",
+    "marks.txt",
 )
 
 

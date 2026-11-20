@@ -72,3 +72,20 @@ The load order of the six new tables is world, time, forms, nodes,
 verbs, editions, after the old seven. The densities in `materials.txt`
 are written from memory of reference figures and are marked so in
 `materials.sources.txt` until Scribe cites them (MAT-5).
+
+## Request E1-01a: the marks
+
+Written on 2026-11-19 (America/Chicago) by Mythos. `marks.txt` and its
+schema were made in this repository, with request E1-01a, and the
+design tree does not have them. They are how a view draws each sort
+of thing on the plate. The look is the Screen chapter's to settle:
+these are first values, no state depends on one of them, and the
+plate loads without them. `e1-01a-defs.patch`, handed back with the
+request in `~/code/hamlet-mythos/out/`, adds the two files to the
+design tree (from `hamlet-design/`, `patch -p1 < e1-01a-defs.patch`,
+after `e1-01-defs.patch`).
+
+New, sha256 now:
+
+    47ffbcaebabc1b500b58c3928c10bf1df242129d0b87c4525a51503f7fa3f743  marks.txt
+    ece3e5b5bc40a7b4943925a0ab114f3403ca20822a231b7ce7077a010fc9fa95  marks.fields

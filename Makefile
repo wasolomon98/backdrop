@@ -30,7 +30,7 @@ TEMBED = hamlet_tables_embed.h
 DEFS_TXT = defs/categories.txt defs/kinds.txt defs/flags.txt \
            defs/materials.txt defs/tiles.txt defs/feats.txt defs/callings.txt
 PLATE_TXT = defs/world.txt defs/time.txt defs/forms.txt defs/nodes.txt \
-            defs/verbs.txt defs/editions.txt
+            defs/verbs.txt defs/editions.txt defs/marks.txt
 
 all: bin/hamlet bin/hamlet-batch
 
@@ -50,6 +50,19 @@ bin/hamlet-batch: $(BATCH_SRC) $(BATCH_HDR) $(HDR) $(EMBED) $(TEMBED) | bin
 
 test: all
 	sh test.sh
+
+# Optional; not part of make. The plate in the round (request E1-01a):
+# tools/plate_draw.c draws it through sigl, a sibling house library,
+# and hamlet-view sends the frames where sigl can reach. Needs sigl
+# built beside this repository (make -C ../sigl libsigl.a), or where
+# SIGL says (make view SIGL=$$HOME/code/sigl, as from a worktree);
+# nothing else here needs it, and vigil links none of this.
+SIGL ?= ../sigl
+VIEW_SRC = tools/plate_view.c tools/plate_draw.c hamlet_roll.c hamlet_defs.c hamlet_sha256.c hamlet_tables.c hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c vendor/athanor/chunk.c
+view: bin/hamlet-view
+
+bin/hamlet-view: $(VIEW_SRC) tools/plate_draw.h $(HDR) $(EMBED) $(TEMBED) $(SIGL)/libsigl.a | bin
+	$(CC) $(CFLAGS) $(VENDOR_FLAGS) -I. -Itools -I$(SIGL)/include -o $@ $(VIEW_SRC) $(SIGL)/libsigl.a $(LDLIBS)
 
 # Optional; not part of make test. The numbers of the first 200 seeds,
 # into out/batch/, which is ignored.
@@ -78,6 +91,6 @@ check:
 
 clean:
 	rm -f bin/hamlet bin/hamlet-sanitize bin/hamlet-batch \
-		bin/hamlet-batch-sanitize $(EMBED) $(TEMBED)
+		bin/hamlet-batch-sanitize bin/hamlet-view $(EMBED) $(TEMBED)
 
-.PHONY: all test batch sanitize check clean
+.PHONY: all test view batch sanitize check clean

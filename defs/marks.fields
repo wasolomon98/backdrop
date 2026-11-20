@@ -1,0 +1,15 @@
+stream: marks
+version: 1
+about: one record per mark: how a view draws one sort of thing on the plate. The look is no part of a state (request E1-01a)
+source: defs
+rotate: none
+interval: -
+key: mark
+# field        type                                                                                                               unit   null  description
+mark           id                                                                                                                 -      no    the mark's name, on the record's first line
+of             subject(ground ref(materials) | stock | node ref(nodes) full|bare | thing ref(forms) | held ref(forms) | creature ref(kinds))  -      no    what it draws; no two marks draw one subject
+shape          enum(disc rect)                                                                                                    -      no    scry's two kinds: a round or a square from above, a drum or a box in the round; rect for ground and stock
+size           parts(x:int(100..4000) y:int(100..4000) z:int(100..8000))                                                          mm     yes   its box at full size, each side a multiple of 100; - for ground and stock
+least          int(100..4000)                                                                                                     mm     yes   the least its x side is drawn, on a thing or a full node that grows with what it holds; no more than size x
+depth          int(0..15)                                                                                                         -      no    what is drawn over what: the greater is drawn later
+fill           hex(RRGGBB)                                                                                                        -      no    its colour
