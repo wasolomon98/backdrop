@@ -3939,7 +3939,7 @@ then
 
     # Each table's schema is the .fields file beside it (BOOK-5): the
     # keys the loader takes are the fields it names, in its order.
-    for t in world time forms nodes verbs editions; do
+    for t in world time forms nodes verbs editions marks; do
         sed -e '/^#/d' -e '/^[a-z]*: /d' -e '/^$/d' "defs/$t.fields" |
             awk -v t="$t" '{ print t, $1 }'
     done > "$dir/fields.txt"
@@ -3969,9 +3969,58 @@ then
     else
         fail tables-text "the baked tables, or a copy without comments, read otherwise"
     fi
+
+    # The marks (request E1-01a): how a view draws each sort of thing
+    # on the plate, as data. They load after the six and are the ones
+    # written; a copy with one fault is refused by the fault's name
+    # (51 faults: a mark nothing draws, two marks of one thing, a
+    # thing with no mark, a size, a least, a depth or a fill that is
+    # none), and a folder without them still loads the six. And they
+    # are no part of the tables' text, so no state depends on how it
+    # is drawn: with the marks loaded, with another colour in them,
+    # and with none, the text and its sha256 are the same (mutant:
+    # write the marks into the text).
+    if "$dir/tables" marks 2> "$dir/tables.err"; then
+        pass marks-load
+    else
+        fail marks-load "$(sed -n '1p' "$dir/tables.err")"
+    fi
+    rm -rf "$dir/tables_tmp"
+    if HAMLET_TEST_SRC="$(pwd)/defs" HAMLET_TEST_TMP="$dir/tables_tmp" \
+        "$dir/tables" marks-refuse > "$dir/marks.out" 2> "$dir/tables.err" &&
+        [ "$(cat "$dir/marks.out")" = "faults 51" ]
+    then
+        pass marks-refuse
+    else
+        fail marks-refuse "$(sed -n '1,3p' "$dir/tables.err")"
+    fi
+    rm -rf "$dir/tables_recol" "$dir/tables_bare"
+    cp -r defs "$dir/tables_recol"
+    cp -r defs "$dir/tables_bare"
+    sed 's/^fill        2E6E32$/fill        FF00FF/' defs/marks.txt \
+        > "$dir/tables_recol/marks.txt"
+    rm -f "$dir/tables_bare/marks.txt"
+    "$dir/tables" text-marked > "$dir/tables.marked" 2> /dev/null
+    HAMLET_DEFS="$dir/tables_recol" "$dir/tables" text-marked \
+        > "$dir/tables.recol" 2> /dev/null
+    HAMLET_DEFS="$dir/tables_bare" "$dir/tables" text > "$dir/tables.bare" 2> /dev/null
+    if [ -s "$dir/tables.dir" ] && cmp -s "$dir/tables.dir" "$dir/tables.marked" &&
+        cmp -s "$dir/tables.dir" "$dir/tables.recol" &&
+        cmp -s "$dir/tables.dir" "$dir/tables.bare" &&
+        ! cmp -s defs/marks.txt "$dir/tables_recol/marks.txt" &&
+        ! HAMLET_DEFS="$dir/tables_bare" "$dir/tables" text-marked \
+            > /dev/null 2>&1
+    then
+        pass marks-outside
+    else
+        fail marks-outside "the tables' text moves with the marks"
+    fi
 else
     for m in load calendar refuse seven refuse-old fields text; do
         fail "tables-$m" "harness did not compile"
+    done
+    for m in load refuse outside; do
+        fail "marks-$m" "harness did not compile"
     done
     sed -n '1,6p' "$dir/tables.cc"
 fi
@@ -4141,6 +4190,7 @@ refs = {
     'nodes.txt': {'node': [0], 'material': [0], 'piece': [0], 'form': [0],
                   'ground': ALL},
     'editions.txt': {'kind': [0]},
+    'marks.txt': {'of': [1]},
 }
 for name in sorted(os.listdir(src)):
     path = os.path.join(src, name)
@@ -4648,7 +4698,7 @@ done
 for src in hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c; do
     [ -z "$(keeps "$src")" ] || stok=0
 done
-[ "$(keeps hamlet_tables.c)" = "g_edition[HAMLET_TAB_MAX] g_form[HAMLET_TAB_MAX] g_loaded g_nedition g_nform g_nnode g_node[HAMLET_TAB_MAX] g_time g_verb[HAMLET_NDO] g_world " ] || stok=0
+[ "$(keeps hamlet_tables.c)" = "g_edition[HAMLET_TAB_MAX] g_form[HAMLET_TAB_MAX] g_loaded g_mark[HAMLET_TAB_MAX] g_marks g_nedition g_nform g_nmark g_nnode g_node[HAMLET_TAB_MAX] g_time g_verb[HAMLET_NDO] g_world " ] || stok=0
 if [ "$stok" -eq 1 ]; then
     pass plate-static
 else
@@ -4659,7 +4709,7 @@ fi
 # defs/SOURCE.md records under the request: fifteen files, each with
 # the sha256 written there, so the record cannot go stale unseen.
 dok=1
-sed -n '/^## Request E1-01/,$p' defs/SOURCE.md |
+sed -n '/^## Request E1-01:/,/^## Request E1-01a:/p' defs/SOURCE.md |
     sed -n 's/^    \([0-9a-f]\{64\}\)  \([a-z.]*\)$/\1 \2/p' > "$dir/defs.rec"
 [ "$(wc -l < "$dir/defs.rec")" -eq 15 ] || dok=0
 while read -r dsha dname; do
@@ -4679,6 +4729,265 @@ then
 else
     fail plate-no-warnings "tools/batch_plate.c warns"
     sed -n '1,6p' "$dir/plwarn.err"
+fi
+
+# Request E1-01a: the plate in the round. Two parts. The marks are a
+# table of the plate's and are held above, with the tables; that they
+# are recorded as ahead of the design tree is held here, as E1-01's
+# are. The view is a tool that draws through sigl, a sibling house
+# library that is not vendored: its checks run where sigl is built,
+# at ../sigl or where $SIGL says, and are left out, with a line saying
+# so, where it is not.
+mok=1
+sed -n '/^## Request E1-01a:/,$p' defs/SOURCE.md |
+    sed -n 's/^    \([0-9a-f]\{64\}\)  \([a-z.]*\)$/\1 \2/p' > "$dir/marks.rec"
+[ "$(wc -l < "$dir/marks.rec")" -eq 2 ] || mok=0
+while read -r dsha dname; do
+    [ "$(sha256sum "defs/$dname" 2> /dev/null | cut -d ' ' -f 1)" = "$dsha" ] || mok=0
+done < "$dir/marks.rec"
+if [ "$mok" -eq 1 ]; then
+    pass marks-defs-recorded
+else
+    fail marks-defs-recorded "defs/SOURCE.md does not record the marks as they are"
+fi
+
+# The view (tools/plate_draw.c, tools/plate_view.c). test/view.c holds
+# the drawing to figures worked by hand and to boards laid by hand:
+#   geometry  where a point of the plate lands on a canvas: a tile is
+#             its width across and half that deep, a metre of height
+#             five eighths of it (mutant: a metre up is half a tile)
+#   scale     a mark that grows is drawn with the share of its volume
+#             that it holds (mutant: by area)
+#   board     each face in its mark's colour and its light; the nearer
+#             thing covers the farther (mutant: paint from the near
+#             corner); a heap; what is held; a body at a tile's edge
+#             (mutant: paint a body with the tile its middle is in)
+#   silent    drawing changes nothing: the same state hash at every
+#             tick as a plate nobody draws, and athanor holds the same
+#             bytes (mutant: look into its box); and a plate drawn
+#             twice is the same pixels
+#   palette   every pixel of every frame is one of the palette's
+#             colours, which is what sigl's gif target asks (mutant:
+#             an antialiased face)
+vw_sigl=${SIGL:-../sigl}
+vw_c="tools/plate_draw.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
+vw_ticks=1500
+vw_pal="2880 48"
+case $BIN in
+    *sanitize*)
+        vw_ticks=300
+        vw_pal="960 48"
+        ;;
+esac
+if [ ! -f "$vw_sigl/include/sigl.h" ] || [ ! -f "$vw_sigl/libsigl.a" ]; then
+    echo "SKIP view-* (no built sigl at $vw_sigl)"
+elif $pcc -I. -Itools -I"$vw_sigl/include" -o "$dir/view" test/view.c $vw_c \
+        "$vw_sigl/libsigl.a" -lm 2> "$dir/view.cc" &&
+    $pcc -I. -Itools -I"$vw_sigl/include" -o "$dir/hamlet-view" tools/plate_view.c \
+        $vw_c "$vw_sigl/libsigl.a" -lm 2>> "$dir/view.cc"
+then
+    for m in geometry scale board; do
+        if [ "$("$dir/view" "$m" 2> "$dir/view.err" | sed -n '1p')" = "$m 0" ]; then
+            pass "view-$m"
+        else
+            fail "view-$m" "$(sed -n '1,3p' "$dir/view.err")"
+        fi
+    done
+    [ "$("$dir/view" scale 2> /dev/null | sed -n '2p')" = "tried 3696" ] ||
+        fail view-scale-tried "the plain search was not run"
+    "$dir/view" silent 1 "$vw_ticks" > "$dir/view.silent" 2> "$dir/view.err"
+    if [ "$(tr '\n' ' ' < "$dir/view.silent")" = "hash 0 chunks 0 twice 0 " ]; then
+        pass view-silent
+    else
+        fail view-silent "$(tr '\n' ' ' < "$dir/view.silent") $(sed -n '1p' "$dir/view.err")"
+    fi
+    "$dir/view" palette 1 $vw_pal > "$dir/view.pal" 2> "$dir/view.err"
+    if [ "$(pl_sum off-palette "$dir/view.pal")" = 0 ] &&
+        [ "$(pl_sum frames "$dir/view.pal")" -gt 10 ] &&
+        [ "$(pl_sum changed "$dir/view.pal")" -gt 5 ] &&
+        [ "$(pl_sum colours "$dir/view.pal")" -le 256 ]
+    then
+        pass view-palette
+    else
+        fail view-palette "$(tr '\n' ' ' < "$dir/view.pal") $(sed -n '1p' "$dir/view.err")"
+    fi
+
+    # No rule of the view names a record: under the tables with every
+    # node, form, material and kind renamed, and the marks with them,
+    # the boards are drawn the same; and neither source holds a name.
+    vnok=1
+    [ "$(HAMLET_DEFS="$pl_tmp/named" "$dir/view" board 2> /dev/null)" = "board 0" ] || vnok=0
+    : > "$dir/view.hits"
+    for nm in $pl_names; do
+        grep -n "\"$nm\"" tools/plate_draw.c tools/plate_draw.h tools/plate_view.c \
+            >> "$dir/view.hits"
+    done
+    [ ! -s "$dir/view.hits" ] || vnok=0
+    if [ "$vnok" -eq 1 ]; then
+        pass view-names
+    else
+        fail view-names "the view knows a record by its name"
+        sed -n '1,4p' "$dir/view.hits"
+    fi
+
+    # Two golds: the whole plate of seed 1 as it is made, and its
+    # founding spot after a day. The geometry is whole numbers and
+    # sigl's triangles are exact, so these move only with the look,
+    # the plate or sigl's fill rule.
+    if [ "$("$dir/view" frame 1 0 8 1280 720 2> /dev/null)" = "$(cat test/gold/plate-seed1.view.sha256 2> /dev/null)" ] &&
+        [ "$("$dir/view" frame 1 5760 16 1280 720 2> /dev/null)" = "$(cat test/gold/plate-seed1-day1.view.sha256 2> /dev/null)" ]
+    then
+        pass view-gold
+    else
+        fail view-gold "a frame is not the one pinned"
+    fi
+
+    # The command. A stream of frames is P6 pictures back to back, one
+    # as the plate is made and one after every --every ticks, the same
+    # bytes on a second run; a file holds the last of them; the shared
+    # canvas is sigl's file, made at the size asked for where there is
+    # none, with a present for each frame; a GIF is one.
+    vcok=1
+    vw_frame=$((15 + 320 * 200 * 3))
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --tile 8 -s 320x200 -o ppm:- \
+        > "$dir/view.ppms" 2> "$dir/view.err" || vcok=0
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --tile 8 -s 320x200 -o ppm:- \
+        > "$dir/view.ppms2" 2> /dev/null || vcok=0
+    [ ! -s "$dir/view.err" ] || vcok=0
+    [ "$(wc -c < "$dir/view.ppms")" -eq $((3 * vw_frame)) ] || vcok=0
+    [ "$(head -c 15 "$dir/view.ppms" | tr '\n' ' ')" = "P6 320 200 255 " ] || vcok=0
+    cmp -s "$dir/view.ppms" "$dir/view.ppms2" || vcok=0
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --tile 8 -s 320x200 \
+        -o "ppm:$dir/view.last.ppm" > "$dir/view.out" 2> /dev/null || vcok=0
+    [ ! -s "$dir/view.out" ] || vcok=0
+    tail -c "$vw_frame" "$dir/view.ppms" | cmp -s - "$dir/view.last.ppm" || vcok=0
+    rm -f "$dir/view.canvas"
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --speed 1000 --tile 8 -s 320x200 \
+        -o "shm:$dir/view.canvas" > /dev/null 2> "$dir/view.err" || vcok=0
+    [ "$(head -c 4 "$dir/view.canvas" 2> /dev/null)" = "SIGL" ] || vcok=0
+    # 64 bytes of header and 200 rows of 320 * 4 bytes; seq, the
+    # eighth word of the header, is 3: one bump a frame.
+    [ "$(wc -c < "$dir/view.canvas" 2> /dev/null)" -eq $((64 + 200 * 1280)) ] || vcok=0
+    [ "$(od -A n -t u4 -j 28 -N 4 "$dir/view.canvas" 2> /dev/null | tr -d ' ')" = 3 ] || vcok=0
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --tile 8 -s 320x200 \
+        -o "gif:$dir/view.gif" > /dev/null 2> /dev/null || vcok=0
+    [ "$(head -c 6 "$dir/view.gif" 2> /dev/null)" = "GIF89a" ] || vcok=0
+    "$dir/hamlet-view" --help > "$dir/view.help" 2> /dev/null || vcok=0
+    [ "$(sed -n '1p' "$dir/view.help")" = "usage: hamlet-view [--seed N] (--ticks N | --days N) [--every N] [--speed N]" ] || vcok=0
+    if [ "$vcok" -eq 1 ]; then
+        pass view-cli
+    else
+        fail view-cli "the command's frames are not as laid down"
+        sed -n '1,3p' "$dir/view.err"
+    fi
+
+    # The shared canvas is frame's to replace: it makes a new file at
+    # a new size and puts it in the old one's place. A writer that is
+    # running follows it, as backdrop does: here a canvas is made, the
+    # command presents into it, a second canvas of another size takes
+    # its place while the command runs, and frames arrive in that one
+    # too, drawn at its size (mutant: never look at the inode again).
+    vfok=1
+    rm -f "$dir/view.live"
+    "$dir/view" canvas "$dir/view.live" 200 120 2> /dev/null || vfok=0
+    "$dir/hamlet-view" --seed 1 --ticks 32 --every 4 --speed 2 --tile 8 \
+        -o "shm:$dir/view.live" > /dev/null 2> "$dir/view.err" &
+    vw_pid=$!
+    vw_try=0
+    while [ "$vw_try" -lt 40 ] &&
+        [ "$("$dir/view" canvas-seq "$dir/view.live" 2> /dev/null | cut -d ' ' -f 1)" = 0 ]
+    do
+        sleep 0.1 2> /dev/null || sleep 1
+        vw_try=$((vw_try + 1))
+    done
+    [ "$("$dir/view" canvas-seq "$dir/view.live" 2> /dev/null | cut -d ' ' -f 2-)" = "200 120" ] || vfok=0
+    "$dir/view" canvas "$dir/view.live" 300 180 2> /dev/null || vfok=0
+    wait "$vw_pid" || vfok=0
+    vw_seq=$("$dir/view" canvas-seq "$dir/view.live" 2> /dev/null)
+    [ "${vw_seq#* }" = "300 180" ] && [ "${vw_seq%% *}" -ge 1 ] 2> /dev/null || vfok=0
+    if [ "$vfok" -eq 1 ]; then
+        pass view-follows
+    else
+        fail view-follows "a canvas put in the old one's place got no frame: $vw_seq"
+        sed -n '1,3p' "$dir/view.err"
+    fi
+
+    vw_refused() {
+        vw_want=$1
+        shift
+        "$dir/hamlet-view" "$@" < /dev/null > "$dir/vwr.out" 2> "$dir/vwr.err"
+        [ $? -eq 1 ] && [ ! -s "$dir/vwr.out" ] &&
+            [ "$(sed -n '1p' "$dir/vwr.err")" = "$vw_want" ]
+    }
+    vrok=1
+    vw_refused "hamlet-view: takes one of --ticks N and --days N" -o "ppm:$dir/x.ppm" || vrok=0
+    vw_refused "hamlet-view: takes one of --ticks N and --days N" --ticks 1 --days 1 || vrok=0
+    vw_refused "hamlet-view: unknown flag: --scry" --ticks 1 --scry 4 || vrok=0
+    vw_refused "hamlet-view: unexpected operand: 5" 5 || vrok=0
+    vw_refused "hamlet-view: missing value for: --tile" --ticks 1 --tile || vrok=0
+    vw_refused "hamlet-view: bad tile, want 8 to 128 in eights: 12" --ticks 1 --tile 12 || vrok=0
+    vw_refused "hamlet-view: bad tile, want 8 to 128 in eights: 136" --ticks 1 --tile 136 || vrok=0
+    vw_refused "hamlet-view: bad every, want 1 to 1000000 ticks: 0" --ticks 1 --every 0 || vrok=0
+    vw_refused "hamlet-view: bad speed, want 1 to 1000: 1001" --ticks 1 --speed 1001 || vrok=0
+    vw_refused "hamlet-view: bad size, want WxH: 640" --ticks 1 -s 640 || vrok=0
+    vw_refused "hamlet-view: bad place, want X,Y: 3" --ticks 1 --at 3 || vrok=0
+    vw_refused "hamlet-view: bad hint, want ppm:-, ppm:PATH, shm:, shm:PATH or gif:PATH: window:" --ticks 1 -o window: || vrok=0
+    vw_refused "hamlet-view: bad hint, want ppm:-, ppm:PATH, shm:, shm:PATH or gif:PATH: out.ppm" --ticks 1 -o out.ppm || vrok=0
+    vw_refused "hamlet-view: no such edition: e9" --ticks 1 --edition e9 -o "ppm:$dir/x.ppm" || vrok=0
+    vw_refused "hamlet-view: cannot open the surface: ppm:$dir/no/such/x.ppm" --ticks 1 -o "ppm:$dir/no/such/x.ppm" || vrok=0
+    # Marks that are not there are refused by name, and the plate's
+    # own command does not need them.
+    HAMLET_DEFS="$dir/tables_bare" "$dir/hamlet-view" --ticks 1 -o "ppm:$dir/x.ppm" \
+        > "$dir/vwr.out" 2> "$dir/vwr.err"
+    [ $? -eq 1 ] && [ ! -s "$dir/vwr.out" ] &&
+        grep -q 'cannot open .*marks.txt' "$dir/vwr.err" &&
+        [ "$(sed -n '$p' "$dir/vwr.err")" = "hamlet-view: failed to load defs" ] || vrok=0
+    HAMLET_DEFS="$dir/tables_bare" "$BIN" --plate --ticks 4 > /dev/null 2>&1 || vrok=0
+    if [ "$vrok" -eq 1 ]; then
+        pass view-cli-refusals
+    else
+        fail view-cli-refusals "a bad flag was taken, or not refused by name"
+        cat "$dir/vwr.err"
+    fi
+
+    # README 5.1 and 5.9 for the drawing, as for the plate: it cannot
+    # end the process, keeps nothing between calls, holds no fraction
+    # and asks the machine for no clock and no draw. The command may
+    # read the clock, to keep its pace, and that is all of it that
+    # does. And both compile without a warning.
+    vsok=1
+    grep -n -E "$ends" tools/plate_draw.c > "$dir/view.static"
+    [ $? -eq 1 ] || vsok=0
+    grep -n -w -E 'float|double' tools/plate_draw.c >> "$dir/view.static"
+    [ $? -eq 1 ] || vsok=0
+    [ -z "$(keeps tools/plate_draw.c)" ] || vsok=0
+    if cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -DNDEBUG -I. -Itools -I"$vw_sigl/include" \
+        -c -o "$dir/vwlib.o" tools/plate_draw.c 2> /dev/null &&
+        nm -u "$dir/vwlib.o" > "$dir/vwlib.sym"
+    then
+        awk '{ print $NF }' "$dir/vwlib.sym" | grep -x -E \
+            '_?exit|_Exit|quick_exit|abort|__assert_fail|__assert|rand|srand|random|srandom|drand48|time|clock|clock_gettime|gettimeofday|getpid|sin|cos|sqrt|cbrt|pow' \
+            >> "$dir/view.static" && vsok=0
+        [ "$(nm "$dir/vwlib.o" | awk 'NF == 3 && $2 ~ /^[BDCGS]$/ { n++ } END { print n + 0 }')" = 0 ] || vsok=0
+    else
+        vsok=0
+    fi
+    $hcc -DNDEBUG -I. -Itools -I"$vw_sigl/include" -Werror -c -o "$dir/vwwarn.o" \
+        tools/plate_draw.c 2> "$dir/vwwarn.err" || vsok=0
+    $hcc -DNDEBUG -I. -Itools -I"$vw_sigl/include" -Werror -c -o "$dir/vwwarn.o" \
+        tools/plate_view.c 2>> "$dir/vwwarn.err" || vsok=0
+    [ ! -s "$dir/vwwarn.err" ] || vsok=0
+    if [ "$vsok" -eq 1 ]; then
+        pass view-static
+    else
+        fail view-static "the drawing can end the process, keeps something, holds a fraction, or warns"
+        sed -n '1,6p' "$dir/view.static" "$dir/vwwarn.err"
+    fi
+else
+    for m in geometry scale board silent palette names gold cli follows cli-refusals static; do
+        fail "view-$m" "harness did not compile"
+    done
+    sed -n '1,6p' "$dir/view.cc"
 fi
 
 

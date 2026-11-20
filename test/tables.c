@@ -8,6 +8,9 @@
  *             follow from them are the ones worked by hand
  *   text      prints the tables as the plate reads them, then their
  *             sha256
+ *   text-marked
+ *             the same with the marks loaded as well: they are no
+ *             part of that text
  *   schema    prints each key the loader takes, for the sheet to hold
  *             the .fields files to
  *   calendar  TIME-23: 360 days after any date, the day and the month
@@ -20,8 +23,16 @@
  *             old loader reads first: one case to a process
  *   seven     a folder with the old seven tables alone still loads
  *             them, and the plate's load is refused by name
- * refuse, old and seven work in $HAMLET_TEST_TMP, on a copy of the
- * tables in $HAMLET_TEST_SRC.
+ *   marks     request E1-01a: the marks in $HAMLET_DEFS load, after
+ *             the six, and are the ones written; before that there
+ *             are none
+ *   marks-refuse
+ *             a copy of the marks with one fault is refused by the
+ *             fault's name, the six having loaded; then the good
+ *             copy loads. And a folder without marks still loads the
+ *             six
+ * refuse, old, seven and marks-refuse work in $HAMLET_TEST_TMP, on a
+ * copy of the tables in $HAMLET_TEST_SRC.
  */
 
 /* Local Headers */
@@ -43,8 +54,11 @@ static const char *const OLD[] = {
 };
 static const char *const NEW[] = {
     "world.txt", "time.txt", "forms.txt", "nodes.txt", "verbs.txt",
-    "editions.txt", NULL
+    "editions.txt", "marks.txt", NULL
 };
+
+/* What load_captured calls: the six, or the marks. */
+static int (*g_load)(void) = hamlet_tables_load;
 
 static const char *g_src, *g_tmp;
 static char g_err[4096];
@@ -136,7 +150,7 @@ static int edit(const char *file, const char *old, const char *new)
     return spit(path, out);
 }
 
-/* hamlet_tables_load with its stderr kept in g_err. */
+/* The load in hand (g_load) with its stderr kept in g_err. */
 static int load_captured(void)
 {
     char path[PATH_CAP];
@@ -153,7 +167,7 @@ static int load_captured(void)
     if (saved < 0 || fd < 0 || dup2(fd, STDERR_FILENO) < 0)
         return -2;
     close(fd);
-    rc = hamlet_tables_load();
+    rc = g_load();
     fflush(stderr);
     if (dup2(saved, STDERR_FILENO) < 0)
         rc = -2;
@@ -424,6 +438,240 @@ static int mode_seven(void)
     return 0;
 }
 
+/* Faults in the marks (request E1-01a). One record of the table, to
+ * take whole out of a copy. */
+#define MARK_REC(name, of, shape, size, least, depth, fill) \
+    "mark        " name "\nof          " of "\nshape       " shape \
+    "\nsize        " size "\nleast       " least "\ndepth       " depth \
+    "\nfill        " fill "\n"
+
+static const fault MARK_FAULTS[] = {
+    { "no-marks", "marks.txt", NULL, NULL, "cannot open" },
+    { "key", "marks.txt", "least       400", "least       400\nglow 1",
+      "mark 'tree': unknown key 'glow'" },
+    { "dup-mark", "marks.txt", "mark        tree_bare", "mark        tree",
+      "duplicate mark 'tree'" },
+    { "dup-field", "marks.txt", "least       400", "least       400\nleast 500",
+      "mark 'tree': 'least' written twice" },
+    /* What it draws. */
+    { "dup-subject", "marks.txt", "of          node tree bare",
+      "of          node tree full", "mark 'tree_bare': draws what mark 'tree' draws" },
+    { "dup-stock", "marks.txt", "of          ground stone", "of          stock",
+      "mark 'stone': draws what mark 'stock' draws" },
+    { "no-of", "marks.txt", "of          node tree full\n", "",
+      "mark 'tree': no of" },
+    { "of-word", "marks.txt", "of          node tree full",
+      "of          forest tree full", "mark 'tree': bad of" },
+    { "of-state", "marks.txt", "of          node tree full",
+      "of          node tree tall", "mark 'tree': bad of" },
+    { "of-short", "marks.txt", "of          node tree full",
+      "of          node tree", "mark 'tree': bad of" },
+    { "of-long", "marks.txt", "of          stock", "of          stock pile",
+      "mark 'stock': bad of" },
+    { "of-node", "marks.txt", "of          node tree full",
+      "of          node elm full", "mark 'tree': no node 'elm'" },
+    { "of-material", "marks.txt", "of          ground dirt",
+      "of          ground mud", "mark 'dirt': no material 'mud'" },
+    { "of-form", "marks.txt", "of          thing log", "of          thing plank",
+      "mark 'log': no form 'plank'" },
+    { "of-held", "marks.txt", "of          held log", "of          held plank",
+      "mark 'log_held': no form 'plank'" },
+    { "of-kind", "marks.txt", "of          creature folk",
+      "of          creature nobody", "mark 'folk': no kind 'nobody'" },
+    /* Its shape and its size. */
+    { "no-shape", "marks.txt", "of          node tree full\nshape       disc\n",
+      "of          node tree full\n", "mark 'tree': no shape" },
+    { "shape", "marks.txt", "of          node tree full\nshape       disc",
+      "of          node tree full\nshape       star", "mark 'tree': bad shape" },
+    { "ground-disc", "marks.txt", "of          ground dirt\nshape       rect",
+      "of          ground dirt\nshape       disc",
+      "mark 'dirt': ground and stock are rect" },
+    { "stock-disc", "marks.txt", "of          stock\nshape       rect",
+      "of          stock\nshape       disc",
+      "mark 'stock': ground and stock are rect" },
+    { "ground-size", "marks.txt", "shape       rect\nsize        -\nleast       -\ndepth       0\nfill        ECE7DB",
+      "shape       rect\nsize        x 100  y 100\nleast       -\ndepth       0\nfill        ECE7DB",
+      "mark 'dirt': ground and stock are their tiles" },
+    { "no-size", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        -\nleast       400", "mark 'tree': no size" },
+    { "size-gone", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "least       400", "mark 'tree': no size" },
+    { "size-odd", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 850  y 900  z 6000\nleast       400",
+      "mark 'tree': size is not in whole hundreds" },
+    { "size-odd-y", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 900  y 910  z 6000\nleast       400",
+      "mark 'tree': size is not in whole hundreds" },
+    { "size-big", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 4100  y 900  z 6000\nleast       400", "mark 'tree': bad size" },
+    { "size-none", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 0  y 900  z 6000\nleast       400", "mark 'tree': bad size" },
+    { "size-part", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 900  y 900\nleast       400", "mark 'tree': bad size" },
+    { "size-name", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 900  w 900  z 6000\nleast       400", "mark 'tree': bad size" },
+    { "size-tall", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 900  y 900  z 8100\nleast       400", "mark 'tree': bad size" },
+    { "size-odd-z", "marks.txt", "size        x 900  y 900  z 6000\nleast       400",
+      "size        x 900  y 900  z 6050\nleast       400",
+      "mark 'tree': size is not in whole hundreds" },
+    /* Its least. */
+    { "least-creature", "marks.txt", "size        x 600  y 600  z 1700\nleast       -",
+      "size        x 600  y 600  z 1700\nleast       300",
+      "mark 'folk': least is for a thing or a full node" },
+    { "least-bare", "marks.txt", "size        x 300  y 300  z 600\nleast       -\ndepth       4",
+      "size        x 300  y 300  z 600\nleast       300\ndepth       4",
+      "mark 'tree_bare': least is for a thing or a full node" },
+    { "least-over", "marks.txt", "least       400", "least       1000",
+      "mark 'tree': least is for a thing or a full node, and is no more "
+      "than size x" },
+    { "least-small", "marks.txt", "least       400", "least       50",
+      "mark 'tree': bad least" },
+    { "least-word", "marks.txt", "least       400", "least       some",
+      "mark 'tree': bad least" },
+    /* Its depth and its fill. */
+    { "no-depth", "marks.txt", "least       400\ndepth       4\n",
+      "least       400\n", "mark 'tree': no depth" },
+    { "depth", "marks.txt", "least       400\ndepth       4",
+      "least       400\ndepth       16", "mark 'tree': bad depth" },
+    { "depth-under", "marks.txt", "least       400\ndepth       4",
+      "least       400\ndepth       -1", "mark 'tree': bad depth" },
+    { "no-fill", "marks.txt", "fill        2E6E32\n", "",
+      "mark 'tree': no fill" },
+    { "fill-short", "marks.txt", "fill        2E6E32", "fill        2E6E3",
+      "mark 'tree': bad fill" },
+    { "fill-long", "marks.txt", "fill        2E6E32", "fill        2E6E320",
+      "mark 'tree': bad fill" },
+    { "fill-hex", "marks.txt", "fill        2E6E32", "fill        2E6E3G",
+      "mark 'tree': bad fill" },
+    { "fill-hash", "marks.txt", "fill        2E6E32", "fill        #2E6E3",
+      "mark 'tree': bad fill" },
+    /* Everything the plate can show has its mark. */
+    { "lacks-ground", "marks.txt",
+      MARK_REC("sand", "ground sand", "rect", "-", "-", "0", "E3D5A3"), "",
+      "marks.txt has no mark of ground sand" },
+    { "lacks-stock", "marks.txt",
+      MARK_REC("stock", "stock", "rect", "-", "-", "1", "D4CCB8"), "",
+      "marks.txt has no mark of stock" },
+    { "lacks-full", "marks.txt",
+      MARK_REC("tree", "node tree full", "disc", "x 900  y 900  z 6000", "400",
+               "4",
+               "2E6E32"), "", "marks.txt has no mark of node tree full" },
+    { "lacks-bare", "marks.txt",
+      MARK_REC("bush_bare", "node bush bare", "disc", "x 700  y 700  z 800", "-",
+               "4", "6F9B4A"), "", "marks.txt has no mark of node bush bare" },
+    { "lacks-thing", "marks.txt",
+      MARK_REC("log", "thing log", "rect", "x 900  y 900  z 900", "300", "2",
+               "8A5A2B"), "", "marks.txt has no mark of thing log" },
+    { "lacks-held", "marks.txt",
+      MARK_REC("bunch_held", "held bunch", "disc", "x 300  y 300  z 300", "-",
+               "6",
+               "8E2B57"), "", "marks.txt has no mark of held bunch" },
+    { "lacks-creature", "marks.txt",
+      MARK_REC("folk", "creature folk", "disc", "x 600  y 600  z 1700", "-", "5",
+               "202124"), "", "marks.txt has no mark of creature folk" }
+};
+enum { NMARK_FAULTS = sizeof MARK_FAULTS / sizeof MARK_FAULTS[0] };
+
+static int mode_marks_refuse(void)
+{
+    char path[PATH_CAP];
+    int i;
+
+    /* A folder with no marks still loads the six. */
+    if (fresh(1) != 0 || path_of(path, g_tmp, "marks.txt") != 0 ||
+        remove(path) != 0)
+        return fail("cannot copy the tables");
+    if (load_captured() != 0 || hamlet_tab_node_count() < 1) {
+        fprintf(stderr, "tables: the six were refused without the marks:\n%s",
+                g_err);
+        return 1;
+    }
+    g_load = hamlet_marks_load;
+    for (i = 0; i < NMARK_FAULTS; i++) {
+        if (must_refuse(&MARK_FAULTS[i], 1) != 0)
+            return 1;
+        if (hamlet_tab_mark_count() != 0 ||
+            hamlet_tab_mark_of(HAMLET_MARK_STOCK, -1) != NULL)
+            return fail("refused marks were left behind");
+    }
+    if (fresh(1) != 0 || load_captured() != 0) {
+        fprintf(stderr, "tables: the good marks were refused:\n%s", g_err);
+        return 1;
+    }
+    printf("faults %d\n", NMARK_FAULTS);
+    return 0;
+}
+
+/* The marks as they are written (defs/marks.txt), a few by hand. */
+static int mode_marks(void)
+{
+    const hamlet_mark *m;
+    int tree, bush, boulder, log, bunch, folk, dirt, i, n;
+
+    if (hamlet_tab_mark_count() != 0 || hamlet_tab_mark(0) != NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_STOCK, -1) != NULL)
+        return fail("there are marks before any were loaded");
+    if (hamlet_marks_load() != 0)
+        return fail("the marks were refused");
+    /* The load brought the six with it, and a second load is kept. */
+    if (hamlet_tab_world_get() == NULL || hamlet_marks_load() != 0)
+        return fail("the marks loaded without the six, or not twice");
+    tree = hamlet_tab_node_id("tree");
+    bush = hamlet_tab_node_id("bush");
+    boulder = hamlet_tab_node_id("boulder");
+    log = hamlet_tab_form_id("log");
+    bunch = hamlet_tab_form_id("bunch");
+    folk = hamlet_defs_kind_id("folk");
+    dirt = hamlet_defs_material_id("dirt");
+    n = hamlet_tab_mark_count();
+    if (n != 15 || hamlet_tab_mark(n) != NULL || hamlet_tab_mark(-1) != NULL)
+        return fail("there are not fifteen marks");
+    for (i = 0; i < n; i++) {
+        m = hamlet_tab_mark(i);
+        if (m == NULL || hamlet_tab_mark_of(m->of, m->ref) != m)
+            return fail("a mark is not the mark of what it draws");
+    }
+    m = hamlet_tab_mark_of(HAMLET_MARK_NODE_FULL, tree);
+    if (m == NULL || strcmp(m->name, "tree") != 0 ||
+        m->shape != HAMLET_SHAPE_DISC || m->size[0] != 900 ||
+        m->size[1] != 900 || m->size[2] != 6000 || m->least != 400 ||
+        m->depth != 4 ||
+        m->fill != 0x2E6E32ul)
+        return fail("the mark of a full tree is not as written");
+    m = hamlet_tab_mark_of(HAMLET_MARK_NODE_BARE, tree);
+    if (m == NULL || m->size[0] != 300 || m->least != 0 ||
+        m->fill != 0x7FAE82ul)
+        return fail("the mark of a bare tree is not as written");
+    m = hamlet_tab_mark_of(HAMLET_MARK_GROUND, dirt);
+    if (m == NULL || m->shape != HAMLET_SHAPE_RECT || m->size[0] != 0 ||
+        m->size[1] != 0 || m->size[2] != 0 || m->least != 0 ||
+        m->depth != 0 || m->fill != 0xECE7DBul)
+        return fail("the mark of dirt is not as written");
+    m = hamlet_tab_mark_of(HAMLET_MARK_STOCK, 7);
+    if (m == NULL || m->ref != -1 || m->depth != 1 || m->fill != 0xD4CCB8ul)
+        return fail("the mark of the stockpile is not as written");
+    m = hamlet_tab_mark_of(HAMLET_MARK_THING, log);
+    if (m == NULL || m->shape != HAMLET_SHAPE_RECT || m->least != 300 ||
+        m->depth != 2)
+        return fail("the mark of a log is not as written");
+    m = hamlet_tab_mark_of(HAMLET_MARK_HELD, bunch);
+    if (m == NULL || m->shape != HAMLET_SHAPE_DISC || m->size[0] != 300 ||
+        m->depth != 6 || m->fill != 0x8E2B57ul)
+        return fail("the mark of a bunch in hand is not as written");
+    m = hamlet_tab_mark_of(HAMLET_MARK_CREATURE, folk);
+    if (m == NULL || m->size[0] != 600 || m->size[2] != 1700 ||
+        m->depth != 5 || m->fill != 0x202124ul)
+        return fail("the mark of the founders' kind is not as written");
+    /* A boulder is never bare, and has no such mark; a bush has. */
+    if (hamlet_tab_mark_of(HAMLET_MARK_NODE_BARE, boulder) != NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_NODE_BARE, bush) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_GROUND, -1) != NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_THING, 999) != NULL)
+        return fail("there is a mark of what nothing draws");
+    return 0;
+}
+
 static int mode_load(void)
 {
     const hamlet_tab_world *w;
@@ -566,16 +814,19 @@ int main(int argc, char **argv)
         hamlet_tables_schema(stdout);
         return 0;
     }
-    if (strcmp(m, "text") == 0) {
+    if (strcmp(m, "text") == 0 || strcmp(m, "text-marked") == 0) {
         char hex[65];
 
-        if (hamlet_tables_load() != 0)
+        if (hamlet_tables_load() != 0 ||
+            (m[4] == '-' && hamlet_marks_load() != 0))
             return 1;
         hamlet_tables_write(stdout);
         hamlet_tables_sha256(hex);
         printf("%s\n", hex);
         return 0;
     }
+    if (strcmp(m, "marks") == 0)
+        return mode_marks();
     if (strcmp(m, "old") == 0 && argc > 2 && strcmp(argv[2], "list") == 0)
         return mode_old("list");
     g_src = getenv("HAMLET_TEST_SRC");
@@ -590,6 +841,8 @@ int main(int argc, char **argv)
         return mode_old(argc > 2 ? argv[2] : NULL);
     if (strcmp(m, "seven") == 0)
         return mode_seven();
+    if (strcmp(m, "marks-refuse") == 0)
+        return mode_marks_refuse();
     fprintf(stderr, "tables: unknown mode\n");
     return BAD_MODE;
 }
