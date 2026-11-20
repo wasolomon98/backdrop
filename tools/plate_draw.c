@@ -113,9 +113,9 @@ sigl_ptfx plate_view_fx(const plate_view *v, int w, int h, long long x,
     long long dx = x - v->x, dy = y - v->y, dz = z - v->z;
     sigl_ptfx o;
 
-    /* In pixels times 256: a metre east is half a tile across and a
-     * quarter of one down the canvas, a metre north half a tile back
-     * across and a quarter down, a metre up five eighths of a tile up. */
+    /* In pixels times 256, from the canvas's middle: a metre east is
+     * half a tile across and a quarter up, a metre north half a tile
+     * back across and a quarter up, a metre up five eighths up. */
     o.x = (int32_t)(w * 128LL + fdiv((dx - dy) * v->tile * 128, TILE_MM));
     o.y = (int32_t)(h * 128LL - fdiv((dx + dy) * v->tile * 64 +
                                      dz * v->tile * 160, TILE_MM));
