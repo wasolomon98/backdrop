@@ -46,6 +46,14 @@ members     -
 glyph       D
 note        a pour the Nursery has not yet set down on a plate; no parts or test yet (N103)
 
+
+category    fish
+status      named_only
+source      design
+members     -
+glyph       f
+note        ruled creature category for fish (Solomon, 21 November 2026, 1:48 PM CT); no fish creature kind in this slice; the item is the fish form
+
 category    goblinoid
 status      named_only
 source      suggestion

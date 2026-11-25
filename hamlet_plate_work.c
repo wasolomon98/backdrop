@@ -2,8 +2,9 @@
  * hamlet_plate_work.c -- H3 work: grow the stockpile, mine stone,
  * fell trees through the hinge stub, fish at the shore, plant a bush.
  *
- * Work times, the felling spread, the starting tilt, and the fish
- * yield are placeholders, not book numbers. Integer math only. C99.
+ * Work times, the felling spread, the starting tilt, the fish
+ * yield, and the trunk/stump/root volume split are placeholders,
+ * not book numbers. Integer math only. C99.
  * athanor is not called; GREY GOO owns the real hinge stepper.
  */
 #include "hamlet_plate_in.h"
@@ -125,11 +126,11 @@ long long hamlet_plate_mine_need(const hamlet_plate *p, int x, int y)
 
 void hamlet_pl_mine_refresh(hamlet_plate *p, int x, int y)
 {
-    int col, z, i;
+    int col, z, i, units = 0;
     const hamlet_fill *f;
     long long need = 0;
 
-    if (p == NULL || p->mine_need == NULL)
+    if (p == NULL || p->mine_need == NULL || p->mine_units == NULL)
         return;
     col = pl_col(p, x, y);
     if (col < 0)
@@ -146,12 +147,15 @@ void hamlet_pl_mine_refresh(hamlet_plate *p, int x, int y)
                     continue;
                 form = mine_form_of((int)f->slot[i].mat);
                 fr = hamlet_tab_form(form);
-                if (fr != NULL)
+                if (fr != NULL) {
                     need += fr->ml * (long long)HAMLET_MINE_UNITS;
+                    units += hamlet_tab_occupancy(form) * HAMLET_MINE_UNITS;
+                }
             }
         }
     }
     p->mine_need[col] = need;
+    p->mine_units[col] = units;
 }
 
 void hamlet_pl_mine_fresh(hamlet_plate *p)
@@ -175,8 +179,11 @@ static int grow_col_ok(const hamlet_plate *p, int x, int y)
     if (p->site[col] >= 0 || hamlet_pl_stock_index(p, col) >= 0)
         return 0;
     /* Lying goods become the settlement's when the tile joins the
-     * stockpile. A body on the tile is stepped aside in stock_grow. */
+     * stockpile. A body on the tile is stepped aside in stock_grow.
+     * A pile already over a cell's occupancy cannot join. */
     if (p->node_at != NULL && p->node_at[col] >= 0)
+        return 0;
+    if (hamlet_pl_lying_units(p, col) > (long long)HAMLET_STOCK_UNITS)
         return 0;
     return 1;
 }
@@ -322,6 +329,34 @@ int hamlet_plate_stock_grow(hamlet_plate *p)
     return 0;
 }
 
+/* A felling column is about to lose its node; that room is free
+ * for the logs, so they may rest on the stump as they used to.
+ * Neighbours are only tried when even that would overflow. A
+ * stockpile cell is also bound by occupancy: millilitre room may
+ * remain after the cell is full. credit_units is occupancy about
+ * to be taken off dest (a chop of the body on its own tile). */
+static int dest_fits(const hamlet_plate *p, int dest, long long need_ml,
+                     long long need_units, int tree_col,
+                     long long credit_units)
+{
+    long long r;
+    int x, y;
+
+    if (dest < 0 || need_ml < 0 || need_units < 0)
+        return 0;
+    r = hamlet_pl_room(p, dest, 0);
+    if (tree_col >= 0 && dest == tree_col)
+        r += hamlet_pl_node_room(p, dest);
+    if (r < need_ml)
+        return 0;
+    x = pl_x(p, dest);
+    y = pl_y(p, dest);
+    if (hamlet_plate_is_stock(p, x, y) &&
+        hamlet_plate_stock_free(p, x, y) + credit_units < need_units)
+        return 0;
+    return 1;
+}
+
 int hamlet_plate_mine_at(hamlet_plate *p, int x, int y, int dest_col)
 {
     int z, i, laid = 0;
@@ -329,7 +364,7 @@ int hamlet_plate_mine_at(hamlet_plate *p, int x, int y, int dest_col)
     const hamlet_fill *f;
     hamlet_mcount take[HAMLET_MAT_SLOTS];
     int ntake = 0;
-    long long need;
+    long long need, need_u;
 
     if (p == NULL)
         return -1;
@@ -344,6 +379,7 @@ int hamlet_plate_mine_at(hamlet_plate *p, int x, int y, int dest_col)
     if (f == NULL)
         return -1;
     need = 0;
+    need_u = 0;
     for (i = 0; i < f->nmat; i++) {
         int form, mat;
         const hamlet_form *fr;
@@ -363,8 +399,10 @@ int hamlet_plate_mine_at(hamlet_plate *p, int x, int y, int dest_col)
         take[ntake].n = (uint8_t)HAMLET_MINE_UNITS;
         ntake++;
         need += fr->ml * (long long)HAMLET_MINE_UNITS;
+        need_u += (long long)HAMLET_MINE_UNITS *
+                  (long long)hamlet_tab_occupancy(form);
     }
-    if (ntake == 0 || hamlet_pl_room(p, dest_col, 0) < need)
+    if (ntake == 0 || !dest_fits(p, dest_col, need, need_u, -1, 0))
         return -1;
     for (i = 0; i < ntake; i++) {
         if (hamlet_plate_fill_sub(p, x, y, z, take[i].mat,
@@ -400,22 +438,10 @@ int hamlet_plate_mine_at(hamlet_plate *p, int x, int y, int dest_col)
     return laid > 0 ? 0 : -1;
 }
 
-/* A felling column is about to lose its node; that room is free
- * for the logs, so they may rest on the stump as they used to.
- * Neighbours are only tried when even that would overflow. */
-static long long fell_dest_room(const hamlet_plate *p, int dest, int tree_col)
-{
-    long long r = hamlet_pl_room(p, dest, 0);
-
-    if (dest == tree_col)
-        r += hamlet_pl_node_room(p, dest);
-    return r;
-}
-
 int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
                          long long tick, int chopping_bonus)
 {
-    int col, kind = -1, form, mat, nlogs, i, dest;
+    int col, kind = -1, mat, dest;
     long long left, piece;
     const hamlet_node_kind *k;
     const hamlet_form *lf, *tf;
@@ -441,13 +467,12 @@ int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
     if (lf == NULL || lf->ml <= 0)
         return -1;
     left = hamlet_pl_node_amount(p, col, &kind);
-    if (left < lf->ml)
+    if (left < 1)
         return -1;
-    nlogs = (int)(left / lf->ml);
-    if (nlogs < 1)
-        nlogs = 1;
-    if (nlogs > HAMLET_HINGE_LOGS_MAX)
-        nlogs = HAMLET_HINGE_LOGS_MAX;
+    /* Roots first, so the split can conserve against wood already
+     * in the ground. */
+    if (hamlet_plate_place_roots(p) != 0)
+        return -1;
     cx = cy = 0;
     chopper = NULL;
     if (who > 0 && who <= p->ncreature)
@@ -472,60 +497,140 @@ int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
     in.tilt = HAMLET_FELL_TILT;
     in.length_mm = tf != NULL && tf->size[2] > 0 ? (uint32_t)tf->size[2]
                                                  : (uint32_t)PL_TILE_MM;
-    in.nlogs = (uint32_t)nlogs;
+    in.nlogs = 1;
     hamlet_hinge_land(&in, &out);
-    form = k->piece;
-    mat = k->material;
-    piece = lf->ml;
-    for (i = 0; i < (int)out.n; i++) {
-        int tx = hamlet_pl_fdiv(out.log[i].x, PL_TILE_MM);
-        int ty = hamlet_pl_fdiv(out.log[i].y, PL_TILE_MM);
+    {
+        long long trunk_ml, stump_ml, roots_ml;
+        int trunk_form, stump_form, wood, ntrunk, nstump;
+        const hamlet_form *trf, *stf;
+        hamlet_thing *tr, *st;
+        static const int dx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+        static const int dy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 
-        dest = pl_col(p, tx, ty);
-        if (dest < 0 || !hamlet_ground_dry(&p->ground, tx, ty) ||
-            fell_dest_room(p, dest, col) < piece)
+        /* Roots have already been placed (or already stood) for this
+         * grown amount. trunk + stump + roots = grown, less a snap
+         * remainder smaller than a log. */
+        wood = k->material;
+        pl_tree_split(left, lf->ml, (long)HAMLET_ML_PER_PART,
+                      &trunk_ml, &stump_ml, &roots_ml);
+        /* Roots already in the ground for a seed-made tree are paid.
+         * A tree that came up later could not claim those fills; its
+         * root share joins the trunk so the grown amount is conserved. */
+        {
+            hamlet_pnode *cur = p->node_at != NULL && p->node_at[col] >= 0
+                                    ? &p->node[p->node_at[col]] : NULL;
+
+            if (cur != NULL && cur->born >= 0)
+                trunk_ml += roots_ml;
+        }
+        trunk_form = pl_trunk_form();
+        stump_form = pl_stump_form();
+        trf = hamlet_tab_form(trunk_form);
+        stf = hamlet_tab_form(stump_form);
+        if (trf == NULL || trf->ml <= 0 || stf == NULL || stf->ml <= 0)
+            return -1;
+        ntrunk = (int)(trunk_ml / trf->ml);
+        nstump = (int)(stump_ml / stf->ml);
+        piece = trf->ml * (long long)(ntrunk > 0 ? ntrunk : 1);
+        {
+            long long trunk_u = (long long)ntrunk *
+                                (long long)hamlet_tab_occupancy(trunk_form);
+            long long stump_u = (long long)nstump *
+                                (long long)hamlet_tab_occupancy(stump_form);
+            int ki, alt, ax, ay;
+
             dest = col;
-        if (dest < 0 || fell_dest_room(p, dest, col) < piece) {
-            static const int dx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
-            static const int dy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
-            int k, alt = -1, ax, ay;
+            if (out.n > 0) {
+                int tx = hamlet_pl_fdiv(out.log[0].x, PL_TILE_MM);
+                int ty = hamlet_pl_fdiv(out.log[0].y, PL_TILE_MM);
 
-            for (k = 0; k < 8; k++) {
-                ax = x + dx[k];
-                ay = y + dy[k];
-                alt = pl_col(p, ax, ay);
-                if (alt >= 0 && hamlet_ground_dry(&p->ground, ax, ay) &&
-                    fell_dest_room(p, alt, col) >= piece) {
+                alt = pl_col(p, tx, ty);
+                if (alt >= 0 && hamlet_ground_dry(&p->ground, tx, ty) &&
+                    dest_fits(p, alt, piece,
+                              trunk_u + (alt == col ? stump_u : 0),
+                              col, 0))
                     dest = alt;
-                    break;
+            }
+            if (dest == col ||
+                !dest_fits(p, dest, piece,
+                           trunk_u + (dest == col ? stump_u : 0), col, 0)) {
+                for (ki = 0; ki < 8; ki++) {
+                    ax = x + dx[ki];
+                    ay = y + dy[ki];
+                    alt = pl_col(p, ax, ay);
+                    if (alt >= 0 && hamlet_ground_dry(&p->ground, ax, ay) &&
+                        dest_fits(p, alt, piece,
+                                  trunk_u + (alt == col ? stump_u : 0),
+                                  col, 0)) {
+                        dest = alt;
+                        break;
+                    }
                 }
             }
+            if (dest < 0 ||
+                !dest_fits(p, dest, piece,
+                           trunk_u + (dest == col ? stump_u : 0), col, 0)) {
+                int n = pl_ncol(p), best = -1, bestd = 1 << 30, c;
+
+                for (c = 0; c < n; c++) {
+                    int d, cx, cy;
+
+                    cx = pl_x(p, c);
+                    cy = pl_y(p, c);
+                    if (!hamlet_ground_dry(&p->ground, cx, cy))
+                        continue;
+                    if (!dest_fits(p, c, piece,
+                                   trunk_u + (c == col ? stump_u : 0),
+                                   col, 0))
+                        continue;
+                    d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+                    if (d < bestd) {
+                        bestd = d;
+                        best = c;
+                    }
+                }
+                dest = best;
+            }
+            mat = wood;
+            if (ntrunk > 0) {
+                if (dest < 0 ||
+                    !dest_fits(p, dest, ntrunk * trf->ml,
+                               trunk_u + (dest == col ? stump_u : 0), col, 0) ||
+                    (tr = hamlet_pl_lay(p, dest, trunk_form, mat, 0,
+                                        ntrunk)) == NULL)
+                    return -1;
+            } else {
+                tr = NULL;
+            }
+            if (nstump > 0) {
+                if (!dest_fits(p, col, nstump * stf->ml, stump_u, col, 0) ||
+                    (st = hamlet_pl_lay(p, col, stump_form, mat, 0,
+                                        nstump)) == NULL)
+                    return -1;
+            } else {
+                st = NULL;
+            }
         }
-        if (dest < 0 || fell_dest_room(p, dest, col) < piece ||
-            hamlet_pl_lay(p, dest, form, mat, 0, 1) == NULL)
+        (void)st;
+        n = hamlet_pl_node_touch(p, col);
+        if (n == NULL)
             return -1;
+        e = hamlet_pl_event(p, HAMLET_PEV_FELL);
+        e->who = who;
+        e->node = 1;
+        e->nx = x;
+        e->ny = y;
+        e->nz = pl_z(p, col);
+        e->form = trunk_form;
+        e->material = mat;
+        e->count = (long)ntrunk;
+        /* The node is spent in full; criterion 10 keys off this ml. */
+        e->ml = left;
+        e->thing = tr != NULL ? tr->id : 0;
+        e->x = x;
+        e->y = y;
+        e->z = pl_z(p, col);
     }
-    /* Logs the hinge could not place still come to rest at the stump. */
-    for (i = (int)out.n; i < nlogs; i++) {
-        if (hamlet_pl_lay(p, col, form, mat, 0, 1) == NULL)
-            return -1;
-    }
-    n = hamlet_pl_node_touch(p, col);
-    if (n == NULL)
-        return -1;
-    e = hamlet_pl_event(p, HAMLET_PEV_FELL);
-    e->who = who;
-    e->node = 1;
-    e->nx = x;
-    e->ny = y;
-    e->nz = pl_z(p, col);
-    e->form = form;
-    e->material = mat;
-    e->count = (long)nlogs;
-    e->ml = (long long)nlogs * piece;
-    e->x = x;
-    e->y = y;
-    e->z = pl_z(p, col);
     e = hamlet_pl_event(p, HAMLET_PEV_SPENT);
     e->who = who;
     e->node = 1;
@@ -547,6 +652,79 @@ int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
     return 0;
 }
 
+
+int hamlet_plate_chop_at(hamlet_plate *p, int thing, int who)
+{
+    hamlet_thing *src, *log;
+    const hamlet_form *f, *lf;
+    int col, log_form, dest;
+    hamlet_pevent *e;
+
+    if (p == NULL)
+        return -1;
+    src = hamlet_pl_thing(p, thing);
+    if (src == NULL || src->holder != 0 || src->count < 1)
+        return -1;
+    if (src->reserved != 0 && src->reserved != who)
+        return -1;
+    f = hamlet_tab_form(src->form);
+    if (f == NULL || !pl_is_chop_form(src->form))
+        return -1;
+    log_form = pl_fell_piece();
+    lf = hamlet_tab_form(log_form);
+    if (lf == NULL || lf->ml <= 0)
+        return -1;
+    col = pl_col(p, src->x, src->y);
+    dest = col;
+    {
+        long long log_u = (long long)hamlet_tab_occupancy(log_form);
+        long long src_u = (long long)hamlet_tab_occupancy(src->form);
+        static const int dx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+        static const int dy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+        int i, alt;
+
+        if (dest < 0 ||
+            !dest_fits(p, dest, lf->ml, log_u, -1, src_u)) {
+            dest = -1;
+            for (i = 0; i < 8; i++) {
+                alt = pl_col(p, src->x + dx[i], src->y + dy[i]);
+                if (alt >= 0 &&
+                    dest_fits(p, alt, lf->ml, log_u, -1, 0)) {
+                    dest = alt;
+                    break;
+                }
+            }
+        }
+        if (dest < 0 || !dest_fits(p, dest, lf->ml, log_u, -1,
+                                   dest == col ? src_u : 0))
+            return -1;
+    }
+    {
+        int mat = src->material;
+
+        src->count -= 1;
+        hamlet_pl_unlay(p, src, 1);
+        if (src->count < 1) {
+            hamlet_pl_thing_free(p, src);
+            src = NULL;
+        }
+        log = hamlet_pl_lay(p, dest, log_form, mat, 0, 1);
+    }
+    if (log == NULL)
+        return -1;
+    e = hamlet_pl_event(p, HAMLET_PEV_CHOP);
+    e->who = who;
+    e->thing = log->id;
+    e->form = log_form;
+    e->material = log->material;
+    e->count = 1;
+    e->ml = lf->ml;
+    e->x = pl_x(p, dest);
+    e->y = pl_y(p, dest);
+    e->z = pl_z(p, dest);
+    return 0;
+}
+
 int hamlet_plate_fish_at(hamlet_plate *p, int dest_col)
 {
     int form, mat, x, y;
@@ -565,7 +743,8 @@ int hamlet_plate_fish_at(hamlet_plate *p, int dest_col)
     if (f == NULL)
         return -1;
     mat = f->material;
-    if (hamlet_pl_room(p, dest_col, 0) < f->ml)
+    if (!dest_fits(p, dest_col, f->ml,
+                   (long long)hamlet_tab_occupancy(form), -1, 0))
         return -1;
     t = hamlet_pl_lay(p, dest_col, form, mat, 0, 1);
     if (t == NULL)

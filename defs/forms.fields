@@ -12,3 +12,6 @@ size           parts(x:int(1..100000) y:int(1..100000) z:int(1..100000))      mm
 hands          int(0..2)                                                      -      no    hands that hold it; 0 for what is not held (THING-8)
 fixed          int(0..1)                                                      -      no    1 for a fixture (THING-20)
 glyph          char                                                           -      yes   how the plate's map prints it; on a form that is some node's piece
+occupancy      int(1..64)                                                     units  yes   stockpile units one item takes; 2 for stone (ruled); others PLACEHOLDER
+tags           words                                                          -      yes   item tags; fish writes Meat Food Raw (ruled)
+nutrition      int(1..1000000)                                                -      yes   PLACEHOLDER nutrition units

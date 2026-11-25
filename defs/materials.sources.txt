@@ -20,3 +20,8 @@ sand      density  1600  memory: dry sand in bulk
 stone     density  2700  memory: granite
 water     density  1000  memory: fresh water
 wood      density  700   memory: seasoned oak
+
+# H4a vein ores: rounded mineral densities from memory, for Scribe to cite.
+copper    density  4200  memory: chalcopyrite, about 4.2 g/cm3
+iron      density  5300  memory: hematite, about 5.26 g/cm3, rounded
+tin       density  7000  memory: cassiterite, about 6.98-7.01 g/cm3, rounded

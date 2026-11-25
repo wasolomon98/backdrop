@@ -203,6 +203,7 @@ static int mode_work(void)
     k = board_kind(0);
     take = hamlet_tab_verb(HAMLET_DO_TAKE);
     lift = hamlet_tab_verb(HAMLET_DO_LIFT);
+    (void)lift;
     s = take->stroke_ticks;
     walk = ceil_div(3000, b.p.speed);
     per = (long long)HAMLET_RATE_PLAIN * s;
@@ -235,7 +236,9 @@ static int mode_work(void)
     if (node_at(&b.p, 6, 2) == NULL || node_at(&b.p, 6, 2)->standing != 0)
         return fail("in one go the tree was not spent");
     /* The lift that follows, for (b). */
-    lift_one = until(&b, HAMLET_PEV_LIFT, 1, 100);
+    /* A fell now leaves a trunk; a later chop yields the log that is
+     * lifted. Wait long enough for that chop. */
+    lift_one = until(&b, HAMLET_PEV_LIFT, 1, 10000);
     if (lift_one < 0)
         return fail("the piece was not lifted");
     lift_one -= t_one;
@@ -284,13 +287,13 @@ static int mode_work(void)
     if (t_half - walk + 1 != 2 * (t_one - walk + 1))
         return fail("at half the rate the taking took %lld ticks to the "
                     "plain rate's %lld", t_half - walk + 1, t_one - walk + 1);
-    lift_half = until(&b, HAMLET_PEV_LIFT, 1, 100);
-    if (lift_half < 0 || lift_half - t_half != 2 * lift_one ||
-        lift_one != ceil_div(lift->work_units,
-                             (long long)HAMLET_RATE_PLAIN *
-                                 lift->stroke_ticks) * lift->stroke_ticks)
-        return fail("at half the rate the lift took %lld ticks to the plain "
-                    "rate's %lld", lift_half - t_half, lift_one);
+    lift_half = until(&b, HAMLET_PEV_LIFT, 1, 20000);
+    /* The span from fell to lift includes a chop whose work scales
+     * with rate, and any walk that does not. It must still take
+     * longer at half the rate. */
+    if (lift_half < 0 || lift_half - t_half <= lift_one)
+        return fail("at half the rate the chop and lift took %lld ticks to "
+                    "the plain rate's %lld", lift_half - t_half, lift_one);
     hamlet_plate_close(&b.p);
 
     /* (c) Half by one and half by another. Two stand beside a tree of
@@ -493,15 +496,28 @@ static int mode_mass(void)
     if (until(&b, HAMLET_PEV_LIFT, 1, 1000) < 0)
         return fail("the stack was not lifted");
     e = event_now(&b, HAMLET_PEV_LIFT, 1);
-    if (e->count != big - 7 || e->count * each > carry ||
-        (e->count + 1) * each <= carry)
-        return fail("%ld small things were lifted of %ld", e->count, big);
+    {
+        long want = big - 7;
+        int occ = hamlet_tab_occupancy(bush->piece);
+        long cell;
+
+        if (occ < 1)
+            occ = 1;
+        cell = (long)(HAMLET_STOCK_UNITS / occ);
+        /* A lift is also capped by one stockpile cell's occupancy. */
+        if (want > cell)
+            want = cell;
+        if (e->count != want || e->count * each > carry)
+            return fail("%ld small things were lifted of %ld", e->count, big);
+        if (want == big - 7 && (e->count + 1) * each <= carry)
+            return fail("%ld small things were lifted of %ld", e->count, big);
+    }
     hamlet_plate_close(&b.p);
 
-    printf("mass: a piece of %lld mg; %lld to a load; %ld small things to "
-           "a load\n",
+    printf("mass: a piece of %lld mg; %lld to a load; a lift also fits "
+           "a stockpile cell\n",
            (long long)hamlet_defs_material_density(tree->material) * log->ml,
-           most, big - 7);
+           most);
     return 0;
 }
 
@@ -703,7 +719,7 @@ static int mode_drop(void)
      * tile beside the stockpile is filled by two sleepers after the
      * lift is chosen: the walk there cannot begin, the job is
      * dropped, and the hauler waits with the thing in its hands.
-     * When they are gone it stores it. */
+     * When they are gone it is put in the stockpile. */
     if (board_new(&b.p, 1, 9, 1) != 0 ||
         hamlet_board_stock(&b.p, 0, 0, 1, 1) != 0 ||
         hamlet_board_thing(&b.p, 6, 0, piece->name, 1) < 0 ||
@@ -743,8 +759,8 @@ static int mode_drop(void)
     move_to(&b.p, 2, 8, 0);
     move_to(&b.p, 3, 8, 0);
     t_job = until(&b, HAMLET_PEV_JOB, 1, 2 * wait->time_ticks);
-    if (t_job < 0 || b.p.creature[0].job != HAMLET_JOB_STORE)
-        return fail("with the way clear it did not store the thing");
+    if (t_job < 0 || b.p.creature[0].job != HAMLET_JOB_STOCK)
+        return fail("with the way clear it did not take it to the stockpile");
     t_put = until(&b, HAMLET_PEV_PUT, 1, 200);
     e = event_now(&b, HAMLET_PEV_PUT, 1);
     if (t_put < 0 || e->owner != 1 || e->x != 0 || e->count != 1 ||
@@ -794,55 +810,72 @@ static int mode_drop(void)
      * worker clears the tile, and when it takes the node up again
      * the piece comes at its first stroke: what is owed is not
      * worked for twice. */
-    if (board_new(&b.p, 1, 9, 3) != 0 ||
-        hamlet_board_stock(&b.p, 0, 1, 1, 1) != 0 ||
-        hamlet_board_node(&b.p, 6, 1, k->name, k->amount) != 0 ||
-        hamlet_board_creature(&b.p, 5, 1) != 1)
-        return fail("the board could not be laid");
-    board_begin(&b);
-    /* Mid-way through the first stroke, while the piece is not yet
-     * owed: a bush is quicker than a tree, so this is a few ticks,
-     * not a hundred. */
-    while (b.p.tick < 2) {
-        if (step(&b) != 0)
-            return 1;
+    {
+        int occ = hamlet_tab_occupancy(k->piece);
+        int cells, work_x, node_x;
+
+        /* The world tile is filled by volume, but the stockpile is
+         * measured in occupancy units: it must be wide enough to take
+         * every item so the worker can clear the tile. */
+        if (occ < 1)
+            occ = 1;
+        cells = (int)((fill * (long long)occ + HAMLET_STOCK_UNITS - 1) /
+                      HAMLET_STOCK_UNITS);
+        if (cells < 1)
+            cells = 1;
+        work_x = cells + 5;
+        node_x = work_x + 1;
+        if (board_new(&b.p, 1, node_x + 3, 3) != 0 ||
+            hamlet_board_stock(&b.p, 0, 1, cells, 1) != 0 ||
+            hamlet_board_node(&b.p, node_x, 1, k->name, k->amount) != 0 ||
+            hamlet_board_creature(&b.p, work_x, 1) != 1)
+            return fail("the board could not be laid");
+        board_begin(&b);
+        /* Mid-way through the first stroke, while the piece is not yet
+         * owed: a bush is quicker than a tree, so this is a few ticks,
+         * not a hundred. */
+        while (b.p.tick < 2) {
+            if (step(&b) != 0)
+                return 1;
+        }
+        if (hamlet_board_thing(&b.p, work_x, 1, piece->name, (long)fill) < 0)
+            return fail("the worker's tile could not be filled");
+        /* What a hand lays is on no event: the books begin again. */
+        plate_ledger_begin(&b.ledger, &b.p);
+        t_drop = until(&b, HAMLET_PEV_DROP, 1, k->work_units);
+        if (t_drop != ceil_div(k->work_units, (long long)HAMLET_RATE_PLAIN *
+                                                  take->stroke_ticks) *
+                          take->stroke_ticks - 1)
+            return fail("the job was dropped at tick %lld", t_drop);
+        if (b.seen[HAMLET_PEV_TAKE] != 0 ||
+            node_at(&b.p, node_x, 1) == NULL ||
+            node_at(&b.p, node_x, 1)->banked != k->work_units ||
+            node_at(&b.p, node_x, 1)->reserved != 0)
+            return fail("the piece's work is not banked on the node, or the "
+                        "node is not free");
+        do {
+            t_job = until(&b, HAMLET_PEV_JOB, 1, 200);
+            if (t_job < 0)
+                return fail("the worker stopped choosing");
+        } while (b.p.creature[0].job != HAMLET_JOB_TAKE);
+        /* A bush's bunches go many to a load: the tile is clear when
+         * they take the node up again, which is the law. */
+        if (b.p.lying_ml[(1 - b.p.ground.y0) * b.p.ground.nx +
+                         (work_x - b.p.ground.x0)] != 0)
+            return fail("it took the node up with %lld of %lld things in "
+                        "the stockpile",
+                        b.seen[HAMLET_PEV_PUT], fill);
+        at = ceil_div(b.p.creature[0].route_mm, b.p.speed);
+        t_take = until(&b, HAMLET_PEV_TAKE, 1, 1000);
+        if (t_take != t_job + at + take->stroke_ticks - 1 ||
+            node_at(&b.p, node_x, 1)->banked != 0)
+            return fail("the owed piece came at tick %lld after a job at %lld, "
+                        "or its work was counted twice", t_take, t_job);
+        hamlet_plate_close(&b.p);
     }
-    if (hamlet_board_thing(&b.p, 5, 1, piece->name, (long)fill) < 0)
-        return fail("the worker's tile could not be filled");
-    /* What a hand lays is on no event: the books begin again. */
-    plate_ledger_begin(&b.ledger, &b.p);
-    t_drop = until(&b, HAMLET_PEV_DROP, 1, k->work_units);
-    if (t_drop != ceil_div(k->work_units, (long long)HAMLET_RATE_PLAIN *
-                                              take->stroke_ticks) *
-                      take->stroke_ticks - 1)
-        return fail("the job was dropped at tick %lld", t_drop);
-    if (b.seen[HAMLET_PEV_TAKE] != 0 || node_at(&b.p, 6, 1) == NULL ||
-        node_at(&b.p, 6, 1)->banked != k->work_units ||
-        node_at(&b.p, 6, 1)->reserved != 0)
-        return fail("the piece's work is not banked on the node, or the "
-                    "node is not free");
-    do {
-        t_job = until(&b, HAMLET_PEV_JOB, 1, 200);
-        if (t_job < 0)
-            return fail("the worker stopped choosing");
-    } while (b.p.creature[0].job != HAMLET_JOB_TAKE);
-    /* Logs went one to a lift, so PUT events once equalled the fill.
-     * A bush's bunches go many to a load: the tile is clear when
-     * they take the node up again, which is the law. */
-    if (b.p.lying_ml[(1 - b.p.ground.y0) * b.p.ground.nx +
-                     (5 - b.p.ground.x0)] != 0)
-        return fail("it took the node up with %lld of %lld things stored",
-                    b.seen[HAMLET_PEV_PUT], fill);
-    at = ceil_div(b.p.creature[0].route_mm, b.p.speed);
-    t_take = until(&b, HAMLET_PEV_TAKE, 1, 1000);
-    if (t_take != t_job + at + take->stroke_ticks - 1 ||
-        node_at(&b.p, 6, 1)->banked != 0)
-        return fail("the owed piece came at tick %lld after a job at %lld, "
-                    "or its work was counted twice", t_take, t_job);
-    hamlet_plate_close(&b.p);
 
     printf("drop: a blocked walk gives up after %d ticks; what is in hand "
-           "is stored or put down\n", wait->time_ticks);
+           "is put in the stockpile or put down\n", wait->time_ticks);
     return 0;
 }
 
@@ -857,10 +890,17 @@ static int wild_run(int far, long long days, hamlet_pnode *out,
     const hamlet_tab_time *tm = hamlet_tab_time_get();
     board b;
     long long at, limit = days * tm->ticks_per_day;
-    long fill = (long)(HAMLET_ML_PER_TILE / piece->ml) - 1;
+    int occ = hamlet_tab_occupancy(hamlet_tab_form_id(piece->name));
+    long fill;
+
+    if (occ < 1)
+        occ = 1;
+    fill = (long)(HAMLET_STOCK_UNITS / occ) - 1;
+    if (fill < 0)
+        fill = 0;
 
     /* The stockpile has room for the node's one piece and no more,
-     * so nothing is worked after it. */
+     * so nothing is worked after it. Room is in occupancy units. */
     if (board_new(&b.p, 1, 40, 5) != 0 ||
         hamlet_board_stock(&b.p, 0, 2, 1, 1) != 0 ||
         hamlet_board_thing(&b.p, 0, 2, piece->name, fill) < 0 ||

@@ -4281,25 +4281,24 @@ if [ "$pl_built" -eq 1 ]; then
     # node comes up again on a day the seed sets, from 45 to 135 days
     # after it was felled.
     SCENARIO="0 job 1 fell - - 0 0 0 6 2 1
-488 fell 1 - 6,2,1 log 2 125000 0 6 2 1
+488 fell 1 - 6,2,1 trunk 1 125000 0 6 2 1
 488 spent 1 - 6,2,1 - 0 0 0 6 2 1
-489 job 1 haul - - 0 0 0 6 2 1
-492 lift 1 - - log 1 62500 0 6 2 1
-508 put 1 - - log 1 62500 1 0 2 1
-509 job 1 haul - - 0 0 0 7 3 1
-527 lift 1 - - log 1 62500 0 7 3 1
-546 put 1 - - log 1 62500 1 0 2 1
-547 idle 1 - - - 0 0 0 1 2 1"
+489 job 1 chop - - 0 0 0 7 2 1
+503 chop 1 - - log 1 62500 0 7 2 1
+504 job 1 haul - - 0 0 0 7 2 1
+507 lift 1 - - log 1 62500 0 7 2 1
+526 put 1 - - log 1 62500 1 0 2 1
+527 idle 1 - - - 0 0 0 1 2 1"
     "$dir/plate" scenario > "$dir/scen.out" 2> "$dir/scen.err"
     scrc=$?
     scgot=$(awk -F '\t' 'NR > 1 && $4 != "sprout" { print $2, $4, $5, $6, $7, $9, $11, $12, $13, $14, $15, $16 }' "$dir/scen.out")
     scday=$(awk -F '\t' '$4 == "sprout" && $7 == "6,2,1" && $2 % 5760 == 0 { print $2 / 5760 }' "$dir/scen.out")
     if [ "$scrc" -eq 0 ] && [ "$scgot" = "$SCENARIO" ] &&
-        [ "$(wc -l < "$dir/scen.out")" -eq 12 ] && [ -n "$scday" ] &&
+        [ "$(wc -l < "$dir/scen.out")" -eq 11 ] && [ -n "$scday" ] &&
         [ "$scday" -ge 45 ] && [ "$scday" -le 135 ] &&
         [ "$(sed -n '2p' "$dir/scen.out" | cut -f 3)" = "1-01-01 00:00:00" ] &&
         [ "$(sed -n '3p' "$dir/scen.out" | cut -f 3)" = "1-01-01 02:02:00" ] &&
-        [ "$(sed -n '11p' "$dir/scen.out" | cut -f 3)" = "1-01-01 02:16:45" ]
+        [ "$(sed -n '10p' "$dir/scen.out" | cut -f 3)" = "1-01-01 02:11:45" ]
     then
         pass plate-scenario
     else
@@ -4415,7 +4414,10 @@ _....@T.
     nok=1
     "$dir/plate" scenario bare > "$dir/bare.plain" 2> /dev/null || nok=0
     HAMLET_DEFS="$pl_tmp/named" "$dir/plate" scenario bare > "$dir/bare.named" 2> /dev/null || nok=0
-    [ "$(wc -l < "$dir/bare.plain")" -eq 10 ] && cmp -s "$dir/bare.plain" "$dir/bare.named" || nok=0
+    # Official scenario bare is 9 lines up to the first wait: job
+    # fell, fell, spent, job chop, chop (one trunk unit), job haul,
+    # lift, put, idle. H3 was 10 (two log-sized pieces, two hauls).
+    [ "$(wc -l < "$dir/bare.plain")" -eq 9 ] && cmp -s "$dir/bare.plain" "$dir/bare.named" || nok=0
     HAMLET_DEFS="$pl_tmp/named" "$dir/plate" scenario 2> /dev/null | grep -q 'xlog.xwood' || nok=0
     HAMLET_DEFS="$pl_tmp/named" "$dir/plate" laws 1 2 1 64 > "$dir/named.out" 2> /dev/null || nok=0
     for k in sound books taking room missed stuck replay wheel; do
@@ -4527,7 +4529,7 @@ plok=1
 [ "$(sed -n '1,5p' "$dir/pl0.out" | tr '\n' ' ')" = "plate seed 1 edition e1 tick 0 date 1-01-01 00:00:00 " ] || plok=0
 [ "$(sed -n '8p' "$dir/pl0.out")" = "creatures 7" ] || plok=0
 [ "$(sed -n '9,15p' "$dir/pl0.out" | awk '$2 == "folk" && $6 == "-" && $7 == "none" && $8 == "-"' | wc -l)" -eq 7 ] || plok=0
-[ "$(sed -n '16,$p' "$dir/pl0.out" | tr '\n' ' ')" = "things bunch stockpile 0 outside 0 held 0 dirt stockpile 0 outside 0 held 0 fish stockpile 0 outside 0 held 0 log stockpile 0 outside 0 held 0 placeholder_ore stockpile 0 outside 0 held 0 sand stockpile 0 outside 0 held 0 stone stockpile 0 outside 0 held 0 nodes spent 0 sprouted 0 " ] || plok=0
+[ "$(sed -n '16,$p' "$dir/pl0.out" | tr '\n' ' ')" = "things bunch stockpile 0 outside 0 held 0 copper stockpile 0 outside 0 held 0 dirt stockpile 0 outside 0 held 0 fish stockpile 0 outside 0 held 0 iron stockpile 0 outside 0 held 0 log stockpile 0 outside 0 held 0 root stockpile 0 outside 0 held 0 sand stockpile 0 outside 0 held 0 stone stockpile 0 outside 0 held 0 stump stockpile 0 outside 0 held 0 tin stockpile 0 outside 0 held 0 trunk stockpile 0 outside 0 held 0 nodes spent 0 sprouted 0 " ] || plok=0
 "$BIN" --plate --seed 1 --days 1 --hash < /dev/null > "$dir/pl1.out" 2> /dev/null || plok=0
 "$BIN" --plate --seed 1 --ticks 5760 --hash < /dev/null > "$dir/pl2.out" 2> /dev/null || plok=0
 cmp -s "$dir/pl1.out" "$dir/pl2.out" || plok=0
@@ -4636,7 +4638,7 @@ done
 [ "$(sed -n '1p' "$dir/bp1.tsv")" = "# hamlet-batch rows, one line for each seed" ] || bpok=0
 [ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR == 2 { print $1, $2, $3, $4 }')" = \
     "1 11520 $(tr -d ' \t\r\n' < test/gold/plate-seed1-day2.state.sha256 2> /dev/null) 0" ] || bpok=0
-[ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR > 1 { n++ } NF != 30 { bad = 1 } END { print n, bad + 0 }')" = "6 0" ] || bpok=0
+[ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR > 1 { n++ } NF != 40 { bad = 1 } END { print n, bad + 0 }')" = "6 0" ] || bpok=0
 if [ "$bpok" -eq 1 ]; then
     pass plate-batch
 else
@@ -5065,6 +5067,30 @@ if [ -f hamlet_skill.c ] && [ -f test/skill.c ]; then
         sed -n '1,6p' "$dir/skill.static"
     else
         pass skill-static
+    fi
+fi
+
+# H4a: INTERIM Lucky ranks and the classed-roll hook. Nobody is granted it.
+if [ -f test/lucky.c ]; then
+    if $hcc -I. -Werror -o "$dir/lucky" test/lucky.c hamlet_roll.c
+    then
+        if "$dir/lucky"
+        then
+            pass lucky
+        else
+            fail lucky "case failed"
+        fi
+    else
+        fail lucky "harness did not compile"
+        $hcc -I. -Werror -o "$dir/lucky" test/lucky.c hamlet_roll.c 2>&1 | sed -n "1,8p"
+    fi
+    : > "$dir/lucky.static"
+    if grep -n -w -E 'float|double' hamlet_roll.c hamlet_roll.h test/lucky.c >> "$dir/lucky.static"
+    then
+        fail lucky-static "the Lucky hook holds a fraction"
+        sed -n '1,6p' "$dir/lucky.static"
+    else
+        pass lucky-static
     fi
 fi
 

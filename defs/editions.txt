@@ -6,7 +6,7 @@
 #              up (WORLD-15)
 #   kind       the kind of the founding party (GAME-39, GAME-41)
 #   founders   how many they are. Solomon, 2026-11-19: seven
-#   stockpile  the strip of tiles the party stores in: tiles north and
+#   stockpile  the strip of tiles of the stockpile: tiles north and
 #              tiles east (a default until the Settlement chapter)
 
 edition     e1

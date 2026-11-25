@@ -1,6 +1,7 @@
 /*
- * test/plate_features.c -- H3: stockpile growth, mining, felling,
- * fishing and planting on a hand-laid board. Compiled by test.sh.
+ * test/plate_features.c -- H4a: stockpile growth, mining, felling
+ * (trunk, stump, roots and a further chop), fishing and planting on
+ * a hand-laid board. Compiled by test.sh.
  */
 #include <limits.h>
 #include <stdio.h>
@@ -258,18 +259,64 @@ static void t_fell(void)
     amt = hamlet_pl_node_amount(&p, /* col of 4,4 = 4+4*10 */ 44, &kind);
     /* if API returns -1 when spent, good */
     (void)amt;
-    n = 0;
-    for (i = 0; i < p.nthing; i++) {
-        if (p.thing[i].id != 0 && p.thing[i].holder == 0 &&
-            p.thing[i].form == hamlet_tab_form_id("log")) {
-            n += (int)p.thing[i].count;
-            lying++;
+    {
+        int trunk = hamlet_tab_form_id("trunk");
+        int stump = hamlet_tab_form_id("stump");
+        int logf = hamlet_tab_form_id("log");
+        int ntrunk = 0, nstump = 0, nlog = 0;
+        long long trunk_ml, stump_ml, roots_ml, body;
+        const hamlet_form *trf, *stf;
+
+        pl_tree_split(hamlet_tab_node(hamlet_tab_node_id("tree"))->amount,
+                      f->ml, (long)HAMLET_ML_PER_PART,
+                      &trunk_ml, &stump_ml, &roots_ml);
+        trf = hamlet_tab_form(trunk);
+        stf = hamlet_tab_form(stump);
+        for (i = 0; i < p.nthing; i++) {
+            if (p.thing[i].id == 0 || p.thing[i].holder != 0)
+                continue;
+            if (p.thing[i].form == trunk)
+                ntrunk += (int)p.thing[i].count;
+            else if (p.thing[i].form == stump)
+                nstump += (int)p.thing[i].count;
+            else if (p.thing[i].form == logf)
+                nlog += (int)p.thing[i].count;
         }
+        if (trf == NULL || stf == NULL ||
+            ntrunk != (int)(trunk_ml / trf->ml) ||
+            nstump != (int)(stump_ml / stf->ml) || nlog != 0)
+            bad("fell did not leave the split trunk and stump");
+        body = (long long)ntrunk * trf->ml + (long long)nstump * stf->ml;
+        if (body + roots_ml !=
+            hamlet_tab_node(hamlet_tab_node_id("tree"))->amount)
+            bad("trunk, stump and roots do not conserve the tree");
+        /* Chop every unit into logs. */
+        for (i = 0; i < p.nthing; ) {
+            hamlet_thing *th = &p.thing[i];
+            int id;
+
+            if (th->id == 0 || (th->form != trunk && th->form != stump)) {
+                i++;
+                continue;
+            }
+            id = th->id;
+            if (hamlet_plate_chop_at(&p, id, who) != 0) {
+                bad("chop_at");
+                break;
+            }
+            i = 0;
+        }
+        n = 0;
+        for (i = 0; i < p.nthing; i++) {
+            if (p.thing[i].id != 0 && p.thing[i].form == logf)
+                n += (int)p.thing[i].count;
+        }
+        if (n != ntrunk + nstump)
+            bad("chop did not yield a log per trunk and stump unit");
+        (void)logs;
+        (void)lying;
+        (void)form;
     }
-    if (n != logs && n < 1)
-        bad("felled logs");
-    if (n != logs)
-        bad("log count is not the tree's pieces");
     hamlet_plate_close(&p);
 }
 
@@ -286,6 +333,12 @@ static void t_fish(void)
         hamlet_plate_close(&p);
         return;
     }
+    if (!hamlet_tab_form_has_tag(form, HAMLET_TAG_MEAT) ||
+        !hamlet_tab_form_has_tag(form, HAMLET_TAG_FOOD) ||
+        !hamlet_tab_form_has_tag(form, HAMLET_TAG_RAW) ||
+        hamlet_tab_form(form)->nutrition <= 0 ||
+        hamlet_tab_occupancy(hamlet_tab_form_id("stone")) != 2)
+        bad("fish tags, nutrition or stone occupancy");
     /* A flat board is all dry; no shore. Plant a failure check, then
      * skip if the board has no water. */
     for (y = 0; y < 16 && !found; y++) {
@@ -309,6 +362,9 @@ static void t_fish(void)
     if (hamlet_pl_lying(&p, col, form,
                         hamlet_tab_form(form)->material, 0) == NULL)
         bad("fish item");
+    if (!hamlet_tab_form_has_tag(form, HAMLET_TAG_MEAT | HAMLET_TAG_FOOD |
+                                       HAMLET_TAG_RAW))
+        bad("fish tags");
     hamlet_plate_close(&p);
 }
 
@@ -373,7 +429,7 @@ static void t_determinism(void)
         bad("fell is not deterministic");
     if (na > 0) {
         if (a.thing[0].x != b.thing[0].x || a.thing[0].y != b.thing[0].y)
-            bad("landed log place differs");
+            bad("landed trunk or stump place differs");
     }
     hamlet_plate_close(&a);
     hamlet_plate_close(&b);
@@ -408,21 +464,26 @@ static void t_tick_fell(void)
         hamlet_plate_close(&p);
         return;
     }
+    /* A fell now lays a trunk and a stump; logs come from later
+     * chop jobs, so keep ticking after the tree is spent. */
     for (ticks = 0; ticks < 4000; ticks++) {
         if (hamlet_plate_tick(&p) != 0) {
             bad("tick-fell tick");
             break;
         }
         amt = hamlet_pl_node_amount(&p, 4 + 4 * 10, &kind);
-        if (amt < 0 || kind < 0)
-            break; /* spent */
-    }
-    for (i = 0; i < p.nthing; i++) {
-        if (p.thing[i].id != 0 && p.thing[i].form == hamlet_tab_form_id("log"))
-            logs += (int)p.thing[i].count;
+        logs = 0;
+        for (i = 0; i < p.nthing; i++) {
+            if (p.thing[i].id != 0 &&
+                p.thing[i].form == hamlet_tab_form_id("log"))
+                logs += (int)p.thing[i].count;
+        }
+        if ((amt < 0 || kind < 0) && logs >= 1)
+            break;
     }
     if (logs < 1)
         bad("tick-fell produced no logs");
+    (void)amt;
     hamlet_plate_close(&p);
 }
 

@@ -134,8 +134,8 @@ static int matter_strata(hamlet_plate *p)
     return 0;
 }
 
-/* Deposit up to n units of placeholder ore, taking them from stone
- * in this tile. The tile's used count is unchanged. */
+/* Deposit up to n units of a vein material, taking them from stone
+ * (or, for roots, from dirt) in this tile. The used count is unchanged. */
 static int deposit_ore(hamlet_plate *p, int x, int y, int z, unsigned n,
                        int stone, int ore)
 {
@@ -153,9 +153,8 @@ static int deposit_ore(hamlet_plate *p, int x, int y, int z, unsigned n,
     return 0;
 }
 
-/* Seeded veins of PLACEHOLDER ore through stone. Ends taper; some
- * steps branch into short spurs of mixed tiles. Parameters are not
- * book figures. */
+/* Seeded veins through stone. Ends taper; some steps branch into
+ * short spurs of mixed tiles. Parameters are not book figures. */
 static int vein_walk(hamlet_plate *p, int x, int y, int z, int dir,
                      int len, int branch, int stone, int ore, uint32_t tag)
 {
@@ -228,16 +227,20 @@ static int matter_veins(hamlet_plate *p)
 {
     const hamlet_mgrid *g = &p->matter;
     int stone = pl_rock_mat();
-    int ore = pl_vein_mat();
-    unsigned nvein, v, attempt;
-    int x, y, z, dir, len;
+    unsigned nvein, v, attempt, nore;
+    int x, y, z, dir, len, ore;
 
-    if (stone < 0 || ore < 0 || g->tile == NULL)
+    nore = (unsigned)pl_nvein_ore();
+    if (stone < 0 || nore == 0 || g->tile == NULL)
         return 0;
     /* Two to four veins. Not a book figure. */
     nvein = 2u + (unsigned)hamlet_roll_at(p->seed, 0, 0, 0, 0, 2,
                                           "vein-n", 3);
     for (v = 0; v < nvein; v++) {
+        ore = pl_vein_ore_at((int)hamlet_roll_at(p->seed, 0, (int32_t)v,
+                                                 0, 0, 9, "vein-ore", nore));
+        if (ore < 0)
+            continue;
         int found = 0;
 
         for (attempt = 0; attempt < 64 && !found; attempt++) {
@@ -300,9 +303,15 @@ int hamlet_pl_matter_open(hamlet_plate *p)
         }
     }
     /* A hand-laid flat board keeps its land-rule fills, with no
-     * strata mix or veins, so law tests are not a quarry. */
+     * strata mix or ore veins, so law tests are not a quarry. */
     if (!p->ground.flat &&
         (matter_strata(p) != 0 || matter_veins(p) != 0)) {
+        hamlet_mgrid_free(&p->matter);
+        return -1;
+    }
+    /* Roots under standing trees, even on a flat board: they convert
+     * dirt, they do not add units. */
+    if (hamlet_plate_place_roots(p) != 0) {
         hamlet_mgrid_free(&p->matter);
         return -1;
     }
@@ -495,4 +504,150 @@ long long hamlet_plate_surface_mm(const hamlet_plate *p, long long x,
     h0 = h00 + (h10 - h00) * fx / TILE_MM;
     h1 = h01 + (h11 - h01) * fx / TILE_MM;
     return h0 + (h1 - h0) * fy / TILE_MM;
+}
+
+/* Wood already in the ground in a column, in ml. */
+static long long wood_ml_at(const hamlet_plate *p, int x, int y, int wood)
+{
+    long long ml = 0;
+    int z, z1;
+    const hamlet_mgrid *g = &p->matter;
+
+    if (wood < 0 || g->tile == NULL)
+        return 0;
+    z1 = g->z0 + (int)g->h - 1;
+    for (z = g->z0; z <= z1; z++) {
+        const hamlet_fill *f = hamlet_mgrid_look(&p->matter, x, y, z);
+
+        if (f != NULL)
+            ml += (long long)hamlet_fill_count(f, (uint16_t)wood) *
+                  (long long)HAMLET_ML_PER_PART;
+    }
+    return ml;
+}
+
+/* A tapering, branching vein of wood, converting dirt. */
+static int root_walk(hamlet_plate *p, int x, int y, int z, int dir,
+                     int len, int branch, int host, int wood, uint32_t tag,
+                     unsigned *left)
+{
+    static const int hx[4] = { 1, 0, -1, 0 };
+    static const int hy[4] = { 0, 1, 0, -1 };
+    int step;
+
+    if (host < 0 || wood < 0 || left == NULL || *left == 0)
+        return 0;
+    for (step = 0; step < len && *left > 0; step++) {
+        unsigned core, taper;
+        const hamlet_fill *f;
+        int turn, nx, ny, nz, k, ok = 0;
+
+        f = hamlet_mgrid_look(&p->matter, x, y, z);
+        if (f == NULL || hamlet_fill_count(f, (uint16_t)host) == 0)
+            break;
+        taper = (unsigned)(len - step) * 56u / (unsigned)(len > 0 ? len : 1);
+        if (taper < 8)
+            taper = 8;
+        if (taper > 56)
+            taper = 56;
+        core = taper;
+        if (core > *left)
+            core = *left;
+        if (deposit_ore(p, x, y, z, core, host, wood) != 0)
+            return -1;
+        *left -= core;
+        if (branch && step > 2 && step < len - 2 &&
+            hamlet_roll_at(p->seed, 0, x, y, z, tag, "root-spur", 100) < 18) {
+            int sdir = (dir + (hamlet_roll_at(p->seed, 0, x, y, z, tag,
+                                             "root-spur-dir", 2) == 0
+                               ? 1 : 3)) & 3;
+            int slen = 3 + (int)hamlet_roll_at(p->seed, 0, x, y, z, tag,
+                                              "root-spur-len", 6);
+
+            if (root_walk(p, x + hx[sdir], y + hy[sdir], z, sdir, slen,
+                          0, host, wood, tag + 17, left) != 0)
+                return -1;
+        }
+        for (k = 0; k < 5 && !ok; k++) {
+            int d = dir, dz = 0;
+
+            if (k == 0)
+                turn = (int)hamlet_roll_at(p->seed, 0, x, y, z, tag,
+                                           "root-turn", 8);
+            else
+                turn = k;
+            if (turn >= 5 && turn <= 6)
+                d = (dir + (turn == 5 ? 1 : 3)) & 3;
+            else if (turn == 7)
+                dz = -1;
+            nx = x + hx[d];
+            ny = y + hy[d];
+            nz = z + dz;
+            f = hamlet_mgrid_look(&p->matter, nx, ny, nz);
+            if (f != NULL && hamlet_fill_count(f, (uint16_t)host) > 0) {
+                x = nx;
+                y = ny;
+                z = nz;
+                dir = d;
+                ok = 1;
+            }
+        }
+        if (!ok)
+            break;
+    }
+    return 0;
+}
+
+int hamlet_plate_place_roots(hamlet_plate *p)
+{
+    int wood, dirt, i, log_form, col, kind;
+    const hamlet_form *lf;
+    static const int dx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+    static const int dy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+
+    if (p == NULL || p->matter.tile == NULL)
+        return 0;
+    wood = pl_wood_mat();
+    dirt = pl_soil_mat();
+    log_form = pl_fell_piece();
+    lf = hamlet_tab_form(log_form);
+    if (wood < 0 || dirt < 0)
+        return 0;
+    for (i = 0; i < p->nsite; i++) {
+        const hamlet_node_kind *k;
+        long long grown, trunk, stump, roots, have, need;
+        unsigned left;
+        int x, y, z, dir, len, rec, k2;
+
+        col = p->site_col[i];
+        kind = p->site[col];
+        k = hamlet_tab_node(kind);
+        if (!pl_is_fell_kind(k))
+            continue;
+        rec = p->node_at != NULL ? p->node_at[col] : -1;
+        if (rec >= 0 && !p->node[rec].standing)
+            continue;
+        grown = rec >= 0 ? (p->node[rec].grown - p->node[rec].taken)
+                         : k->amount;
+        pl_tree_split(grown, lf != NULL ? lf->ml : 62500,
+                      (long)HAMLET_ML_PER_PART, &trunk, &stump, &roots);
+        x = pl_x(p, col);
+        y = pl_y(p, col);
+        have = wood_ml_at(p, x, y, wood);
+        for (k2 = 0; k2 < 8; k2++)
+            have += wood_ml_at(p, x + dx[k2], y + dy[k2], wood);
+        if (have >= roots)
+            continue;
+        need = roots - have;
+        left = (unsigned)(need / (long long)HAMLET_ML_PER_PART);
+        if (left == 0)
+            continue;
+        z = (p->ground.top != NULL) ? p->ground.top[col] - 1 : 0;
+        dir = (int)hamlet_roll_at(p->seed, 0, x, y, z, 21, "root-dir", 4);
+        len = 4 + (int)hamlet_roll_at(p->seed, 0, x, y, z, 22, "root-len", 8);
+        if (root_walk(p, x, y, z, dir, len, 1, dirt, wood,
+                      23u + (uint32_t)i, &left) != 0)
+            return -1;
+    }
+    return 0;
 }

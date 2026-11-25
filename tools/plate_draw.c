@@ -154,12 +154,13 @@ static int lambert(long long nx, long long ny, long long nz)
  * palette: 55, 70, 85 and 100. */
 static int mix_light(int light)
 {
+    /* Three grades, not four: with tin, copper, iron and wood in
+     * the ground, four lights on every blend overflows the 256-colour
+     * gif palette. */
     if (light < 63)
         return 55;
-    if (light < 78)
+    if (light < 85)
         return 70;
-    if (light < 93)
-        return 85;
     return 100;
 }
 
@@ -1154,52 +1155,91 @@ int plate_draw_palette(sigl_palette *pal)
         }
     }
     /* Two-material blends at 16/48, 32/32 and 48/16, at the coarser
-     * lights mixed tiles use. */
+     * lights mixed tiles use. All-pairs only among the world-kind
+     * land fills (dirt, sand, stone in the starter tables). Vein
+     * ores blend only with the densest land (the host rock); a
+     * wood ground fill, if any, only with the lightest land (soil).
+     * Pairing every new ore with every land colour overflows the
+     * 256-colour gif palette. Fluids (density 1000) do not mix. */
     {
-        unsigned long col[8];
-        const int steps[4] = { 55, 70, 85, 100 };
-        int a, b, s, k, nmat = 0;
+        unsigned long land[8], ore[8], wood = 0;
+        const int steps[3] = { 55, 70, 100 };
+        const hamlet_tab_world *w = hamlet_tab_world_get();
+        int a, b, s, k, nland = 0, nore = 0, have_wood = 0;
+        int rock_at = -1, soil_at = -1;
+        long rock_d = -1, soil_d = 1000000000L;
 
-        /* Ground marks already name each material's fill; two-material
-         * blends of those fills cover mixed tiles. */
         for (k = 0; k < hamlet_tab_mark_count(); k++) {
             const hamlet_mark *mk = hamlet_tab_mark(k);
             unsigned long rgb;
-            int u, seen = 0;
+            int u, seen = 0, is_land = 0, ki;
+            long dens;
 
-            /* Fluids (water, density 1000 in the starter tables) do
-             * not mix in worldgen; blending them with every land
-             * colour overflows the 256-colour gif palette. */
             if (mk == NULL || mk->of != HAMLET_MARK_GROUND)
                 continue;
-            if (hamlet_defs_material_density(mk->ref) <= 1000)
-                continue;
+            dens = hamlet_defs_material_density(mk->ref);
             rgb = mk->fill;
             if (rgb == 0)
                 continue;
-            for (u = 0; u < nmat; u++) {
-                if (col[u] == rgb)
-                    seen = 1;
-            }
-            if (!seen && nmat < 8)
-                col[nmat++] = rgb;
-        }
-        for (a = 0; a < nmat; a++) {
-            for (b = a + 1; b < nmat; b++) {
-                const unsigned wa[3] = { 16, 32, 48 };
-                int r;
-
-                for (r = 0; r < 3; r++) {
-                    unsigned long rgb = rgb_blend(col[a], col[b],
-                                                  wa[r], 64 - wa[r]);
-
-                    for (s = 0; s < 4; s++) {
-                        if (sigl_palette_add(pal, lit(rgb, steps[s])) < 0)
-                            return -1;
-                    }
+            if (w != NULL) {
+                for (ki = 0; ki < HAMLET_TAB_KINDS; ki++) {
+                    if (w->kind_material[ki] == mk->ref)
+                        is_land = 1;
                 }
             }
+            if (is_land && dens > 1000) {
+                for (u = 0; u < nland; u++) {
+                    if (land[u] == rgb)
+                        seen = 1;
+                }
+                if (!seen && nland < 8) {
+                    if (dens > rock_d) {
+                        rock_d = dens;
+                        rock_at = nland;
+                    }
+                    if (dens < soil_d) {
+                        soil_d = dens;
+                        soil_at = nland;
+                    }
+                    land[nland++] = rgb;
+                }
+            } else if (!is_land && dens > 1000) {
+                for (u = 0; u < nore; u++) {
+                    if (ore[u] == rgb)
+                        seen = 1;
+                }
+                if (!seen && nore < 8)
+                    ore[nore++] = rgb;
+            } else if (!is_land && dens > 0 && dens <= 1000) {
+                /* Wood in the ground (roots): density 700 in the
+                 * starter tables, not a fluid of the sea. */
+                have_wood = 1;
+                wood = rgb;
+            }
         }
+        /* add_blend is the 3 ratios x 4 lights of one pair. */
+#define H4A_ADD_BLEND(ca, cb) do { \
+            const unsigned wa[3] = { 16, 32, 48 }; \
+            int r; \
+            for (r = 0; r < 3; r++) { \
+                unsigned long rgb = rgb_blend((ca), (cb), wa[r], 64 - wa[r]); \
+                for (s = 0; s < 3; s++) { \
+                    if (sigl_palette_add(pal, lit(rgb, steps[s])) < 0) \
+                        return -1; \
+                } \
+            } \
+        } while (0)
+        for (a = 0; a < nland; a++) {
+            for (b = a + 1; b < nland; b++)
+                H4A_ADD_BLEND(land[a], land[b]);
+        }
+        if (rock_at >= 0) {
+            for (a = 0; a < nore; a++)
+                H4A_ADD_BLEND(ore[a], land[rock_at]);
+        }
+        if (have_wood && soil_at >= 0)
+            H4A_ADD_BLEND(wood, land[soil_at]);
+#undef H4A_ADD_BLEND
     }
     return 0;
 }

@@ -54,6 +54,20 @@ plant           0
 density         400
 note            woven fabric
 
+
+# Vein ore. Density from memory of chalcopyrite (about 4.2 g/cm3);
+# Scribe to cite. Hardness, weight and edge are PLACEHOLDER, not
+# book numbers.
+material        copper
+phase           solid
+hardness        4
+weight          5
+edge            1
+flammability    0
+plant           0
+density         4200
+glyph           2
+note            PLACEHOLDER properties except the cited density; Edition 1 vein ore
 material        dirt
 phase           solid
 hardness        2
@@ -125,6 +139,19 @@ plant           0
 density         900
 note            treated skin
 
+
+# Vein ore. Density from memory of hematite (about 5.26 g/cm3),
+# rounded to 5300; Scribe to cite. Other properties PLACEHOLDER.
+material        iron
+phase           solid
+hardness        6
+weight          6
+edge            1
+flammability    0
+plant           0
+density         5300
+glyph           3
+note            PLACEHOLDER properties except the cited density; Edition 1 vein ore
 material        metal
 phase           solid
 hardness        8
@@ -135,18 +162,6 @@ plant           0
 density         7850
 note            worked hard metal
 
-# PLACEHOLDER. The name, look and properties of this ore are
-# Solomon's; these figures are not book numbers.
-material        placeholder_ore
-phase           solid
-hardness        6
-weight          6
-edge            1
-flammability    0
-plant           0
-density         4000
-glyph           +
-note            PLACEHOLDER ore, unnamed; a seeded vein's material
 
 material        sand
 phase           solid
@@ -170,6 +185,19 @@ density         2700
 glyph           #
 note            rock, as in walls and floors
 
+
+# Vein ore. Density from memory of cassiterite (about 6.98-7.01
+# g/cm3), rounded to 7000; Scribe to cite. Other properties PLACEHOLDER.
+material        tin
+phase           solid
+hardness        6
+weight          7
+edge            1
+flammability    0
+plant           0
+density         7000
+glyph           1
+note            PLACEHOLDER properties except the cited density; Edition 1 vein ore
 material        water
 phase           fluid
 hardness        0
@@ -189,4 +217,5 @@ edge            1
 flammability    5
 plant           1
 density         700
-note            plant timber, as in a tree or a door
+glyph           w
+note            plant timber, as in a tree, a door, or roots in the ground

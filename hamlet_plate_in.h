@@ -102,27 +102,154 @@ static inline int pl_rock_mat(void)
     return best;
 }
 
-/* A marked solid denser than the ground rock, not itself a ground
- * kind: the PLACEHOLDER vein material in the starter tables. */
-static inline int pl_vein_mat(void)
+/* Marked solids denser than the ground rock, and not themselves a
+ * ground kind: Edition 1's tin, copper and iron in the starter
+ * tables, in table order. The list may grow. */
+static inline int pl_vein_ore_at(int i)
 {
-    int rock = pl_rock_mat(), i, n, d, rd;
+    int rock = pl_rock_mat(), n, m, d, rd, k = 0;
 
+    if (i < 0)
+        return -1;
     rd = rock > 0 ? hamlet_defs_material_density(rock) : 0;
     n = hamlet_defs_material_count();
-    for (i = 1; i < n; i++) {
-        if (pl_land_mat(i) || hamlet_defs_material_glyph(i) == 0)
+    for (m = 1; m < n; m++) {
+        if (pl_land_mat(m) || hamlet_defs_material_glyph(m) == 0)
             continue;
-        d = hamlet_defs_material_density(i);
-        if (d > rd)
-            return i;
+        d = hamlet_defs_material_density(m);
+        if (d > rd) {
+            if (k == i)
+                return m;
+            k++;
+        }
+    }
+    return -1;
+}
+
+static inline int pl_nvein_ore(void)
+{
+    int n = 0;
+
+    while (pl_vein_ore_at(n) >= 0)
+        n++;
+    return n;
+}
+
+static inline int pl_mat_is_ore(int mat)
+{
+    int i;
+
+    if (mat <= 0)
+        return 0;
+    for (i = 0; i < pl_nvein_ore(); i++) {
+        if (mat == pl_vein_ore_at(i))
+            return 1;
+    }
+    return 0;
+}
+
+/* First ore, for leftover single-ore readers. */
+static inline int pl_vein_mat(void)
+{
+    return pl_vein_ore_at(0);
+}
+
+/* The material of a node that has a piece and does not bear back
+ * (a tree in the starter tables). */
+static inline int pl_wood_mat(void)
+{
+    int i, n = hamlet_tab_node_count();
+
+    for (i = 0; i < n; i++) {
+        const hamlet_node_kind *k = hamlet_tab_node(i);
+
+        if (k != NULL && k->piece >= 0 && k->bears <= 0)
+            return k->material;
+    }
+    return -1;
+}
+
+/* The ground that kind grows in (dirt under a tree in the starter
+ * tables). */
+static inline int pl_soil_mat(void)
+{
+    int i, n = hamlet_tab_node_count();
+
+    for (i = 0; i < n; i++) {
+        const hamlet_node_kind *k = hamlet_tab_node(i);
+
+        if (k != NULL && k->piece >= 0 && k->bears <= 0 &&
+            k->nground > 0 && k->ground[0] >= 0)
+            return k->ground[0];
     }
     return -1;
 }
 
 static inline int pl_mat_is_rock(int mat)
 {
-    return mat > 0 && (mat == pl_rock_mat() || mat == pl_vein_mat());
+    return mat > 0 && (mat == pl_rock_mat() || pl_mat_is_ore(mat) ||
+                       mat == pl_wood_mat());
+}
+
+/* PLACEHOLDER tree-volume shares, per mille of grown, not book numbers. */
+enum {
+    HAMLET_TREE_ROOT_PMILLE = 250,
+    HAMLET_TREE_STUMP_PMILLE = 125
+};
+
+/* Split grown ml into trunk, stump and roots. Roots snap to a fill
+ * part, stump to a log; the trunk takes the rest so the three sum
+ * to grown. */
+static inline void pl_tree_split(long long grown, long log_ml, long part_ml,
+                                 long long *trunk, long long *stump,
+                                 long long *roots)
+{
+    long long r = 0, s = 0, t;
+
+    if (grown < 0)
+        grown = 0;
+    r = grown * HAMLET_TREE_ROOT_PMILLE / 1000;
+    s = grown * HAMLET_TREE_STUMP_PMILLE / 1000;
+    if (part_ml > 0)
+        r = (r / part_ml) * part_ml;
+    if (log_ml > 0)
+        s = (s / log_ml) * log_ml;
+    t = grown - r - s;
+    if (t < 0)
+        t = 0;
+    /* Trunk is in log-sized units; a remainder smaller than a log
+     * joins the roots (themselves snapped to a fill part) so the
+     * three shares still sum to grown. */
+    if (log_ml > 0) {
+        long long rem = t % log_ml;
+
+        t -= rem;
+        r += rem;
+        if (part_ml > 0)
+            r = (r / part_ml) * part_ml;
+        /* A tree with at least one log of wood keeps an above-ground
+         * unit; roots must not swallow the last piece. */
+        if (grown >= log_ml && t + s < log_ml) {
+            long long need = log_ml - (t + s);
+
+            if (need > r)
+                need = r;
+            r -= need;
+            if (part_ml > 0)
+                r = (r / part_ml) * part_ml;
+            t = grown - r - s;
+            if (t < 0)
+                t = 0;
+        }
+    }
+    if (r + s + t > grown) {
+        r = grown - s - t;
+        if (r < 0)
+            r = 0;
+    }
+    *roots = r;
+    *stump = s;
+    *trunk = t;
 }
 
 /* A held form of this matter, preferring a fill-part's volume. */
@@ -193,6 +320,44 @@ static inline int pl_fell_piece(void)
     return -1;
 }
 
+/* A form of the same matter and volume as the fell-kind's piece,
+ * not held: the trunk is a lying body (not a fixture); the stump
+ * is a fixture at the tree (starter tables). */
+static inline int pl_chop_form(int want_fixed)
+{
+    int piece = pl_fell_piece();
+    const hamlet_form *log = hamlet_tab_form(piece);
+    int wood = pl_wood_mat();
+    int i, n = hamlet_tab_form_count();
+
+    if (log == NULL || wood < 0)
+        return -1;
+    for (i = 0; i < n; i++) {
+        const hamlet_form *f = hamlet_tab_form(i);
+
+        if (f != NULL && f->material == wood && f->ml == log->ml &&
+            f->hands == 0 && f->fixed == want_fixed)
+            return i;
+    }
+    return -1;
+}
+
+static inline int pl_trunk_form(void)
+{
+    return pl_chop_form(0);
+}
+
+static inline int pl_stump_form(void)
+{
+    return pl_chop_form(1);
+}
+
+static inline int pl_is_chop_form(int form)
+{
+    return form >= 0 && (form == pl_trunk_form() || form == pl_stump_form());
+}
+
+
 /* A kind that bears and has a piece: a bush in the starter tables. */
 static inline int pl_bear_kind(void)
 {
@@ -230,6 +395,7 @@ void hamlet_pl_fail(hamlet_plate *p, int why);
 int hamlet_pl_nstock(const hamlet_plate *p);
 int hamlet_pl_stock_index(const hamlet_plate *p, int col);  /* or -1 */
 int hamlet_pl_stock_col(const hamlet_plate *p, int i);
+long long hamlet_pl_lying_units(const hamlet_plate *p, int col);
 long long hamlet_pl_stock_free(const hamlet_plate *p, int i);
 
 /* Nodes */
@@ -308,7 +474,7 @@ int hamlet_pl_fdiv(int a, int b);
 /* Matter grid: fill from the land, or free it. 0, or -1 on memory. */
 int hamlet_pl_matter_open(hamlet_plate *p);
 void hamlet_pl_matter_close(hamlet_plate *p);
-/* Refresh cached mining stroke need for one column or the plate. */
+/* Refresh cached mining stroke need/units for one column or the plate. */
 void hamlet_pl_mine_refresh(hamlet_plate *p, int x, int y);
 void hamlet_pl_mine_fresh(hamlet_plate *p);
 

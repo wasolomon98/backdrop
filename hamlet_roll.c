@@ -90,3 +90,52 @@ uint32_t hamlet_roll_at(uint32_t seed, int64_t tick, int32_t x, int32_t y,
     }
     return (uint32_t)(((h >> 32) * (uint64_t)n) >> 32);
 }
+
+int hamlet_lucky_percent(int rank)
+{
+    static const int L[5] = { 5, 10, 15, 20, 25 };
+
+    if (rank < 1 || rank > 5)
+        return -1;
+    return L[rank - 1];
+}
+
+static unsigned class_weight(unsigned char cls, unsigned lucky_percent)
+{
+    if (lucky_percent > 100)
+        lucky_percent = 100;
+    if (cls == HAMLET_ROLL_POS)
+        return 100u + lucky_percent;
+    if (cls == HAMLET_ROLL_NEG)
+        return 100u - lucky_percent;
+    return 100u;
+}
+
+uint32_t hamlet_roll_classed(uint32_t seed, int64_t tick, uint32_t who,
+                             uint32_t why, uint32_t n,
+                             const unsigned char *cls,
+                             unsigned lucky_percent)
+{
+    uint64_t total, acc, pick;
+    uint32_t i;
+
+    if (n == 0)
+        return 0;
+    if (cls == NULL || lucky_percent == 0)
+        return hamlet_roll(seed, tick, who, why, n);
+    total = 0;
+    for (i = 0; i < n; i++)
+        total += class_weight(cls[i], lucky_percent);
+    if (total == 0 || total > 0xffffffffULL)
+        return hamlet_roll(seed, tick, who, why, n);
+    /* The same named draw, scaled to the weight sum; walk the
+     * cumulative weights to pick a slot. */
+    pick = hamlet_roll(seed, tick, who, why, (uint32_t)total);
+    acc = 0;
+    for (i = 0; i < n; i++) {
+        acc += class_weight(cls[i], lucky_percent);
+        if (pick < acc)
+            return i;
+    }
+    return n - 1;
+}

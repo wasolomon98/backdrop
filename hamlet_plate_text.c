@@ -26,11 +26,12 @@ enum {
 
 static const char *const VERB_NAME[HAMLET_NPEV] = {
     "job", "take", "lift", "put", "spent", "sprout", "grow", "bear", "idle",
-    "drop", "build", "mine", "fell", "fi" "sh", "plant"
+    "drop", "build", "mine", "fell", "fi" "sh", "plant", "chop"
 };
 
 static const char *const JOB_NAME[HAMLET_NJOB] = {
-    "-", "take", "haul", "store", "build", "mine", "fell", "fi" "sh", "plant"
+    "-", "take", "haul", "stock", "build", "mine", "fell", "fi" "sh", "plant",
+    "chop"
 };
 
 static const char *const ACT_NAME[HAMLET_NACT] = {
@@ -311,7 +312,7 @@ void hamlet_plate_dump(const hamlet_plate *p, FILE *out)
         const hamlet_form *f = hamlet_tab_form(i);
         long in = 0, outside = 0, held = 0;
 
-        if (f->ml <= 0 || f->fixed)
+        if (f->ml <= 0)
             continue;
         for (j = 0; j < p->nthing; j++) {
             const hamlet_thing *t = &p->thing[j];

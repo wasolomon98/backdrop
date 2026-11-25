@@ -267,8 +267,8 @@ static const fault NEW_FAULTS[] = {
       "time 'tick': bad ms" },
     { "range-founders", "editions.txt", "founders    7", "founders    65",
       "edition 'e1': bad founders" },
-    { "range-hands", "forms.txt", "hands       2\nfixed       0\nglyph       =",
-      "hands       3\nfixed       0\nglyph       =", "form 'log': bad hands" },
+    { "range-hands", "forms.txt", "hands       2\nfixed       0\noccupancy   4\nglyph       =",
+      "hands       3\nfixed       0\noccupancy   4\nglyph       =", "form 'log': bad hands" },
     { "range-share", "nodes.txt", "share 600", "share 1001",
       "node 'tree': bad wild" },
     { "nan-work", "nodes.txt", "work        60", "work        sixty",
@@ -365,7 +365,7 @@ static const fault NEW_FAULTS[] = {
 static const fault OLD_FAULTS[] = {
     { "density-none", "materials.txt", "density         700\n", "",
       "material 'wood' has no density" },
-    { "density-bad", "materials.txt", "density         700", "density         0",
+    { "density-bad", "materials.txt", "density         700\n", "density         0\n",
       "bad density for 'wood'" },
     { "ground-glyph", "materials.txt", "glyph           :\n", "",
       "world 'kinds': material 'sand' has no glyph" },
@@ -630,9 +630,18 @@ static int mode_marks(void)
     if (hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("fish")) == NULL ||
         hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("stone")) == NULL ||
         hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("dirt")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("trunk")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("stump")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("root")) == NULL ||
         hamlet_tab_mark_of(HAMLET_MARK_GROUND,
-                           hamlet_defs_material_id("placeholder_ore")) == NULL)
-        return fail("a placeholder mark is missing");
+                           hamlet_defs_material_id("tin")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_GROUND,
+                           hamlet_defs_material_id("copper")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_GROUND,
+                           hamlet_defs_material_id("iron")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_GROUND,
+                           hamlet_defs_material_id("wood")) == NULL)
+        return fail("an H4a mark is missing");
     for (i = 0; i < n; i++) {
         m = hamlet_tab_mark(i);
         if (m == NULL || hamlet_tab_mark_of(m->of, m->ref) != m)

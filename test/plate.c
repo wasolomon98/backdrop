@@ -753,8 +753,16 @@ static int mode_scenario(int bare)
         if (hamlet_plate_sound(&p, i < 1000, stderr) != 0)
             return die("the scenario's plate is unsound");
         hamlet_plate_matter(&p, sum);
-        if (sum[k->material] != wood)
-            return die("the scenario's matter is not two pieces");
+        {
+            /* The two pieces are conserved as node + things + root
+             * fill (H4a: roots are wood in the ground). */
+            long long fill[HAMLET_DEFS_MAX];
+
+            memset(fill, 0, sizeof fill);
+            plate_ledger_fills(&p, fill);
+            if (sum[k->material] + fill[k->material] != wood)
+                return die("the scenario's matter is not two pieces");
+        }
         n = hamlet_plate_events(&p, &ev);
         for (j = 0; j < n; j++) {
             done |= ev[j].verb == HAMLET_PEV_SPROUT;

@@ -15,6 +15,7 @@
 /* Local Headers */
 #include "hamlet_plate.h"
 #include "hamlet_plate_in.h"
+#include "hamlet_roll.h"
 
 /* Standard Headers */
 #include <stdlib.h>
@@ -111,9 +112,30 @@ int hamlet_pl_stock_col(const hamlet_plate *p, int i)
                   p->stock_y + i / p->stock_east);
 }
 
+/* Occupancy units of lying things in a column. */
+long long hamlet_pl_lying_units(const hamlet_plate *p, int col)
+{
+    long long u = 0;
+    int i, x, y;
+
+    if (p == NULL || col < 0)
+        return 0;
+    x = pl_x(p, col);
+    y = pl_y(p, col);
+    for (i = 0; i < p->nthing; i++) {
+        const hamlet_thing *th = &p->thing[i];
+
+        if (th->id != 0 && th->holder == 0 && th->x == x && th->y == y)
+            u += th->count * (long long)hamlet_tab_occupancy(th->form);
+    }
+    return u;
+}
+
 long long hamlet_pl_stock_free(const hamlet_plate *p, int i)
 {
-    return HAMLET_ML_PER_TILE - p->lying_ml[hamlet_pl_stock_col(p, i)] -
+    int col = hamlet_pl_stock_col(p, i);
+
+    return (long long)HAMLET_STOCK_UNITS - hamlet_pl_lying_units(p, col) -
            p->stock_reserved[i];
 }
 
@@ -795,8 +817,29 @@ void hamlet_plate_matter(const hamlet_plate *p, long long *sum)
         int kind;
         long long ml = hamlet_pl_node_amount(p, p->site_col[i], &kind);
 
-        if (kind >= 0)
-            sum[hamlet_tab_node(kind)->material] += ml;
+        if (kind >= 0) {
+            const hamlet_node_kind *nk = hamlet_tab_node(kind);
+            const hamlet_form *lf;
+            long long trunk_ml, stump_ml, roots_ml;
+            int rec;
+
+            /* Seed-made trees had roots placed at open, already in
+             * the fill: count only the above-ground share. A tree
+             * that came up later does not reuse those fills as its
+             * own root share (the share goes into the trunk at fell).
+             */
+            rec = p->node_at != NULL ? p->node_at[p->site_col[i]] : -1;
+            if (nk != NULL && pl_is_fell_kind(nk) && ml > 0 &&
+                (rec < 0 || p->node[rec].born < 0)) {
+                lf = hamlet_tab_form(nk->piece);
+                pl_tree_split(ml, lf != NULL ? lf->ml : 62500,
+                              (long)HAMLET_ML_PER_PART,
+                              &trunk_ml, &stump_ml, &roots_ml);
+                ml -= roots_ml;
+            }
+            if (nk != NULL)
+                sum[nk->material] += ml;
+        }
     }
     /* Every thing, lying or in a hand. */
     for (i = 0; i < p->nthing; i++) {
@@ -883,9 +926,11 @@ static int plate_alloc(hamlet_plate *p)
     p->open2 = malloc(n);
     p->want = malloc(n);
     p->mine_need = calloc(n, sizeof *p->mine_need);
+    p->mine_units = calloc(n, sizeof *p->mine_units);
     if (p->site == NULL || p->node_at == NULL || p->lying_ml == NULL ||
         p->open == NULL || p->reach == NULL || p->queue == NULL ||
-        p->open2 == NULL || p->want == NULL || p->mine_need == NULL ||
+        p->open2 == NULL || p->want == NULL ||
+        p->mine_need == NULL || p->mine_units == NULL ||
         hamlet_search_open(&p->search, (int)n) != 0)
         return -1;
     for (i = 0; i < n; i++) {
@@ -942,6 +987,25 @@ static int creature_add(hamlet_plate *p, int col)
     c->stock = -1;
     c->due = p->tick;
     hamlet_skills_init(&c->skills);
+    /* Generated founders spend Adaptable on a seeded, weighted pick.
+     * A hand-laid board leaves it unspent, as a flex pick for
+     * pre-designed characters (Solomon, 21 November 2026). */
+    if (!p->board) {
+        const hamlet_kind *k = hamlet_defs_kind(c->kind);
+        int sum, skill;
+
+        if (k != NULL) {
+            sum = hamlet_skills_adaptable_weight(&c->skills, k->attr);
+            if (sum > 0) {
+                skill = hamlet_skills_pick_adaptable(
+                    &c->skills, k->attr,
+                    hamlet_roll(p->seed, 0, (uint32_t)c->id,
+                                HAMLET_WHY_ADAPTABLE, (uint32_t)sum));
+                if (skill >= 0)
+                    hamlet_skills_spend_adaptable(&c->skills, skill);
+            }
+        }
+    }
     hamlet_pl_wheel(p, c->due, 0, c->id);
     return c->id;
 }
@@ -1104,6 +1168,7 @@ void hamlet_plate_close(hamlet_plate *p)
     free(p->open2);
     free(p->want);
     free(p->mine_need);
+    free(p->mine_units);
     free(p->due_node);
     free(p->wheel);
     free(p->now);
@@ -1156,6 +1221,8 @@ int hamlet_board_node(hamlet_plate *p, int x, int y, const char *kind,
         n->taken = k->amount - ml;
     }
     hamlet_pl_col_changed(p, col);
+    if (pl_is_fell_kind(k) && hamlet_plate_place_roots(p) != 0)
+        return -1;
     return 0;
 }
 
@@ -1213,7 +1280,12 @@ int hamlet_board_thing(hamlet_plate *p, int x, int y, const char *form,
     /* A stockpile tile is filled to its room; anywhere else the
      * bodies there keep theirs. */
     owner = hamlet_pl_stock_index(p, col) >= 0;
-    if (hamlet_pl_room(p, col, 0) < count * f->ml)
+    if (owner) {
+        int si = hamlet_pl_stock_index(p, col);
+
+        if (hamlet_pl_stock_free(p, si) < count * (long long)hamlet_tab_occupancy(id))
+            return -1;
+    } else if (hamlet_pl_room(p, col, 0) < count * f->ml)
         return -1;
     t = hamlet_pl_lay(p, col, id, f->material, owner, count);
     return t == NULL ? -1 : t->id;
@@ -1284,8 +1356,8 @@ int hamlet_plate_sound(const hamlet_plate *p, int deep, FILE *err)
                 const hamlet_creature *c =
                     hamlet_plate_creature(p, t->reserved);
 
-                if (c == NULL || c->job != HAMLET_JOB_HAUL ||
-                    c->job_thing != t->id || c->holds != 0)
+                if (c == NULL || c->job_thing != t->id || c->holds != 0 ||
+                    (c->job != HAMLET_JOB_HAUL && c->job != HAMLET_JOB_CHOP))
                     return unsound(err, "a reservation with no job", t->id,
                                    t->reserved);
             }
@@ -1345,7 +1417,7 @@ int hamlet_plate_sound(const hamlet_plate *p, int deep, FILE *err)
         if ((c->stock >= 0) != (c->stock_ml > 0) ||
             c->stock >= hamlet_pl_nstock(p) ||
             (c->stock >= 0 && c->job != HAMLET_JOB_HAUL &&
-             c->job != HAMLET_JOB_STORE))
+             c->job != HAMLET_JOB_STOCK))
             return unsound(err, "room reserved without a job", c->id,
                            c->stock);
     }

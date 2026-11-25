@@ -31,7 +31,10 @@ enum {
     HAMLET_PLATE_RING = 256,        /* events kept for a reader */
     HAMLET_PLATE_TICKS_MAX = 2000000000,
     HAMLET_RATE_PLAIN = 1000,       /* a rate, per mille (MAKE-3) */
-    HAMLET_HANDS = 2                /* a creature's hands (THING-8) */
+    HAMLET_HANDS = 2,               /* a creature's hands (THING-8) */
+    /* Ruled: a stockpile cell holds this many occupancy units
+     * (Solomon, 21 November 2026, 1:57 PM CT). */
+    HAMLET_STOCK_UNITS = 64
 };
 
 /* Why a plate stopped (hamlet_plate_error). 0 means it has not. */
@@ -63,9 +66,10 @@ enum {
                                      * of it could not be done */
     HAMLET_PEV_BUILD,               /* the stockpile grew */
     HAMLET_PEV_MINE,                /* stone units left a tile */
-    HAMLET_PEV_FELL,                /* a tree came down; logs were laid */
+    HAMLET_PEV_FELL,                /* a tree came down; a trunk was laid */
     HAMLET_PEV_FISH,                /* a fish was taken at the shore */
     HAMLET_PEV_PLANT,               /* a bush was planted */
+    HAMLET_PEV_CHOP,                /* a log came free of a trunk or stump */
     HAMLET_NPEV
 };
 
@@ -74,13 +78,14 @@ enum {
     HAMLET_JOB_NONE = 0,
     HAMLET_JOB_TAKE,                /* work a node */
     HAMLET_JOB_HAUL,                /* carry a stack to the stockpile */
-    HAMLET_JOB_STORE,               /* carry what it holds there, or
-                                     * put it down */
+    HAMLET_JOB_STOCK,               /* carry what it holds to the
+                                     * stockpile, or put it down */
     HAMLET_JOB_BUILD,               /* grow the stockpile by a tile-strip */
-    HAMLET_JOB_MINE,                /* take stone units out of a tile */
-    HAMLET_JOB_FELL,                /* cut a tree; logs land through the hinge */
+    HAMLET_JOB_MINE,                /* take stone or ore units out of a tile */
+    HAMLET_JOB_FELL,                /* cut a tree; a trunk lands, a stump stays */
     HAMLET_JOB_FISH,                /* take a fish at the shore */
     HAMLET_JOB_PLANT,               /* plant a bush on dirt */
+    HAMLET_JOB_CHOP,                /* process a fallen trunk or a stump into logs */
     HAMLET_NJOB
 };
 
@@ -159,7 +164,7 @@ typedef struct {
     int job_x, job_y;               /* the node's column, or the stack's */
     int job_thing;                  /* the stack hauled, or 0 */
     int stock;                      /* the stockpile tile to fill, or -1 */
-    long long stock_ml;             /* the room reserved there */
+    long long stock_ml;             /* occupancy units reserved there */
     long long freed_mg;             /* TAKE: mass of the pieces freed */
     int idle;                       /* 1: has said it has nothing to do */
     hamlet_skills skills;           /* PF2e ranks; Adaptable unspent */
@@ -186,7 +191,7 @@ typedef struct {
     int col;                        /* the node's column, or the stack's */
     int thing;                      /* the stack, or 0 */
     int stock;                      /* the stockpile tile, or -1 */
-    long long stock_ml;             /* the room it would reserve there */
+    long long stock_ml;             /* occupancy units it would reserve there */
 } hamlet_proposal;
 
 /* What a reader may ask of a tick while it runs: called once for each
@@ -256,6 +261,7 @@ typedef struct hamlet_plate {
     int *queue;
     unsigned char *open2, *want;
     long long *mine_need;           /* cached hamlet_plate_mine_need per col */
+    int *mine_units;                /* cached occupancy units of a stroke */
     int mine_stale;                 /* 1: rebuild mine cache on next use */
     hamlet_proposal prop[HAMLET_PLATE_CREATURES];
     unsigned char asked[HAMLET_PLATE_CREATURES];
@@ -356,8 +362,8 @@ int hamlet_plate_is_site(uint32_t seed, int kind, int x, int y);
 long long hamlet_plate_room(const hamlet_plate *p, int x, int y);
 /* 1 if a tile is one of the stockpile's. */
 int hamlet_plate_is_stock(const hamlet_plate *p, int x, int y);
-/* The room no one has reserved in a stockpile tile, in ml; -1 for a
- * tile that is not one. */
+/* The occupancy units no one has reserved in a stockpile tile
+ * (capacity is HAMLET_STOCK_UNITS); -1 for a tile that is not one. */
 long long hamlet_plate_stock_free(const hamlet_plate *p, int x, int y);
 /* The matter on the plate, in ml for each material id (design H.2):
  * every node of the box, every lying thing and every hand, counted
@@ -483,8 +489,12 @@ int hamlet_plate_fish_at(hamlet_plate *p, int dest_col);
 int hamlet_plate_plant_at(hamlet_plate *p, int x, int y);
 int hamlet_plate_is_shore(const hamlet_plate *p, int x, int y);
 int hamlet_plate_stone_z(const hamlet_plate *p, int x, int y); /* z, or INT_MIN */
-int hamlet_plate_mine_z(const hamlet_plate *p, int x, int y);   /* stone or placeholder ore */
+int hamlet_plate_mine_z(const hamlet_plate *p, int x, int y);   /* stone, ore, or roots */
 long long hamlet_plate_mine_need(const hamlet_plate *p, int x, int y);
+/* Chop one log from a reserved trunk or stump thing. 0, or -1. */
+int hamlet_plate_chop_at(hamlet_plate *p, int thing, int who);
+/* Place wood roots under standing trees (vein walk). 0, or -1. */
+int hamlet_plate_place_roots(hamlet_plate *p);
 
 
 #endif

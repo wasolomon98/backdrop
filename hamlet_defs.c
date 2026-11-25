@@ -21,6 +21,7 @@ typedef struct {
     char name[HAMLET_DEFS_NAME];
     int plant;
     int density;                /* kg for a cubic metre; 0: not written */
+    int weight;                 /* 0..10 scale; -1: not written */
     char glyph;                 /* the plate's map; 0: not written */
 } material_rec;
 
@@ -1077,6 +1078,7 @@ static int parse_materials(FILE *fp)
             if (copy_name(cur.name, val) != 0)
                 return -1;
             open = 1;
+            cur.weight = -1;
         } else if (!open) {
             fprintf(stderr, "hamlet: material field '%s' outside a record\n",
                     key);
@@ -1103,8 +1105,14 @@ static int parse_materials(FILE *fp)
                 return -1;
             }
             cur.glyph = val[0];
+        } else if (strcmp(key, "weight") == 0) {
+            long v;
+            if (parse_int(val, 0, 10, &v) != 0) {
+                fprintf(stderr, "hamlet: bad weight for '%s'\n", cur.name);
+                return -1;
+            }
+            cur.weight = (int)v;
         } else if (strcmp(key, "hardness") == 0 ||
-                   strcmp(key, "weight") == 0 ||
                    strcmp(key, "edge") == 0 ||
                    strcmp(key, "flammability") == 0) {
             long v;
@@ -1366,6 +1374,11 @@ const char *hamlet_defs_material_name(int id)
 int hamlet_defs_material_density(int id)
 {
     return id >= 0 && id < g_nmat ? g_mat[id].density : -1;
+}
+
+int hamlet_defs_material_weight(int id)
+{
+    return id >= 0 && id < g_nmat ? g_mat[id].weight : -1;
 }
 
 char hamlet_defs_material_glyph(int id)

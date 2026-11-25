@@ -39,7 +39,7 @@ enum {
 };
 
 /* The steps of each job. */
-static const int STAGES[HAMLET_NJOB] = { 0, 2, 4, 2, 2, 2, 2, 2, 2 };
+static const int STAGES[HAMLET_NJOB] = { 0, 2, 4, 2, 2, 2, 2, 2, 2, 2 };
 
 /* The eight neighbours, sides before corners, as the searches take
  * them. */
@@ -281,7 +281,7 @@ static int haul_stand(const mind *m, const hamlet_thing *t, int i)
     int s = i == 0 ? col : beside(p, col, i - 1);
 
     if (!stand_ok(m, s) ||
-        first_stock(m, hamlet_tab_form(t->form)->ml, s) < 0)
+        first_stock(m, hamlet_tab_occupancy(t->form), s) < 0)
         return -1;
     return s;
 }
@@ -343,16 +343,16 @@ static int propose_haul(mind *m, hamlet_proposal *pr)
     pr->job = HAMLET_JOB_HAUL;
     pr->col = bcol;
     pr->thing = best->id;
-    pr->stock = first_stock(m, f->ml, stand);
+    pr->stock = first_stock(m, hamlet_tab_occupancy(best->form), stand);
     /* As many as it can carry, as lie there, and as the tile has
      * room for. */
     count = best->count;
     if (each > 0 && count > p->carry_mg / each)
         count = p->carry_mg / each;
-    fit = hamlet_pl_stock_free(p, pr->stock) / f->ml;
+    fit = hamlet_pl_stock_free(p, pr->stock) / hamlet_tab_occupancy(best->form);
     if (count > fit)
         count = fit;
-    pr->stock_ml = count * f->ml;
+    pr->stock_ml = count * (long long)hamlet_tab_occupancy(best->form);
     return 1;
 }
 
@@ -405,7 +405,7 @@ static int propose_take(mind *m, hamlet_proposal *pr)
 
         room_ok[kind] = 0;
         for (i = 0; i < nstock && k->piece >= 0 && !room_ok[kind]; i++)
-            room_ok[kind] = hamlet_pl_stock_free(p, i) >= k->piece_ml;
+            room_ok[kind] = hamlet_pl_stock_free(p, i) >= hamlet_tab_occupancy(k->piece);
         any |= room_ok[kind];
     }
     if (!any)
@@ -455,12 +455,15 @@ static int propose_take(mind *m, hamlet_proposal *pr)
     return 1;
 }
 
-/* Not book numbers. Seconds of plain labour for a stroke of H3 work. */
+/* PLACEHOLDER. Seconds of plain labour (work amount) for one act of
+ * these jobs, at HAMLET_WORK_PLAIN. Not book numbers. Strokes stay
+ * the verb's stroke; work is banked per stroke, not on a fixed clock. */
 enum {
     HAMLET_WORK_BUILD_S = 10,
     HAMLET_WORK_MINE_S = 10,
     HAMLET_WORK_FISH_S = 10,
-    HAMLET_WORK_PLANT_S = 10
+    HAMLET_WORK_PLANT_S = 10,
+    HAMLET_WORK_CHOP_S = 10
 };
 
 static int fellable(const hamlet_plate *p, int col, int room_ok)
@@ -486,7 +489,7 @@ static int propose_fell(mind *m, hamlet_proposal *pr)
     if (f == NULL)
         return 0;
     for (i = 0; i < nstock; i++) {
-        if (hamlet_pl_stock_free(p, i) >= f->ml)
+        if (hamlet_pl_stock_free(p, i) >= hamlet_tab_occupancy(pl_fell_piece()))
             room_ok = 1;
     }
     if (!room_ok)
@@ -561,14 +564,15 @@ static int stock_blocks(mind *m)
     if (m->c->holds != 0) {
         held = hamlet_pl_thing(p, m->c->holds);
         f = held != NULL ? hamlet_tab_form(held->form) : NULL;
-        if (f != NULL && f->ml > room)
+        if (f != NULL &&
+            hamlet_tab_occupancy(held->form) * held->count > room)
             return 1;
     }
     for (i = 0; i < p->nthing; i++) {
         if (!haulable(p, &p->thing[i]))
             continue;
         f = hamlet_tab_form(p->thing[i].form);
-        if (f != NULL && f->ml > room)
+        if (f != NULL && hamlet_tab_occupancy(p->thing[i].form) > room)
             return 1;
     }
     for (i = 0; i < p->nsite; i++) {
@@ -578,9 +582,12 @@ static int stock_blocks(mind *m)
         if (hamlet_pl_node_amount(p, col, &kind) < 0 || kind < 0)
             continue;
         k = hamlet_tab_node(kind);
-        if (k == NULL || k->piece_ml <= 0)
+        if (k == NULL || k->piece < 0)
             continue;
-        if ((is_fell_kind(k) || k->piece >= 0) && k->piece_ml > room)
+        /* One piece (or, after a fell, one log from a chop) is
+         * what has to fit. */
+        if ((is_fell_kind(k) || k->piece >= 0) &&
+            hamlet_tab_occupancy(k->piece) > room)
             return 1;
     }
     return 0;
@@ -603,6 +610,87 @@ static long stocked_form(const hamlet_plate *p, int form)
             n += th->count;
     }
     return n;
+}
+
+/* Occupancy units of this form in the stockpile. */
+static long long stocked_units(const hamlet_plate *p, int form)
+{
+    const hamlet_form *f = hamlet_tab_form(form);
+    long n = stocked_form(p, form);
+    int occ;
+
+    if (f == NULL || n == 0)
+        return 0;
+    occ = f->occupancy;
+    if (occ < 1)
+        occ = 1;
+    return n * (long long)occ;
+}
+
+
+/* 1 if this lying thing is a trunk or stump nobody has reserved. */
+static int choppable(const hamlet_thing *t)
+{
+    if (t->id == 0 || t->holder != 0 || t->reserved != 0 || t->count < 1)
+        return 0;
+    return pl_is_chop_form(t->form);
+}
+
+/* Chop (H4a): the nearest unreserved trunk or stump, standing beside
+ * it. 1 if it chose one. */
+static int propose_chop(mind *m, hamlet_proposal *pr)
+{
+    hamlet_plate *p = m->p;
+    const hamlet_thing *best = NULL;
+    int i, dir, d, any = 0, stand = -1, bcol = -1;
+
+    memset(p->want, 0, (size_t)pl_ncol(p));
+    for (i = 0; i < p->nthing; i++) {
+        int col, s;
+
+        if (!choppable(&p->thing[i]))
+            continue;
+        col = pl_col(p, p->thing[i].x, p->thing[i].y);
+        for (dir = 0; dir < 8; dir++) {
+            s = beside(p, col, dir);
+            if (stand_ok(m, s)) {
+                p->want[s] = 1;
+                any = 1;
+            }
+        }
+    }
+    if (!any)
+        return 0;
+    d = near(m, -1);
+    if (d == HAMLET_PATH_FAR)
+        return 0;
+    for (i = 0; i < p->nthing; i++) {
+        const hamlet_thing *t = &p->thing[i];
+        int col, s0 = -1, s;
+
+        if (!choppable(t))
+            continue;
+        col = pl_col(p, t->x, t->y);
+        for (dir = 0; dir < 8; dir++) {
+            s = beside(p, col, dir);
+            if (stand_ok(m, s) && p->search.dist[s] == d &&
+                (s0 < 0 || s < s0))
+                s0 = s;
+        }
+        if (s0 < 0)
+            continue;
+        if (best == NULL || col < bcol || (col == bcol && t->id < best->id)) {
+            best = t;
+            bcol = col;
+            stand = s0;
+        }
+    }
+    if (best == NULL || route_set(p, m->c, m->own, stand) != 0)
+        return 0;
+    pr->job = HAMLET_JOB_CHOP;
+    pr->col = bcol;
+    pr->thing = best->id;
+    return 1;
 }
 
 static int propose_build(mind *m, hamlet_proposal *pr)
@@ -652,7 +740,7 @@ static int propose_mine(mind *m, hamlet_proposal *pr)
         if (hamlet_pl_stock_index(p, col) >= 0)
             continue;
         piece = p->mine_need[col];
-        if (piece <= 0 || piece > stock_room)
+        if (piece <= 0 || (long long)p->mine_units[col] > stock_room)
             continue;
         for (dir = 0; dir < 8; dir++) {
             int s = beside(p, col, dir);
@@ -672,7 +760,7 @@ static int propose_mine(mind *m, hamlet_proposal *pr)
         if (hamlet_pl_stock_index(p, col) >= 0)
             continue;
         piece = p->mine_need[col];
-        if (piece <= 0 || piece > stock_room)
+        if (piece <= 0 || (long long)p->mine_units[col] > stock_room)
             continue;
         for (dir = 0; dir < 8; dir++) {
             int s = beside(p, col, dir);
@@ -694,11 +782,13 @@ static int propose_mine(mind *m, hamlet_proposal *pr)
 static int propose_fish(mind *m, hamlet_proposal *pr)
 {
     hamlet_plate *p = m->p;
-    const hamlet_form *f = hamlet_tab_form(pl_catch_form());
+    int catch_form = pl_catch_form();
+    const hamlet_form *f = hamlet_tab_form(catch_form);
     int col, n = pl_ncol(p), any = 0, d, best = -1;
     long long piece;
 
-    if (f == NULL || stock_max_free(p) < f->ml)
+    if (f == NULL ||
+        stock_max_free(p) < (long long)hamlet_tab_occupancy(catch_form))
         return 0;
     piece = f->ml;
     memset(p->want, 0, (size_t)n);
@@ -792,7 +882,7 @@ static int lowest_at(const hamlet_plate *p, int d)
  * stockpile tile with room that it can get beside; if the stockpile
  * has no room, or no open ground leads there, down where it stands,
  * or in the nearest tile with room for it. 1 if it chose. */
-static int propose_store(mind *m, hamlet_proposal *pr)
+static int propose_stock(mind *m, hamlet_proposal *pr)
 {
     hamlet_plate *p = m->p;
     hamlet_creature *c = m->c;
@@ -807,7 +897,7 @@ static int propose_store(mind *m, hamlet_proposal *pr)
     f = hamlet_tab_form(held->form);
     for (i = 0; i < nstock; i++) {
         any = 0;
-        if (hamlet_pl_stock_free(p, i) < f->ml)
+        if (hamlet_pl_stock_free(p, i) < hamlet_tab_occupancy(held->form))
             continue;
         col = hamlet_pl_stock_col(p, i);
         memset(p->want, 0, (size_t)n);
@@ -826,20 +916,20 @@ static int propose_store(mind *m, hamlet_proposal *pr)
             continue;
         if (route_set(p, c, m->own, lowest_at(p, d)) != 0)
             return 0;
-        count = hamlet_pl_stock_free(p, i) / f->ml;
+        count = hamlet_pl_stock_free(p, i) / hamlet_tab_occupancy(held->form);
         if (count > held->count)
             count = held->count;
-        pr->job = HAMLET_JOB_STORE;
+        pr->job = HAMLET_JOB_STOCK;
         pr->col = col;
         pr->stock = i;
-        pr->stock_ml = count * f->ml;
+        pr->stock_ml = count * (long long)hamlet_tab_occupancy(held->form);
         return 1;
     }
     /* Open ground leads to a tile with room, and bodies are in the
      * way: wait, and look again. */
     if (way)
         return 0;
-    pr->job = HAMLET_JOB_STORE;
+    pr->job = HAMLET_JOB_STOCK;
     pr->col = m->own;
     if (hamlet_pl_room(p, m->own, 0) >= f->ml)
         return route_set(p, c, m->own, m->own) == 0;
@@ -875,9 +965,10 @@ static void propose(hamlet_plate *p, hamlet_creature *c, hamlet_proposal *pr)
     mind_open(&m, p, c);
     if (c->holds != 0)
         chose = (!p->board && propose_build(&m, pr)) ||
-                propose_store(&m, pr);
+                propose_stock(&m, pr);
     else if (p->board)
         chose = propose_haul(&m, pr) ||
+                propose_chop(&m, pr) ||
                 propose_fell(&m, pr) || propose_take(&m, pr);
     else {
         /* Grow first when the stockpile cannot take what is waiting,
@@ -885,18 +976,22 @@ static void propose(hamlet_plate *p, hamlet_creature *c, hamlet_proposal *pr)
          * grow onto, and the loop never stalls. */
         chose = propose_build(&m, pr) ||
                 propose_haul(&m, pr);
-        /* PLACEHOLDER reserves, not book numbers: once the settlement
-         * has a wood pile, some work goes to fishing and mining so
-         * those jobs actually run in play, rather than waiting until
-         * every tree in reach is gone. */
-        if (!chose && stocked_form(p, pl_fell_piece()) >= 64) {
+        /* PLACEHOLDER reserve thresholds, in occupancy units not
+         * item counts (Solomon, 21 November 2026, 1:57 PM CT). Once
+         * the settlement has a wood pile, some work goes to fishing,
+         * mining, and taking (so a bush can bear) rather than only
+         * felling the next tree. */
+        if (!chose && stocked_units(p, pl_fell_piece()) >= 64) {
             if (stocked_form(p, pl_catch_form()) < 1)
                 chose = propose_fish(&m, pr);
-            if (!chose && stocked_form(p, pl_item_form(pl_rock_mat())) < 32)
+            if (!chose && stocked_units(p, pl_item_form(pl_rock_mat())) < 32)
                 chose = propose_mine(&m, pr);
+            if (!chose)
+                chose = propose_take(&m, pr);
         }
         if (!chose)
-            chose = propose_fell(&m, pr) || propose_take(&m, pr);
+            chose = propose_chop(&m, pr) ||
+                    propose_fell(&m, pr) || propose_take(&m, pr);
         if (!chose && stocked_form(p, pl_catch_form()) < 1)
             chose = propose_fish(&m, pr);
         if (!chose)
@@ -931,7 +1026,7 @@ static int commit(hamlet_plate *p, hamlet_creature *c,
             return 0;
         k = hamlet_tab_node(kind);
         for (i = 0; i < hamlet_pl_nstock(p); i++)
-            room |= hamlet_pl_stock_free(p, i) >= k->piece_ml;
+            room |= hamlet_pl_stock_free(p, i) >= hamlet_tab_occupancy(k->piece);
         n = hamlet_pl_node_touch(p, pr->col);
         if (!room || n == NULL || n->reserved != 0 ||
             n->grown - n->taken < k->piece_ml) {
@@ -948,7 +1043,7 @@ static int commit(hamlet_plate *p, hamlet_creature *c,
         t->reserved = c->id;
         c->job_thing = t->id;
         break;
-    case HAMLET_JOB_STORE:
+    case HAMLET_JOB_STOCK:
         if (c->holds == 0)
             return 0;
         break;
@@ -973,18 +1068,22 @@ static int commit(hamlet_plate *p, hamlet_creature *c,
     case HAMLET_JOB_MINE:
         hamlet_pl_mine_fresh(p);
         if (p->mine_need[pr->col] <= 0 ||
-            stock_max_free(p) < p->mine_need[pr->col])
+            stock_max_free(p) < (long long)p->mine_units[pr->col])
             return 0;
         break;
-    case HAMLET_JOB_FISH: {
-        const hamlet_form *ff = hamlet_tab_form(pl_catch_form());
-
+    case HAMLET_JOB_FISH:
         if (!hamlet_plate_is_shore(p, pl_x(p, pr->col), pl_y(p, pr->col)) ||
-            ff == NULL || stock_max_free(p) < ff->ml)
+            stock_max_free(p) < (long long)hamlet_tab_occupancy(pl_catch_form()))
             return 0;
         break;
-    }
     case HAMLET_JOB_PLANT:
+        break;
+    case HAMLET_JOB_CHOP:
+        t = hamlet_pl_thing(p, pr->thing);
+        if (t == NULL || t->reserved != 0 || t->holder != 0)
+            return 0;
+        t->reserved = c->id;
+        c->job_thing = t->id;
         break;
     default:
         return 0;
@@ -1294,8 +1393,8 @@ static int run_lift(hamlet_plate *p, hamlet_creature *c, long long t)
     count = lies->count;
     if (each > 0 && count > p->carry_mg / each)
         count = (long)(p->carry_mg / each);
-    if (count > c->stock_ml / f->ml)
-        count = (long)(c->stock_ml / f->ml);
+    if (count > c->stock_ml / hamlet_tab_occupancy(form))
+        count = (long)(c->stock_ml / hamlet_tab_occupancy(form));
     if (count < 1)
         return FAILED;
     hamlet_pl_unlay(p, lies, count);
@@ -1357,8 +1456,8 @@ static int run_put(hamlet_plate *p, hamlet_creature *c, long long t)
             return FAILED;
         owner = 1;
         room = HAMLET_ML_PER_TILE - p->lying_ml[col];
-        if (count > c->stock_ml / f->ml)
-            count = (long)(c->stock_ml / f->ml);
+        if (count > c->stock_ml / hamlet_tab_occupancy(form))
+            count = (long)(c->stock_ml / hamlet_tab_occupancy(form));
     } else {
         room = hamlet_pl_room(p, own, 0);
     }
@@ -1434,15 +1533,51 @@ static int route_to_stock(hamlet_plate *p, hamlet_creature *c)
     return route_set(p, c, m.own, lowest_at(p, d));
 }
 
-/* H3 work: banked like a lift, then one act. Times are placeholders. */
-static int run_work_s(hamlet_creature *c, long long t, int seconds)
+/* Per-stroke speed from attribute, skill and tool (PLACEHOLDER
+ * weights). TAKE, LIFT and PUT still use c->rate. */
+static int worker_speed(const hamlet_plate *p, const hamlet_creature *c,
+                        int skill)
+{
+    const hamlet_kind *k = hamlet_defs_kind(c->kind);
+    int attr = HAMLET_WORK_ATTR_BASE, bonus, tool, key, i;
+
+    key = hamlet_skill_attr(skill);
+    if (k != NULL && key >= 0 && key < HAMLET_NATTR)
+        attr = k->attr[key];
+    bonus = hamlet_skills_bonus(&c->skills, skill);
+    tool = HAMLET_WORK_TOOL_BARE;
+    if (c->holds != 0) {
+        for (i = 0; i < p->nthing; i++) {
+            if (p->thing[i].id == c->holds) {
+                tool = hamlet_work_tool_factor(p->thing[i].form, skill);
+                break;
+            }
+        }
+    }
+    {
+        int speed = hamlet_work_speed(attr, bonus, tool);
+        long long rate = c->rate;
+
+        /* c->rate is the creature's own per-mille (MAKE-3). Skill,
+         * attribute and tool scale that rate; a test that halves it
+         * still halves the work. */
+        if (rate < 0)
+            rate = 0;
+        return (int)((long long)speed * rate / (long long)HAMLET_RATE_PLAIN);
+    }
+}
+
+/* Work banked like a lift, then one act. Amounts are placeholders. */
+static int run_work_s(hamlet_plate *p, hamlet_creature *c, long long t,
+                      int seconds, int skill)
 {
     const hamlet_verb *v = hamlet_tab_verb(HAMLET_DO_TAKE);
     long long need = (long long)seconds * HAMLET_WORK_UNIT;
+    int rate = worker_speed(p, c, skill);
 
     if (!stroke_ends(c, t, v->stroke_ticks))
         return GOES_ON;
-    c->act_banked += (long long)c->rate * v->stroke_ticks;
+    c->act_banked += (long long)rate * v->stroke_ticks;
     if (c->act_banked >= need)
         return 1;
     c->due = t + v->stroke_ticks;
@@ -1473,7 +1608,8 @@ static int run_fell(hamlet_plate *p, hamlet_creature *c, long long t)
         pieces = 1;
     need = pieces * k->work_units;
     if (n->banked < need)
-        n->banked += (long long)c->rate * v->stroke_ticks;
+        n->banked += (long long)worker_speed(p, c, HAMLET_SKILL_CHOPPING)
+                      * v->stroke_ticks;
     if (n->banked < need) {
         c->due = t + v->stroke_ticks;
         return GOES_ON;
@@ -1488,7 +1624,7 @@ static int run_fell(hamlet_plate *p, hamlet_creature *c, long long t)
 
 static int run_build(hamlet_plate *p, hamlet_creature *c, long long t)
 {
-    int r = run_work_s(c, t, HAMLET_WORK_BUILD_S);
+    int r = run_work_s(p, c, t, HAMLET_WORK_BUILD_S, HAMLET_SKILL_CONSTRUCTION);
 
     if (r != 1)
         return r;
@@ -1500,7 +1636,7 @@ static int run_build(hamlet_plate *p, hamlet_creature *c, long long t)
 static int run_mine(hamlet_plate *p, hamlet_creature *c, long long t)
 {
     int own = pl_col(p, c->x, c->y);
-    int r = run_work_s(c, t, HAMLET_WORK_MINE_S);
+    int r = run_work_s(p, c, t, HAMLET_WORK_MINE_S, HAMLET_SKILL_MINING);
 
     if (r != 1)
         return r;
@@ -1512,7 +1648,7 @@ static int run_mine(hamlet_plate *p, hamlet_creature *c, long long t)
 static int run_fish_job(hamlet_plate *p, hamlet_creature *c, long long t)
 {
     int own = pl_col(p, c->x, c->y);
-    int r = run_work_s(c, t, HAMLET_WORK_FISH_S);
+    int r = run_work_s(p, c, t, HAMLET_WORK_FISH_S, HAMLET_SKILL_FISHING);
 
     if (r != 1)
         return r;
@@ -1523,11 +1659,23 @@ static int run_fish_job(hamlet_plate *p, hamlet_creature *c, long long t)
 
 static int run_plant(hamlet_plate *p, hamlet_creature *c, long long t)
 {
-    int r = run_work_s(c, t, HAMLET_WORK_PLANT_S);
+    int r = run_work_s(p, c, t, HAMLET_WORK_PLANT_S, HAMLET_SKILL_PLANTING);
 
     if (r != 1)
         return r;
     if (hamlet_plate_plant_at(p, c->job_x, c->job_y) != 0)
+        return FAILED;
+    return DONE;
+}
+
+/* Chop a reserved trunk or stump thing into one log per completed act. */
+static int run_chop(hamlet_plate *p, hamlet_creature *c, long long t)
+{
+    int r = run_work_s(p, c, t, HAMLET_WORK_CHOP_S, HAMLET_SKILL_CHOPPING);
+
+    if (r != 1)
+        return r;
+    if (hamlet_plate_chop_at(p, c->job_thing, c->id) != 0)
         return FAILED;
     return DONE;
 }
@@ -1560,12 +1708,13 @@ static int begin(hamlet_plate *p, hamlet_creature *c, long long t)
             act = HAMLET_ACT_PUTTING;
         }
         break;
-    case HAMLET_JOB_STORE:
+    case HAMLET_JOB_STOCK:
         act = c->stage == 0 ? HAMLET_ACT_WALK : HAMLET_ACT_PUTTING;
         break;
     case HAMLET_JOB_FELL:
     case HAMLET_JOB_BUILD:
     case HAMLET_JOB_MINE:
+    case HAMLET_JOB_CHOP:
         act = c->stage == 0 ? HAMLET_ACT_WALK : HAMLET_ACT_WORK;
         if (c->stage == 1 && (own == target || !at_arms_length(p, own, target)))
             return -1;
@@ -1601,6 +1750,8 @@ static int run(hamlet_plate *p, hamlet_creature *c, long long t)
             return run_build(p, c, t);
         if (c->job == HAMLET_JOB_MINE)
             return run_mine(p, c, t);
+        if (c->job == HAMLET_JOB_CHOP)
+            return run_chop(p, c, t);
         if (c->job == HAMLET_JOB_FISH)
             return run_fish_job(p, c, t);
         if (c->job == HAMLET_JOB_PLANT)
@@ -1736,6 +1887,8 @@ static void node_day(hamlet_plate *p, int col, long long day)
         e->material = k->material;
         event_at(e, p, col);
         hamlet_pl_col_changed(p, col);
+        if (pl_is_fell_kind(k))
+            hamlet_plate_place_roots(p);
         next = hamlet_pl_grow_day(k, n);
         if (next >= 0)
             hamlet_pl_wheel(p, hamlet_cal_day_tick(next), 1, col);
@@ -1764,6 +1917,8 @@ static void node_day(hamlet_plate *p, int col, long long day)
             e->ml = now - n->grown;
             event_at(e, p, col);
             n->grown = now;
+            if (pl_is_fell_kind(k))
+                hamlet_plate_place_roots(p);
         }
         next = hamlet_pl_grow_day(k, n);
         if (next > day)

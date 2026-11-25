@@ -74,7 +74,8 @@ static const char *const KEYS_TIME[] = {
     "time", "day.seconds", "month.days", "tick.ms", "year.months", NULL
 };
 static const char *const KEYS_FORM[] = {
-    "form", "matter", "size", "hands", "fixed", "glyph", NULL
+    "form", "matter", "size", "hands", "fixed", "glyph", "occupancy",
+    "tags", "nutrition", NULL
 };
 static const char *const KEYS_NODE[] = {
     "node", "material", "amount", "piece", "work", "form", "grow", "ground",
@@ -696,6 +697,33 @@ static int load_forms(record *recs)
                 return bad("form", r, "glyph");
             f->glyph = v[0];
         }
+        /* occupancy may be left out (0). Stone writes 2; other item
+         * forms write a PLACEHOLDER. */
+        if (may_long("form", r, "occupancy", 1, 64, &x) != 0)
+            return -1;
+        f->occupancy = (int)x;
+        v = get(r, "tags");
+        if (v != NULL) {
+            int ti, tn = token_count(v);
+
+            for (ti = 0; ti < tn; ti++) {
+                char tok[TOK_CAP];
+
+                if (token(v, ti, tok, sizeof tok) != 0)
+                    return bad("form", r, "tags");
+                if (strcmp(tok, "Meat") == 0)
+                    f->tags |= HAMLET_TAG_MEAT;
+                else if (strcmp(tok, "Food") == 0)
+                    f->tags |= HAMLET_TAG_FOOD;
+                else if (strcmp(tok, "Raw") == 0)
+                    f->tags |= HAMLET_TAG_RAW;
+                else
+                    return bad("form", r, "tags");
+            }
+        }
+        if (may_long("form", r, "nutrition", 1, 1000000L, &x) != 0)
+            return -1;
+        f->nutrition = (int)x;
         g_nform = i + 1;
     }
     return 0;
@@ -1638,4 +1666,37 @@ void hamlet_cal_stamp(long long tick, char *buf, size_t cap)
     hamlet_cal_date(tick, &d);
     snprintf(buf, cap, "%lld-%02d-%02d %02d:%02d:%02d", d.year, d.month,
              d.day, d.hour, d.minute, d.second);
+}
+
+int hamlet_tab_occupancy(int form)
+{
+    const hamlet_form *f = hamlet_tab_form(form);
+
+    if (f == NULL)
+        return 0;
+    return f->occupancy > 0 ? f->occupancy : 1;
+}
+
+int hamlet_tab_form_has_tag(int form, unsigned tag)
+{
+    const hamlet_form *f = hamlet_tab_form(form);
+
+    return f != NULL && tag != 0 && (f->tags & tag) == tag;
+}
+
+int hamlet_tab_form_bulk_density_milli(int form)
+{
+    const hamlet_form *f = hamlet_tab_form(form);
+    int w, occ;
+
+    if (f == NULL || f->material < 0)
+        return -1;
+    occ = f->occupancy;
+    if (occ < 1)
+        return -1;
+    w = hamlet_defs_material_weight(f->material);
+    if (w < 0)
+        return -1;
+    /* density = weight / occupancy, in thousandths. */
+    return (int)((w * 1000L) / occ);
 }

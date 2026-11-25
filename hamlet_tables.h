@@ -57,6 +57,12 @@ typedef struct {
 } hamlet_tab_time;
 
 /* forms: what a thing is. */
+enum {
+    HAMLET_TAG_MEAT = 1 << 0,
+    HAMLET_TAG_FOOD = 1 << 1,
+    HAMLET_TAG_RAW  = 1 << 2
+};
+
 typedef struct {
     char name[HAMLET_DEFS_NAME];
     int material;                   /* of its matter; -1: writes none */
@@ -64,9 +70,14 @@ typedef struct {
     int size[3];                    /* mm: x, y, z */
     int hands;                      /* 0: not held */
     int fixed;                      /* 1: a fixture */
-    char glyph;                     /* the map's; 0: none */
+    char glyph;                     /* the map's test key; 0: none */
     long room_ml;                   /* the box of its size inside one
                                      * tile: what a fixture takes */
+    int occupancy;                  /* stockpile units; 0: not written.
+                                     * Stone is 2 (ruled). Others are
+                                     * PLACEHOLDER until Solomon fills them. */
+    unsigned tags;                  /* HAMLET_TAG_ bits; 0: none */
+    int nutrition;                  /* PLACEHOLDER; 0: none */
 } hamlet_form;
 
 /* nodes: a source of pieces on the land. */
@@ -176,6 +187,12 @@ const hamlet_tab_time *hamlet_tab_time_get(void);
 int hamlet_tab_form_count(void);
 const hamlet_form *hamlet_tab_form(int id);
 int hamlet_tab_form_id(const char *name);
+/* Occupancy units of a form; 1 if none was written, 0 if no form. */
+int hamlet_tab_occupancy(int form);
+/* 1 if the form has this HAMLET_TAG_ bit. */
+int hamlet_tab_form_has_tag(int form, unsigned tag);
+/* weight/occupancy in milli-units, or -1. Formula ruled; values may be PLACEHOLDER. */
+int hamlet_tab_form_bulk_density_milli(int form);
 int hamlet_tab_node_count(void);
 const hamlet_node_kind *hamlet_tab_node(int id);
 int hamlet_tab_node_id(const char *name);

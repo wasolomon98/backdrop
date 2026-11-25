@@ -125,6 +125,7 @@ int hamlet_defs_material_plant(int id);          /* 0, 1, or -1 if missing */
 int hamlet_defs_material_count(void);
 const char *hamlet_defs_material_name(int id);
 int hamlet_defs_material_density(int id);
+int hamlet_defs_material_weight(int id);   /* 0..10 scale, or -1 */
 char hamlet_defs_material_glyph(int id);
 /* The folder the tables were read from, or NULL for the ones baked
  * into the binary (and before any load). The plate's own tables are

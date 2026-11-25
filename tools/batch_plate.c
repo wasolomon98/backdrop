@@ -314,13 +314,13 @@ static void put_settings(FILE *out, const char *lead, const config *c)
     fprintf(out, "%sledger\t%s\n", lead, c->ledger ? "on" : "off");
 }
 
-/* 1 if a form is one a thing can be: it has matter of its own and is
- * no fixture. */
+/* 1 if a form is one a thing can be: it has matter of its own.
+ * A stump is a fixture and still a thing (it is chopped). */
 static int is_piece(int form)
 {
     const hamlet_form *f = hamlet_tab_form(form);
 
-    return f != NULL && f->ml > 0 && !f->fixed;
+    return f != NULL && f->ml > 0;
 }
 
 static int write_rows(const config *c, const row *rows, int n)

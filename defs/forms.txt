@@ -16,11 +16,13 @@ size        x 1000  y 1000  z 750
 hands       2
 fixed       0
 
+# Occupancy 1 is PLACEHOLDER, not a book figure.
 form        bunch
 matter      body fruit 500
 size        x 100  y 100  z 100
 hands       1
 fixed       0
+occupancy   1
 glyph       *
 
 form        bush
@@ -29,41 +31,73 @@ hands       0
 fixed       1
 
 
+
+# PLACEHOLDER form for one unit of copper ore (1/64 of a cubic metre).
+# Volume, size, glyph and occupancy are not book figures. Glyph p is
+# an internal test key only.
+form        copper
+matter      body copper 15625
+size        x 250  y 250  z 250
+hands       1
+fixed       0
+occupancy   1
+glyph       p
+
 # Placeholder form for one mined dirt unit (1/64 of a cubic metre).
-# Volume, size and glyph are not book figures.
+# Volume, size, glyph and occupancy are not book figures.
 form        dirt
 matter      body dirt 15625
 size        x 250  y 250  z 250
 hands       1
 fixed       0
+occupancy   1
 glyph       d
 
-# Placeholder form (Solomon asked for fish as items). Volume, size,
-# glyph and material are not book numbers; flesh stands in until he
-# fills them.
+# Fish item. Volume, size, nutrition and occupancy are PLACEHOLDER,
+# not book figures. Glyph f is an internal test key only.
+# Tags are ruled: Meat, Food, Raw. Creature category is Fish.
 form        fish
 matter      body flesh 1000
 size        x 200  y 100  z 50
 hands       1
 fixed       0
+occupancy   1
+tags        Meat Food Raw
+nutrition   1000
 glyph       f
 
+
+# PLACEHOLDER form for one unit of iron ore. Glyph i is a test key.
+form        iron
+matter      body iron 15625
+size        x 250  y 250  z 250
+hands       1
+fixed       0
+occupancy   1
+glyph       i
+
+# Occupancy 4 is PLACEHOLDER: 16 log-sized units fill a 64-unit
+# stockpile cell, and also a world tile (1 000 000 / 62 500).
 form        log
 matter      body wood 62500
 size        x 250  y 250  z 1000
 hands       2
 fixed       0
+occupancy   4
 glyph       =
 
 
-# PLACEHOLDER form for one unit of unnamed ore (1/64 of a cubic metre).
-# Volume, size and glyph are not book figures.
-form        placeholder_ore
-matter      body placeholder_ore 15625
+
+
+# PLACEHOLDER form for one mined root unit (wood, 1/64 of a cubic metre).
+# Glyph r is a test key.
+form        root
+matter      body wood 15625
 size        x 250  y 250  z 250
 hands       1
 fixed       0
-glyph       %
+occupancy   1
+glyph       r
 
 # Placeholder form for one mined sand unit. Not book figures.
 form        sand
@@ -71,18 +105,53 @@ matter      body sand 15625
 size        x 250  y 250  z 250
 hands       1
 fixed       0
+occupancy   1
 glyph       s
 
-# Placeholder form for one mined matter unit (1/64 of a cubic metre
-# of stone, 15625 ml). Size and glyph are not book figures.
+# One mined stone unit (1/64 of a cubic metre, 15625 ml). Size and
+# glyph are not book figures. Occupancy 2 is ruled (Solomon, 21
+# November 2026, 1:57 PM CT).
 form        stone
 matter      body stone 15625
 size        x 250  y 250  z 250
 hands       1
 fixed       0
+occupancy   2
 glyph       o
+
+
+# Stump left after a fell. Volume per unit equals a log (PLACEHOLDER
+# split). Glyph j is a test key. A fixture; chopped in place.
+# Occupancy 4 matches a log (PLACEHOLDER). Glyph j is a test key.
+form        stump
+matter      body wood 62500
+size        x 500  y 500  z 400
+hands       0
+fixed       1
+occupancy   4
+glyph       j
+
+
+# PLACEHOLDER form for one unit of tin ore. Glyph n is a test key.
+form        tin
+matter      body tin 15625
+size        x 250  y 250  z 250
+hands       1
+fixed       0
+occupancy   1
+glyph       n
 
 form        tree
 size        x 1000  y 1000  z 6000
 hands       0
 fixed       1
+
+# Fallen trunk, on its side, in log-sized units (PLACEHOLDER split).
+# Glyph k is a test key. Occupancy 4 matches a log (PLACEHOLDER).
+form        trunk
+matter      body wood 62500
+size        x 1000  y 250  z 250
+hands       0
+fixed       0
+occupancy   4
+glyph       k

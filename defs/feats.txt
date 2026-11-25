@@ -84,6 +84,12 @@ adds        sight
 requires    eye
 note        add 2 to sight from parts; no sight without an eye
 
+feat        lucky
+hook        roll
+adds        lucky
+requires    -
+note        INTERIM (Solomon, 21 November 2026, 2:00 PM CT; a full feat pass comes later). Ranks I to V shift classed rolls by L = 5, 10, 15, 20, 25 percent: positive outcomes times (1+L), negative times (1-L), then renormalized. Not granted by default.
+
 feat        mend
 hook        body
 adds        mend

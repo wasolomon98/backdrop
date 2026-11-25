@@ -68,6 +68,31 @@ least       -
 depth       4
 fill        6F9B4A
 
+# PLACEHOLDER fill for copper ore in the ground or as an item.
+mark        copper
+of          ground copper
+shape       rect
+size        -
+least       -
+depth       0
+fill        C06A3A
+
+mark        copper_item
+of          thing copper
+shape       rect
+size        x 300  y 300  z 300
+least       100
+depth       2
+fill        C06A3A
+
+mark        copper_item_held
+of          held copper
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
+fill        C06A3A
+
 mark        dirt
 of          ground dirt
 shape       rect
@@ -118,6 +143,31 @@ least       -
 depth       5
 fill        202124
 
+# PLACEHOLDER fill for iron ore.
+mark        iron
+of          ground iron
+shape       rect
+size        -
+least       -
+depth       0
+fill        8A6A4A
+
+mark        iron_item
+of          thing iron
+shape       rect
+size        x 300  y 300  z 300
+least       100
+depth       2
+fill        8A6A4A
+
+mark        iron_item_held
+of          held iron
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
+fill        8A6A4A
+
 mark        log
 of          thing log
 shape       rect
@@ -134,30 +184,22 @@ least       -
 depth       6
 fill        8A5A2B
 
-# PLACEHOLDER. Colour and name of this ore are Solomon's.
-mark        placeholder_ore
-of          ground placeholder_ore
-shape       rect
-size        -
-least       -
-depth       0
-fill        C4A054
-
-mark        ore_item
-of          thing placeholder_ore
+# PLACEHOLDER fill for mined roots. Same timber colour as a log.
+mark        root
+of          thing root
 shape       rect
 size        x 300  y 300  z 300
 least       100
 depth       2
-fill        C4A054
+fill        8A5A2B
 
-mark        ore_item_held
-of          held placeholder_ore
+mark        root_held
+of          held root
 shape       rect
 size        x 100  y 100  z 100
 least       -
 depth       6
-fill        C4A054
+fill        8A5A2B
 
 mark        sand
 of          ground sand
@@ -218,6 +260,40 @@ least       -
 depth       6
 fill        B9B9BF
 
+# PLACEHOLDER fill for a stump left after a fell.
+mark        stump
+of          thing stump
+shape       rect
+size        x 500  y 500  z 400
+least       -
+depth       2
+fill        7A4A20
+
+# PLACEHOLDER fill for tin ore.
+mark        tin
+of          ground tin
+shape       rect
+size        -
+least       -
+depth       0
+fill        A0A8B0
+
+mark        tin_item
+of          thing tin
+shape       rect
+size        x 300  y 300  z 300
+least       100
+depth       2
+fill        A0A8B0
+
+mark        tin_item_held
+of          held tin
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
+fill        A0A8B0
+
 mark        tree
 of          node tree full
 shape       disc
@@ -234,6 +310,15 @@ least       -
 depth       4
 fill        7FAE82
 
+# PLACEHOLDER fill for a fallen trunk. Same timber colour as a log.
+mark        trunk
+of          thing trunk
+shape       rect
+size        x 900  y 400  z 400
+least       300
+depth       2
+fill        8A5A2B
+
 mark        water
 of          ground water
 shape       rect
@@ -241,3 +326,12 @@ size        -
 least       -
 depth       0
 fill        7FA6D6
+
+# PLACEHOLDER fill for wood in the ground (roots).
+mark        wood
+of          ground wood
+shape       rect
+size        -
+least       -
+depth       0
+fill        8A5A2B

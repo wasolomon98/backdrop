@@ -41,6 +41,9 @@ enum {
                                      * a node comes up (the first tick
                                      * of the day it fell open; the
                                      * kind's name) */
+    HAMLET_WHY_ADAPTABLE = 11,      /* a creature: which untrained skill
+                                     * Adaptable trains (tick 0; who is
+                                     * the creature's id) */
     HAMLET_WHY_TEST = 255           /* for tests; no rule draws with it */
 };
 
@@ -135,5 +138,33 @@ uint32_t hamlet_roll(uint32_t seed, int64_t tick, uint32_t who,
 uint32_t hamlet_roll_at(uint32_t seed, int64_t tick, int32_t x, int32_t y,
                         int32_t z, uint32_t why, const char *name,
                         uint32_t n);
+
+
+/* INTERIM Lucky (Solomon, 21 November 2026, 2:00 PM CT). He will do a
+ * full feat pass later. Ranks I to V give L = 5, 10, 15, 20 and 25
+ * percent. Current rolls are a uniform draw of 0..n-1 and have no
+ * outcome classes, so this is the smallest hook that applies Lucky:
+ * the caller names each of the n equally likely slots as positive,
+ * negative or neutral. Positive slots are weighted by (100+L),
+ * negative by (100-L), neutral by 100, and a deterministic
+ * hamlet_roll over the total weight picks the slot (the total is
+ * then 1). L of 0, or a NULL class list, is hamlet_roll itself.
+ * Nobody is given the feat by default. Integer math only. */
+enum {
+    HAMLET_ROLL_NEUTRAL = 0,
+    HAMLET_ROLL_POS = 1,
+    HAMLET_ROLL_NEG = 2
+};
+
+/* Rank 1..5 -> 5, 10, 15, 20, 25; otherwise -1. */
+int hamlet_lucky_percent(int rank);
+
+/* A classed draw, as above. cls[i] is HAMLET_ROLL_POS, NEG or
+ * NEUTRAL. lucky_percent is 0 or a value from hamlet_lucky_percent.
+ * Returns 0..n-1; 0 if n is 0. */
+uint32_t hamlet_roll_classed(uint32_t seed, int64_t tick, uint32_t who,
+                             uint32_t why, uint32_t n,
+                             const unsigned char *cls,
+                             unsigned lucky_percent);
 
 #endif

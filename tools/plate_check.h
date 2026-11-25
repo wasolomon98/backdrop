@@ -94,25 +94,46 @@ static inline int plate_ledger_step(plate_ledger *l, const hamlet_plate *p)
     long long now[HAMLET_DEFS_MAX], in[HAMLET_DEFS_MAX];
     const hamlet_pevent *ev;
     int i, n = hamlet_plate_events(p, &ev), nm = hamlet_defs_material_count();
-    int breaks = 0, mined;
+    int breaks = 0;
 
     memset(in, 0, sizeof in);
-    mined = 0;
     for (i = 0; i < n; i++) {
         if ((ev[i].verb == HAMLET_PEV_GROW || ev[i].verb == HAMLET_PEV_BEAR ||
              ev[i].verb == HAMLET_PEV_FISH) &&
             ev[i].material >= 0 && ev[i].material < nm)
             in[ev[i].material] += ev[i].ml;
-        if (ev[i].verb == HAMLET_PEV_MINE)
-            mined = 1;
     }
     hamlet_plate_matter(p, now);
-    if (mined) {
-        memset(l->fills, 0, sizeof l->fills);
-        plate_ledger_fills(p, l->fills);
-    }
+    /* Fills are recounted every tick: roots convert dirt to wood in
+     * the ground (H4a), as well as a mine moving stone to items. */
+    memset(l->fills, 0, sizeof l->fills);
+    plate_ledger_fills(p, l->fills);
     for (i = 0; i < nm; i++)
         now[i] += l->fills[i];
+    {
+        int dirt = -1, wood = -1, ni, nn = hamlet_tab_node_count();
+        long long ddelta, wdelta;
+
+        for (ni = 0; ni < nn; ni++) {
+            const hamlet_node_kind *k = hamlet_tab_node(ni);
+
+            if (k != NULL && k->piece >= 0 && k->bears <= 0) {
+                wood = k->material;
+                if (k->nground > 0)
+                    dirt = k->ground[0];
+                break;
+            }
+        }
+        if (dirt > 0 && wood > 0 && dirt < nm && wood < nm) {
+            ddelta = now[dirt] - (l->was[dirt] + in[dirt]);
+            wdelta = now[wood] - (l->was[wood] + in[wood]);
+            /* A root walk moves ml from dirt fill to wood fill. */
+            if (ddelta < 0 && wdelta == -ddelta) {
+                in[dirt] += ddelta;
+                in[wood] += wdelta;
+            }
+        }
+    }
     for (i = 0; i < nm; i++) {
         if (now[i] != l->was[i] + in[i])
             breaks++;
