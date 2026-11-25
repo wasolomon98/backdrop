@@ -29,6 +29,16 @@ runner (see Batch runner). `make view` builds a third,
 `bin/hamlet-view`, where sigl is built beside this repository or
 where `SIGL` says (see The plate in the round); `make` and
 `make test` do not need it.
+
+To look at the plate locally:
+
+    make -C ../sigl libsigl.a && make view     # or: make view SIGL=DIR
+    bin/hamlet-view --seed 1 --ticks 0 --tile 16 -s 640x360 -o ppm:plate.ppm
+    bin/hamlet-view --seed 1 --ticks 200 --tile 16 -s 640x360 -o gif:plate.gif
+
+`ppm:PATH` is the last frame; `gif:PATH` is the run. A live window uses
+spellbook's `frame` and `-o shm:...` (see The plate in the round).
+
 Nothing is installed. The sheet writes
 scratch files under `out/` (gitignored). `make batch` plays the first
 200 seeds and writes their numbers to `out/batch/`.
