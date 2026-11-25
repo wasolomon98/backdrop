@@ -10,6 +10,14 @@
  * Everything is triangles on sigl's own grid (sigl_tri_fx, 24.8 fixed
  * point), worked in whole numbers from millimetres: no fraction is
  * kept and libm is not asked.
+ * Lighting is flat and integer: each triangle is one colour, Lambert
+ * from a fixed sun plus ambient, so a slope reads as a grade of
+ * facets. sigl_tri_fx on the tree this view builds against is solid
+ * colour only; it has no per-vertex colour. sigl_poly_fx is Proposed
+ * in that tree's DESIGN-TRI.md, not compiled in, and on later staged
+ * trees is still one colour. This file does not grow a Gouraud
+ * interpolator of its own. Drop shadows are opaque blots on the
+ * ground, projected along the sun; there is no alpha in sigl_tri_fx.
  * Assumptions: ISO C99; sigl's public contract (include/sigl.h) and
  * the plate's public header. A tool's file: it may not change the
  * plate, and does not.
@@ -27,11 +35,28 @@
 enum {
     TILE_MM = 1000,
     PAPER = 0xFAFAFA,           /* Graphite's paper, as the old view's */
-    /* The light a face is drawn in, per cent of its mark's fill: what
-     * faces up, what faces west and what faces south. */
-    LIGHT_TOP = 100,
-    LIGHT_WEST = 80,
-    LIGHT_SOUTH = 62,
+    /* A fixed sun, world millimetres: east, north and up. The light
+     * comes from the north-east and above, so the west and south
+     * faces the view sees sit in shade, and a shadow falls toward
+     * the south-west. The 8.8 unit vector below is this direction
+     * over its length, times 256 (78^2 + 129^2 + 207^2 = 65574). */
+    SUN_X = 3,
+    SUN_Y = 5,
+    SUN_Z = 8,
+    SUN_HX = 78,
+    SUN_HY = 129,
+    SUN_HZ = 207,
+    SUN_H = 256,
+    SUN_XY = 5,                 /* isqrt(3*3 + 5*5); the ground heading */
+    /* Ambient and diffuse are set so a level top (normal up) keeps
+     * its fill (55 + 56 * 207 / 256 = 100). A face the sun does not
+     * reach stays at the ambient; a slope grades between. */
+    LIGHT_AMB = 55,
+    LIGHT_DIFF = 56,
+    LIGHT_MIN = 55,             /* Lambert, after the step below */
+    LIGHT_STEP = 5,
+    LIGHT_SHADE = 32,           /* an opaque drop-shadow on the ground */
+    PATCH = 4,                  /* subdivisions of a tile's top */
     RING = 24,                  /* corners of a drum */
     RING_WEST = 9,              /* the corner at 135 degrees: the first
                                  * of the half that faces the observer */
@@ -76,6 +101,135 @@ static uint32_t lit(unsigned long rgb, int light)
     return sigl_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b);
 }
 
+/* Integer square root of a non-negative value, toward zero. */
+static unsigned long long iroot(unsigned long long n)
+{
+    unsigned long long x, y;
+
+    if (n <= 1)
+        return n;
+    x = n;
+    y = (x + 1) / 2;
+    while (y < x) {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    return x;
+}
+
+static unsigned long long usq(long long a)
+{
+    unsigned long long u = a >= 0 ? (unsigned long long)a
+                                  : (unsigned long long)(-a);
+
+    return u * u;
+}
+
+/* A light, as a per cent on LIGHT_STEP, from a world-space normal. */
+static int lambert(long long nx, long long ny, long long nz)
+{
+    long long nd, nlen;
+    int light, q;
+
+    nd = nx * SUN_HX + ny * SUN_HY + nz * SUN_HZ;
+    if (nd <= 0)
+        light = LIGHT_AMB;
+    else {
+        nlen = (long long)iroot(usq(nx) + usq(ny) + usq(nz));
+        if (nlen == 0)
+            light = LIGHT_AMB;
+        else {
+            light = LIGHT_AMB + (int)((nd * LIGHT_DIFF) / (nlen * SUN_H));
+            if (light > 100)
+                light = 100;
+        }
+    }
+    if (light < LIGHT_MIN)
+        light = LIGHT_MIN;
+    q = (light - LIGHT_MIN + LIGHT_STEP / 2) / LIGHT_STEP;
+    return LIGHT_MIN + q * LIGHT_STEP;
+}
+
+/* Mixed-tile lights are a coarser set, so their blends fit the gif
+ * palette: 55, 70, 85 and 100. */
+static int mix_light(int light)
+{
+    if (light < 63)
+        return 55;
+    if (light < 78)
+        return 70;
+    if (light < 93)
+        return 85;
+    return 100;
+}
+
+static unsigned long rgb_blend(unsigned long a, unsigned long b,
+                               unsigned na, unsigned nb)
+{
+    unsigned n = na + nb, r, g, bl;
+
+    if (n == 0)
+        return 0;
+    r = (((a >> 16) & 255) * na + ((b >> 16) & 255) * nb) / n;
+    g = (((a >> 8) & 255) * na + ((b >> 8) & 255) * nb) / n;
+    bl = ((a & 255) * na + (b & 255) * nb) / n;
+    return (unsigned long)sigl_rgb((uint8_t)r, (uint8_t)g, (uint8_t)bl);
+}
+
+static unsigned long mat_fill(int mat)
+{
+    const hamlet_mark *m = hamlet_tab_mark_of(HAMLET_MARK_GROUND, mat);
+
+    return m != NULL ? m->fill : 0;
+}
+
+/* A fill's colour: one material is its mark; a mix is the two largest
+ * counts, each rounded to a multiple of 16, blended by those weights. */
+static unsigned long fill_rgb(const hamlet_fill *f, int *mixed)
+{
+    int i, a = -1, b = -1;
+    unsigned na = 0, nb = 0, qa, qb;
+
+    if (mixed != NULL)
+        *mixed = 0;
+    if (f == NULL || f->used == 0)
+        return 0;
+    for (i = 0; i < f->nmat; i++) {
+        unsigned n = f->slot[i].n;
+
+        if (f->slot[i].mat == 0 || n == 0)
+            continue;
+        if (n > na) {
+            b = a;
+            nb = na;
+            a = (int)f->slot[i].mat;
+            na = n;
+        } else if (n > nb) {
+            b = (int)f->slot[i].mat;
+            nb = n;
+        }
+    }
+    if (a < 0)
+        return 0;
+    if (b < 0 || nb == 0) {
+        if (mixed != NULL)
+            *mixed = 0;
+        return mat_fill(a);
+    }
+    /* Snap the larger share to 16, 32 or 48 parts of 64, so every
+     * mixed fill is one of the three blends the palette names. */
+    qa = (na * 64 + (na + nb) / 2) / (na + nb);
+    qa = ((qa + 8) / 16) * 16;
+    if (qa < 16)
+        qa = 16;
+    if (qa > 48)
+        qa = 48;
+    qb = 64 - qa;
+    if (mixed != NULL)
+        *mixed = 1;
+    return rgb_blend(mat_fill(a), mat_fill(b), qa, qb);
+}
+
 int plate_draw_load(void)
 {
     return hamlet_marks_load();
@@ -96,6 +250,9 @@ void plate_view_at(const hamlet_plate *p, int tile, int x, int y,
     v->x = x * TILE_MM + TILE_MM / 2;
     v->y = y * TILE_MM + TILE_MM / 2;
     v->z = (top < 0 ? 0 : top + 1) * TILE_MM;
+#ifdef HAMLET_TRI_GRAD
+    v->dither_bits = 0;
+#endif
 }
 
 void plate_view_home(const hamlet_plate *p, int tile, plate_view *v)
@@ -160,6 +317,8 @@ typedef struct {
     const hamlet_mark *m;
     long long x, y, z;          /* the middle of its foot, mm */
     int k;
+    int shade;                  /* 1: a blot triangle on the ground */
+    long long ax, ay, az, bx, by, bz, cx, cy, cz;
 } item;
 
 static sigl_ptfx at(const painter *t, long long x, long long y, long long z)
@@ -167,12 +326,168 @@ static sigl_ptfx at(const painter *t, long long x, long long y, long long z)
     return plate_view_fx(t->v, t->f->w, t->f->h, x, y, z);
 }
 
-/* A face of four corners, as two triangles that share a side. */
-static void face(const painter *t, sigl_ptfx a, sigl_ptfx b, sigl_ptfx c,
-                 sigl_ptfx d, uint32_t colour)
+
+#ifdef HAMLET_TRI_GRAD
+/* Height at (x, y) mm, snapped onto the box so a shared corner is
+ * one sample. */
+static long long height_mm(const hamlet_plate *p, long long x, long long y)
 {
-    sigl_tri_fx(t->f, a, b, c, colour);
-    sigl_tri_fx(t->f, a, c, d, colour);
+    const hamlet_ground *g = &p->ground;
+    long long xmin = (long long)g->x0 * TILE_MM;
+    long long ymin = (long long)g->y0 * TILE_MM;
+    long long xmax = (long long)(g->x0 + g->nx) * TILE_MM;
+    long long ymax = (long long)(g->y0 + g->ny) * TILE_MM;
+
+    if (x < xmin)
+        x = xmin;
+    if (y < ymin)
+        y = ymin;
+    if (x >= xmax)
+        x = xmax - 1;
+    if (y >= ymax)
+        y = ymax - 1;
+    return hamlet_plate_surface_mm(p, x, y);
+}
+
+/* Per-vertex light from the heightfield gradient. Finite differences
+ * of height_mm, one-sided at the box edges, so a shared corner has
+ * one light by construction. */
+static int height_light(const hamlet_plate *p, long long x, long long y)
+{
+    const hamlet_ground *g = &p->ground;
+    const long long d = TILE_MM / PATCH;
+    long long xmin = (long long)g->x0 * TILE_MM;
+    long long ymin = (long long)g->y0 * TILE_MM;
+    long long xmax = (long long)(g->x0 + g->nx) * TILE_MM;
+    long long ymax = (long long)(g->y0 + g->ny) * TILE_MM;
+    long long h, hx0, hx1, hy0, hy1, nxs, nys, nx, ny;
+
+    h = height_mm(p, x, y);
+    if (h == LLONG_MIN)
+        return LIGHT_AMB;
+    hx0 = (x - d >= xmin) ? height_mm(p, x - d, y) : LLONG_MIN;
+    hx1 = (x + d < xmax) ? height_mm(p, x + d, y) : LLONG_MIN;
+    hy0 = (y - d >= ymin) ? height_mm(p, x, y - d) : LLONG_MIN;
+    hy1 = (y + d < ymax) ? height_mm(p, x, y + d) : LLONG_MIN;
+    if (hx0 != LLONG_MIN && hx1 != LLONG_MIN) {
+        nx = hx0 - hx1;
+        nxs = 2 * d;
+    } else if (hx1 != LLONG_MIN) {
+        nx = h - hx1;
+        nxs = d;
+    } else if (hx0 != LLONG_MIN) {
+        nx = hx0 - h;
+        nxs = d;
+    } else {
+        nx = 0;
+        nxs = d;
+    }
+    if (hy0 != LLONG_MIN && hy1 != LLONG_MIN) {
+        ny = hy0 - hy1;
+        nys = 2 * d;
+    } else if (hy1 != LLONG_MIN) {
+        ny = h - hy1;
+        nys = d;
+    } else if (hy0 != LLONG_MIN) {
+        ny = hy0 - h;
+        nys = d;
+    } else {
+        ny = 0;
+        nys = d;
+    }
+    return lambert(nx * nys, ny * nxs, nxs * nys);
+}
+
+static void emit_grad(const painter *t,
+                      long long x0, long long y0, long long z0,
+                      long long x1, long long y1, long long z1,
+                      long long x2, long long y2, long long z2,
+                      unsigned long rgb, int mixed,
+                      int l0, int l1, int l2)
+{
+    uint32_t c0, c1, c2;
+    int bits;
+
+    if (mixed) {
+        l0 = mix_light(l0);
+        l1 = mix_light(l1);
+        l2 = mix_light(l2);
+    }
+    c0 = lit(rgb, l0);
+    c1 = lit(rgb, l1);
+    c2 = lit(rgb, l2);
+    bits = t->v->dither_bits;
+    if (bits >= 1 && bits <= 8)
+        sigl_tri_grad_dither_fx(t->f, at(t, x0, y0, z0), at(t, x1, y1, z1),
+                                at(t, x2, y2, z2), c0, c1, c2, bits);
+    else
+        sigl_tri_grad_fx(t->f, at(t, x0, y0, z0), at(t, x1, y1, z1),
+                         at(t, x2, y2, z2), c0, c1, c2);
+}
+
+static void face_height(const painter *t,
+                        long long x0, long long y0, long long z0,
+                        long long x1, long long y1, long long z1,
+                        long long x2, long long y2, long long z2,
+                        long long x3, long long y3, long long z3,
+                        unsigned long rgb, int mixed)
+{
+    int l0 = height_light(t->p, x0, y0);
+    int l1 = height_light(t->p, x1, y1);
+    int l2 = height_light(t->p, x2, y2);
+    int l3 = height_light(t->p, x3, y3);
+
+    emit_grad(t, x0, y0, z0, x1, y1, z1, x2, y2, z2, rgb, mixed, l0, l1, l2);
+    emit_grad(t, x0, y0, z0, x2, y2, z2, x3, y3, z3, rgb, mixed, l0, l2, l3);
+}
+#endif
+
+/* A triangle in world millimetres, one colour from its face normal. */
+static void tri_lit(const painter *t, long long x0, long long y0, long long z0,
+                    long long x1, long long y1, long long z1,
+                    long long x2, long long y2, long long z2,
+                    unsigned long rgb, int mixed)
+{
+    long long nx, ny, nz;
+    int light;
+
+    nx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0);
+    ny = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0);
+    nz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    light = lambert(nx, ny, nz);
+    if (mixed)
+        light = mix_light(light);
+#ifdef HAMLET_TRI_GRAD
+    /* mix already applied; emit_grad must not mix again. */
+    emit_grad(t, x0, y0, z0, x1, y1, z1, x2, y2, z2, rgb, 0, light, light,
+              light);
+#else
+    sigl_tri_fx(t->f, at(t, x0, y0, z0), at(t, x1, y1, z1),
+                at(t, x2, y2, z2), lit(rgb, light));
+#endif
+}
+
+/* A face of four corners, as two triangles that share a side, each
+ * lit from its own normal. */
+static void face_lit(const painter *t,
+                     long long x0, long long y0, long long z0,
+                     long long x1, long long y1, long long z1,
+                     long long x2, long long y2, long long z2,
+                     long long x3, long long y3, long long z3,
+                     unsigned long rgb, int mixed)
+{
+    tri_lit(t, x0, y0, z0, x1, y1, z1, x2, y2, z2, rgb, mixed);
+    tri_lit(t, x0, y0, z0, x2, y2, z2, x3, y3, z3, rgb, mixed);
+}
+
+/* A bilinear sample of a tile's four corner heights. */
+static long long patch_h(long long h00, long long h10, long long h01,
+                         long long h11, int ix, int iy)
+{
+    return (h00 * (PATCH - ix) * (PATCH - iy) +
+            h10 * ix * (PATCH - iy) +
+            h01 * (PATCH - ix) * iy +
+            h11 * ix * iy) / (PATCH * PATCH);
 }
 
 /* The mark of the matter in tile (x, y, z), or of the land rule if
@@ -283,20 +598,36 @@ static void skirt(const painter *t, int x, int y, int south)
         }
         if (m == NULL)
             continue;
-        lo = (long long)from * TILE_MM;
-        hi = (long long)z * TILE_MM;
-        a0 = t0 < lo ? lo : (t0 > hi ? hi : t0);
-        a1 = t1 < lo ? lo : (t1 > hi ? hi : t1);
-        if (t0 < lo && t1 < lo)
-            continue;
-        if (south)
-            face(t, at(t, x0, y0, lo), at(t, x1, y1, lo),
-                 at(t, x1, y1, a1), at(t, x0, y0, a0),
-                 lit(m->fill, LIGHT_SOUTH));
-        else
-            face(t, at(t, x1, y1, lo), at(t, x0, y0, lo),
-                 at(t, x0, y0, a0), at(t, x1, y1, a1),
-                 lit(m->fill, LIGHT_WEST));
+        {
+            unsigned long rgb;
+            int mixed = 0;
+
+            rgb = fill_rgb(hamlet_plate_fill(t->p, x, y, from), &mixed);
+            if (rgb == 0)
+                rgb = m->fill;
+            lo = (long long)from * TILE_MM;
+            hi = (long long)z * TILE_MM;
+            a0 = t0 < lo ? lo : (t0 > hi ? hi : t0);
+            a1 = t1 < lo ? lo : (t1 > hi ? hi : t1);
+            if (t0 < lo && t1 < lo)
+                continue;
+            if (south)
+#ifdef HAMLET_TRI_GRAD
+                face_height(t, x0, y0, lo, x1, y1, lo, x1, y1, a1, x0, y0, a0,
+                            rgb, mixed);
+#else
+                face_lit(t, x0, y0, lo, x1, y1, lo, x1, y1, a1, x0, y0, a0,
+                         rgb, mixed);
+#endif
+            else
+#ifdef HAMLET_TRI_GRAD
+                face_height(t, x1, y1, lo, x0, y0, lo, x0, y0, a0, x1, y1, a1,
+                            rgb, mixed);
+#else
+                face_lit(t, x1, y1, lo, x0, y0, lo, x0, y0, a0, x1, y1, a1,
+                         rgb, mixed);
+#endif
+        }
     }
 }
 
@@ -321,10 +652,49 @@ static void column(const painter *t, int x, int y)
     if (h00 == LLONG_MIN || h10 == LLONG_MIN || h01 == LLONG_MIN ||
         h11 == LLONG_MIN)
         return;
-    if (m != NULL)
-        face(t, at(t, x0, y0, h00), at(t, x0 + TILE_MM, y0, h10),
-             at(t, x0 + TILE_MM, y0 + TILE_MM, h11), at(t, x0, y0 + TILE_MM, h01),
-             lit(m->fill, LIGHT_TOP));
+    if (m != NULL) {
+        int ix, iy, mixed = 0, topz;
+        unsigned long rgb = m->fill;
+
+        /* Stock keeps its mark. Other tops blend the fill's counts. */
+        if (t->stock == NULL || !hamlet_plate_is_stock(t->p, x, y)) {
+            const hamlet_ground *gg = &t->p->ground;
+
+            for (topz = gg->z0 + gg->nz - 1; topz >= gg->z0; topz--) {
+                const hamlet_fill *f = hamlet_plate_fill(t->p, x, y, topz);
+
+                if (f != NULL && f->used > 0) {
+                    rgb = fill_rgb(f, &mixed);
+                    if (rgb == 0)
+                        rgb = m->fill;
+                    break;
+                }
+            }
+        }
+        /* The tile's top is the bilinear patch of its four corners,
+         * cut into PATCH by PATCH cells so a slope reads as a grade
+         * of facets (each a flat Lambert colour). */
+        for (iy = 0; iy < PATCH; iy++) {
+            for (ix = 0; ix < PATCH; ix++) {
+                long long xa = x0 + (long long)ix * TILE_MM / PATCH;
+                long long xb = x0 + (long long)(ix + 1) * TILE_MM / PATCH;
+                long long ya = y0 + (long long)iy * TILE_MM / PATCH;
+                long long yb = y0 + (long long)(iy + 1) * TILE_MM / PATCH;
+                long long za = patch_h(h00, h10, h01, h11, ix, iy);
+                long long zb = patch_h(h00, h10, h01, h11, ix + 1, iy);
+                long long zc = patch_h(h00, h10, h01, h11, ix + 1, iy + 1);
+                long long zd = patch_h(h00, h10, h01, h11, ix, iy + 1);
+
+#ifdef HAMLET_TRI_GRAD
+                face_height(t, xa, ya, za, xb, ya, zb, xb, yb, zc, xa, yb, zd,
+                            rgb, mixed);
+#else
+                face_lit(t, xa, ya, za, xb, ya, zb, xb, yb, zc, xa, yb, zd,
+                         rgb, mixed);
+#endif
+            }
+        }
+    }
 }
 
 /* A box: its west side, its south side, its top. */
@@ -334,43 +704,59 @@ static void box(const painter *t, const item *it, long long hx, long long hy,
     long long x0 = it->x - hx, x1 = it->x + hx, y0 = it->y - hy;
     long long y1 = it->y + hy, z0 = it->z, z1 = it->z + hz;
 
-    face(t, at(t, x0, y1, z0), at(t, x0, y0, z0), at(t, x0, y0, z1),
-         at(t, x0, y1, z1), lit(it->m->fill, LIGHT_WEST));
-    face(t, at(t, x0, y0, z0), at(t, x1, y0, z0), at(t, x1, y0, z1),
-         at(t, x0, y0, z1), lit(it->m->fill, LIGHT_SOUTH));
-    face(t, at(t, x0, y0, z1), at(t, x1, y0, z1), at(t, x1, y1, z1),
-         at(t, x0, y1, z1), lit(it->m->fill, LIGHT_TOP));
+    face_lit(t, x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, it->m->fill, 0);
+    face_lit(t, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, it->m->fill, 0);
+    face_lit(t, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, it->m->fill, 0);
 }
 
-/* A drum: the half of its wall that faces the observer, in the west's
- * light and then the south's, and its top as a fan about the middle. */
+/* A drum: the half of its wall that faces the observer, each facet
+ * lit from its outward normal so the trunk reads as a grade around,
+ * and its top as a fan about the middle. */
 static void drum(const painter *t, const item *it, long long hx, long long hy,
                  long long hz)
 {
-    sigl_ptfx foot[RING + 1], head[RING + 1], mid;
+    long long fx[RING + 1], fy[RING + 1];
     int i;
 
     for (i = 0; i <= RING; i++) {
-        long long x = it->x + rdiv(hx * ring_cos(i), 65536);
-        long long y = it->y + rdiv(hy * ring_sin(i), 65536);
-
-        foot[i] = at(t, x, y, it->z);
-        head[i] = at(t, x, y, it->z + hz);
+        fx[i] = it->x + rdiv(hx * ring_cos(i), 65536);
+        fy[i] = it->y + rdiv(hy * ring_sin(i), 65536);
     }
     for (i = RING_WEST; i < RING_END; i++)
-        face(t, foot[i], foot[i + 1], head[i + 1], head[i],
-             lit(it->m->fill, i < RING_SOUTH ? LIGHT_WEST : LIGHT_SOUTH));
-    mid = at(t, it->x, it->y, it->z + hz);
+#ifdef HAMLET_TRI_GRAD
+    {
+        int l0 = lambert(fx[i] - it->x, fy[i] - it->y, 0);
+        int l1 = lambert(fx[i + 1] - it->x, fy[i + 1] - it->y, 0);
+
+        emit_grad(t, fx[i], fy[i], it->z, fx[i + 1], fy[i + 1], it->z,
+                  fx[i + 1], fy[i + 1], it->z + hz, it->m->fill, 0, l0, l1, l1);
+        emit_grad(t, fx[i], fy[i], it->z, fx[i + 1], fy[i + 1], it->z + hz,
+                  fx[i], fy[i], it->z + hz, it->m->fill, 0, l0, l1, l0);
+    }
+#else
+        face_lit(t, fx[i], fy[i], it->z, fx[i + 1], fy[i + 1], it->z,
+                 fx[i + 1], fy[i + 1], it->z + hz, fx[i], fy[i], it->z + hz,
+                 it->m->fill, 0);
+#endif
     for (i = 0; i < RING; i++)
-        sigl_tri_fx(t->f, mid, head[i], head[i + 1],
-                    lit(it->m->fill, LIGHT_TOP));
+        tri_lit(t, it->x, it->y, it->z + hz, fx[i], fy[i], it->z + hz,
+                fx[i + 1], fy[i + 1], it->z + hz, it->m->fill, 0);
 }
 
 static void draw_item(const painter *t, const item *it)
 {
-    long long hx = (long long)it->m->size[0] * it->k / (2 * PLATE_DRAW_FULL);
-    long long hy = (long long)it->m->size[1] * it->k / (2 * PLATE_DRAW_FULL);
-    long long hz = (long long)it->m->size[2] * it->k / PLATE_DRAW_FULL;
+    long long hx, hy, hz;
+
+    if (it->shade) {
+        sigl_tri_fx(t->f, at(t, it->ax, it->ay, it->az),
+                    at(t, it->bx, it->by, it->bz),
+                    at(t, it->cx, it->cy, it->cz),
+                    lit(it->m->fill, LIGHT_SHADE));
+        return;
+    }
+    hx = (long long)it->m->size[0] * it->k / (2 * PLATE_DRAW_FULL);
+    hy = (long long)it->m->size[1] * it->k / (2 * PLATE_DRAW_FULL);
+    hz = (long long)it->m->size[2] * it->k / PLATE_DRAW_FULL;
 
     if (it->m->shape == HAMLET_SHAPE_RECT)
         box(t, it, hx, hy, hz);
@@ -425,6 +811,7 @@ static void add(items *s, const hamlet_plate *p, const hamlet_mark *m,
         s->cap = cap;
     }
     it = &s->list[s->n];
+    memset(it, 0, sizeof *it);
     it->m = m;
     it->x = x;
     it->y = y;
@@ -444,10 +831,12 @@ static int by_turn(const void *a, const void *b)
 
     if (x->turn != y->turn)
         return (x->turn > y->turn) - (x->turn < y->turn);
-    if (x->far != y->far)
-        return (x->far < y->far) - (x->far > y->far);
+    /* Shadows (layer -1) are blots on the ground and must sit under
+     * the thing that casts them, even when their centre is nearer. */
     if (x->layer != y->layer)
         return (x->layer > y->layer) - (x->layer < y->layer);
+    if (x->far != y->far)
+        return (x->far < y->far) - (x->far > y->far);
     return (x->seq > y->seq) - (x->seq < y->seq);
 }
 
@@ -564,6 +953,125 @@ static void gather(items *s, const hamlet_plate *p)
     }
 }
 
+
+/* 1 if this mark gets a drop shadow on the ground. */
+static int casts_shade(const hamlet_mark *m)
+{
+    const hamlet_node_kind *k;
+
+    if (m == NULL)
+        return 0;
+    if (m->of == HAMLET_MARK_CREATURE || m->of == HAMLET_MARK_THING)
+        return 1;
+    if (m->of != HAMLET_MARK_NODE_FULL && m->of != HAMLET_MARK_NODE_BARE)
+        return 0;
+    k = hamlet_tab_node(m->ref);
+    return k != NULL && k->piece >= 0 && k->bears <= 0;
+}
+
+static void add_shade_tri(items *s, const hamlet_plate *p, const hamlet_mark *m,
+                          long long x0, long long y0, long long z0,
+                          long long x1, long long y1, long long z1,
+                          long long x2, long long y2, long long z2)
+{
+    item *it;
+    long long cx, cy;
+
+    if (m == NULL || s->failed)
+        return;
+    if (z0 == LLONG_MIN || z1 == LLONG_MIN || z2 == LLONG_MIN)
+        return;
+    if (s->n == s->cap) {
+        int cap = s->cap ? 2 * s->cap : 512;
+        item *list = realloc(s->list, (size_t)cap * sizeof *list);
+
+        if (list == NULL) {
+            s->failed = 1;
+            return;
+        }
+        s->list = list;
+        s->cap = cap;
+    }
+    it = &s->list[s->n];
+    memset(it, 0, sizeof *it);
+    it->m = m;
+    it->shade = 1;
+    it->ax = x0;
+    it->ay = y0;
+    it->az = z0;
+    it->bx = x1;
+    it->by = y1;
+    it->bz = z1;
+    it->cx = x2;
+    it->cy = y2;
+    it->cz = z2;
+    cx = (x0 + x1 + x2) / 3;
+    cy = (y0 + y1 + y2) / 3;
+    it->x = cx;
+    it->y = cy;
+    it->z = (z0 + z1 + z2) / 3;
+    it->far = cx + cy;
+    it->layer = -1;
+    it->seq = s->n++;
+    it->turn = turn_of(p, cx, cy, 0, 0);
+}
+
+/* Opaque ellipses on the ground, from the foot toward the sun's
+ * opposite, one for each tree, founder and lying stack. */
+static void spawn_shadows(items *s, const painter *t)
+{
+    const hamlet_plate *p = t->p;
+    int i, n0 = s->n;
+
+    for (i = 0; i < n0 && !s->failed; i++) {
+        const item *it = &s->list[i];
+        long long hx, hy, hz, sx, sy, cx, cy, hl, hw, mx, my, mz;
+        const hamlet_mark *gm;
+        int tile_x, tile_y, j;
+
+        if (it->shade || !casts_shade(it->m))
+            continue;
+        hx = (long long)it->m->size[0] * it->k / (2 * PLATE_DRAW_FULL);
+        hy = (long long)it->m->size[1] * it->k / (2 * PLATE_DRAW_FULL);
+        hz = (long long)it->m->size[2] * it->k / PLATE_DRAW_FULL;
+        if (hx < 50)
+            hx = 50;
+        if (hy < 50)
+            hy = 50;
+        sx = it->x - rdiv(hz * SUN_X, SUN_Z);
+        sy = it->y - rdiv(hz * SUN_Y, SUN_Z);
+        cx = (it->x + sx) / 2;
+        cy = (it->y + sy) / 2;
+        hl = rdiv(hz * SUN_XY, SUN_Z * 2) + (hx > hy ? hx : hy);
+        hw = ((hx > hy ? hx : hy) * 5 + 2) / 4;
+        tile_x = (int)fdiv(cx, TILE_MM);
+        tile_y = (int)fdiv(cy, TILE_MM);
+        gm = column_mark(t, tile_x, tile_y);
+        if (gm == NULL)
+            continue;
+        mx = cx;
+        my = cy;
+        mz = hamlet_plate_surface_mm(p, mx, my);
+        for (j = 0; j < RING; j++) {
+            long long x1, y1, z1, x2, y2, z2;
+            long c1 = ring_cos(j), s1 = ring_sin(j);
+            long c2 = ring_cos(j + 1), s2 = ring_sin(j + 1);
+
+            x1 = cx + rdiv((-SUN_X) * hl * c1 + (SUN_Y) * hw * s1,
+                           (long long)SUN_XY * 65536);
+            y1 = cy + rdiv((-SUN_Y) * hl * c1 + (-SUN_X) * hw * s1,
+                           (long long)SUN_XY * 65536);
+            x2 = cx + rdiv((-SUN_X) * hl * c2 + (SUN_Y) * hw * s2,
+                           (long long)SUN_XY * 65536);
+            y2 = cy + rdiv((-SUN_Y) * hl * c2 + (-SUN_X) * hw * s2,
+                           (long long)SUN_XY * 65536);
+            z1 = hamlet_plate_surface_mm(p, x1, y1);
+            z2 = hamlet_plate_surface_mm(p, x2, y2);
+            add_shade_tri(s, p, gm, mx, my, mz, x1, y1, z1, x2, y2, z2);
+        }
+    }
+}
+
 int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
 {
     const hamlet_tab_world *wd = hamlet_tab_world_get();
@@ -591,6 +1099,12 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
     t.stock = hamlet_tab_mark_of(HAMLET_MARK_STOCK, -1);
     memset(&s, 0, sizeof s);
     gather(&s, p);
+    if (s.failed) {
+        free(s.list);
+        errno = ENOMEM;
+        return -1;
+    }
+    spawn_shadows(&s, &t);
     if (s.failed) {
         free(s.list);
         errno = ENOMEM;
@@ -624,17 +1138,67 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
 
 int plate_draw_palette(sigl_palette *pal)
 {
-    static const int light[3] = { LIGHT_TOP, LIGHT_WEST, LIGHT_SOUTH };
-    int i, j;
+    int i, light;
 
     sigl_palette_init(pal);
     if (sigl_palette_add(pal, PAPER) < 0)
         return -1;
     for (i = 0; i < hamlet_tab_mark_count(); i++) {
-        for (j = 0; j < 3; j++) {
-            if (sigl_palette_add(pal, lit(hamlet_tab_mark(i)->fill,
-                                          light[j])) < 0)
+        unsigned long fill = hamlet_tab_mark(i)->fill;
+
+        if (sigl_palette_add(pal, lit(fill, LIGHT_SHADE)) < 0)
+            return -1;
+        for (light = LIGHT_MIN; light <= 100; light += LIGHT_STEP) {
+            if (sigl_palette_add(pal, lit(fill, light)) < 0)
                 return -1;
+        }
+    }
+    /* Two-material blends at 16/48, 32/32 and 48/16, at the coarser
+     * lights mixed tiles use. */
+    {
+        unsigned long col[8];
+        const int steps[4] = { 55, 70, 85, 100 };
+        int a, b, s, k, nmat = 0;
+
+        /* Ground marks already name each material's fill; two-material
+         * blends of those fills cover mixed tiles. */
+        for (k = 0; k < hamlet_tab_mark_count(); k++) {
+            const hamlet_mark *mk = hamlet_tab_mark(k);
+            unsigned long rgb;
+            int u, seen = 0;
+
+            /* Fluids (water, density 1000 in the starter tables) do
+             * not mix in worldgen; blending them with every land
+             * colour overflows the 256-colour gif palette. */
+            if (mk == NULL || mk->of != HAMLET_MARK_GROUND)
+                continue;
+            if (hamlet_defs_material_density(mk->ref) <= 1000)
+                continue;
+            rgb = mk->fill;
+            if (rgb == 0)
+                continue;
+            for (u = 0; u < nmat; u++) {
+                if (col[u] == rgb)
+                    seen = 1;
+            }
+            if (!seen && nmat < 8)
+                col[nmat++] = rgb;
+        }
+        for (a = 0; a < nmat; a++) {
+            for (b = a + 1; b < nmat; b++) {
+                const unsigned wa[3] = { 16, 32, 48 };
+                int r;
+
+                for (r = 0; r < 3; r++) {
+                    unsigned long rgb = rgb_blend(col[a], col[b],
+                                                  wa[r], 64 - wa[r]);
+
+                    for (s = 0; s < 4; s++) {
+                        if (sigl_palette_add(pal, lit(rgb, steps[s])) < 0)
+                            return -1;
+                    }
+                }
+            }
         }
     }
     return 0;

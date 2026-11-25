@@ -44,7 +44,7 @@ and replace this section with the copy's date and hashes.
 Changed, sha256 now:
 
     e130dbef5655e3843f86f86d257a16080409a6f579a8db82a60357bf4bcc9a95  kinds.txt
-    c53b297408b183060e387ff18bf168a24376790de8ae52a22d54b5f0b5dd620e  materials.txt
+    93f0813948c364d5fbfefb2dbfe82afa087e20d3410d7fa682cdbae98248a1eb  materials.txt
 
 - `kinds.txt`: `tabula_rasa` gains `speed`, `step`, `room` and `carry`;
   `folk` may `take`, `lift` and `put`.
@@ -58,7 +58,7 @@ New, sha256 now:
     37cac2b7326ab8cd0af4f77e7805b896c5d6f458a9a576cca4cbefcbf08ec3b2  world.fields
     163c638ac76d5ac88dfdab9f6858c15b0417064d70bf2f12d990adfefeca6681  time.txt
     2a53d190f3f4f748a95358f093e7c1df492bab5871cf32f9753d2a243255f9d2  time.fields
-    616f654a5ab65c79dc3a2634feee2e7824c045e9f842ac904823795c0f3ad06c  forms.txt
+    f026b4c691de33ea30d34db2a995cacd01e32aa0cc226bc3e685f9369d739ab9  forms.txt
     3a4d4a163a33eb789216e15418f3b45c9194c94ed501b452a3a78a197fa8a9de  forms.fields
     19f4df49ad780b86bd8a312b773dfa51f9c4f16e30859c9bc89e17e56ff30cea  nodes.txt
     540040caf4522f933b8c27bed1c6a697e47b14d6ae8408a6a17ecb3dcfbe90d7  nodes.fields
@@ -87,5 +87,12 @@ after `e1-01-defs.patch`).
 
 New, sha256 now:
 
-    47ffbcaebabc1b500b58c3928c10bf1df242129d0b87c4525a51503f7fa3f743  marks.txt
+    0a54b2b62414680b4266fc891788d8192eaa611651bce25d143abc7a78772481  marks.txt
     ece3e5b5bc40a7b4943925a0ab114f3403ca20822a231b7ce7077a010fc9fa95  marks.fields
+
+## Slice H3: forms, marks, and a PLACEHOLDER ore
+
+Written on 2026-11-20 (America/Chicago). New forms for mined and fished
+stacks (`dirt`, `sand`, `stone`, `placeholder_ore`, `fish`), a
+PLACEHOLDER ore material (name and properties are Solomon's), and
+marks for those. The hashes above are the files as they stand.

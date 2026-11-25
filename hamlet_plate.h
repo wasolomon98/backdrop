@@ -19,6 +19,7 @@
 /* Local Headers */
 #include "hamlet_ground.h"
 #include "hamlet_matter.h"
+#include "hamlet_skill.h"
 #include "hamlet_path.h"
 
 /* Standard Headers */
@@ -60,6 +61,11 @@ enum {
     HAMLET_PEV_IDLE,                /* a creature found nothing to do */
     HAMLET_PEV_DROP,                /* a creature gave a job up: a step
                                      * of it could not be done */
+    HAMLET_PEV_BUILD,               /* the stockpile grew */
+    HAMLET_PEV_MINE,                /* stone units left a tile */
+    HAMLET_PEV_FELL,                /* a tree came down; logs were laid */
+    HAMLET_PEV_FISH,                /* a fish was taken at the shore */
+    HAMLET_PEV_PLANT,               /* a bush was planted */
     HAMLET_NPEV
 };
 
@@ -70,6 +76,11 @@ enum {
     HAMLET_JOB_HAUL,                /* carry a stack to the stockpile */
     HAMLET_JOB_STORE,               /* carry what it holds there, or
                                      * put it down */
+    HAMLET_JOB_BUILD,               /* grow the stockpile by a tile-strip */
+    HAMLET_JOB_MINE,                /* take stone units out of a tile */
+    HAMLET_JOB_FELL,                /* cut a tree; logs land through the hinge */
+    HAMLET_JOB_FISH,                /* take a fish at the shore */
+    HAMLET_JOB_PLANT,               /* plant a bush on dirt */
     HAMLET_NJOB
 };
 
@@ -151,6 +162,7 @@ typedef struct {
     long long stock_ml;             /* the room reserved there */
     long long freed_mg;             /* TAKE: mass of the pieces freed */
     int idle;                       /* 1: has said it has nothing to do */
+    hamlet_skills skills;           /* PF2e ranks; Adaptable unspent */
     /* The act in hand. */
     int act;                        /* HAMLET_ACT_ */
     long long act_begin;            /* the tick it began */
@@ -243,6 +255,8 @@ typedef struct hamlet_plate {
     hamlet_search search;
     int *queue;
     unsigned char *open2, *want;
+    long long *mine_need;           /* cached hamlet_plate_mine_need per col */
+    int mine_stale;                 /* 1: rebuild mine cache on next use */
     hamlet_proposal prop[HAMLET_PLATE_CREATURES];
     unsigned char asked[HAMLET_PLATE_CREATURES];
     unsigned char decided[HAMLET_PLATE_CREATURES];
@@ -457,5 +471,20 @@ long long hamlet_plate_corner_mm(const hamlet_plate *p, int cx, int cy);
  * four corners of the tile that holds (x, y). */
 long long hamlet_plate_surface_mm(const hamlet_plate *p, long long x,
                                   long long y);
+
+
+/* H3: construction, mining, felling, fishing, planting. 0, or -1. */
+int hamlet_plate_stock_can_grow(const hamlet_plate *p);
+int hamlet_plate_stock_grow(hamlet_plate *p);
+int hamlet_plate_mine_at(hamlet_plate *p, int x, int y, int dest_col);
+int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
+                         long long tick, int chopping_bonus);
+int hamlet_plate_fish_at(hamlet_plate *p, int dest_col);
+int hamlet_plate_plant_at(hamlet_plate *p, int x, int y);
+int hamlet_plate_is_shore(const hamlet_plate *p, int x, int y);
+int hamlet_plate_stone_z(const hamlet_plate *p, int x, int y); /* z, or INT_MIN */
+int hamlet_plate_mine_z(const hamlet_plate *p, int x, int y);   /* stone or placeholder ore */
+long long hamlet_plate_mine_need(const hamlet_plate *p, int x, int y);
+
 
 #endif

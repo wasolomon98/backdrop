@@ -167,17 +167,36 @@ static void move_to(hamlet_plate *p, int id, int x, int y)
     c->my = y * 1000 + 500;
 }
 
+
+/* The scenario's layout, but with a kind that is still taken piece
+ * by piece (a bush). Trees are felled as a whole. */
+static int board_take_scenario(hamlet_plate *p, uint32_t seed)
+{
+    const hamlet_node_kind *k = board_kind(1);
+
+    if (board_new(p, seed, 8, 5) != 0)
+        return -1;
+    if (k == NULL || hamlet_board_stock(p, 0, 2, 1, 1) != 0 ||
+        hamlet_board_node(p, 6, 2, k->name, 2 * k->piece_ml) != 0 ||
+        hamlet_board_creature(p, 2, 2) != 1) {
+        hamlet_plate_close(p);
+        return -1;
+    }
+    return 0;
+}
+
 /* Criterion 9 */
 static int mode_work(void)
 {
     const hamlet_node_kind *k;
     const hamlet_verb *take, *lift;
     board b;
-    long long walk, per, strokes, at, t_one, t_half, t_two, job_two;
+    long long walk, per, strokes, fell_strokes, at, t_one, t_half, t_two, job_two;
     long long lift_one, lift_half;
     int s;
 
-    /* (a) In one go. The founder walks 3,000 mm, then works. */
+    /* (a) In one go. The founder walks 3,000 mm, then fells the tree
+     * in one job: both pieces' work, then the fall. */
     if (board_scenario(&b.p, 1) != 0)
         return fail("the board could not be laid");
     board_begin(&b);
@@ -188,6 +207,7 @@ static int mode_work(void)
     walk = ceil_div(3000, b.p.speed);
     per = (long long)HAMLET_RATE_PLAIN * s;
     strokes = ceil_div(k->work_units, per);
+    fell_strokes = ceil_div(2 * k->work_units, per);
     if (s < 3 || strokes < 8 || strokes % 2 != 0)
         return fail("the tables' strokes are too few or too short for "
                     "this check");
@@ -196,24 +216,24 @@ static int mode_work(void)
 
         if (step(&b) != 0)
             return 1;
+        if (event_now(&b, HAMLET_PEV_FELL, 1) != NULL)
+            break;
         /* Work is banked at strokes and at no other tick, a stroke's
-         * worth at a time (MAKE-4). */
+         * worth at a time (MAKE-4). The last stroke is the fall, and
+         * the node is then gone. */
         if (work_in(&b.p, 6, 2) != before &&
             (work_in(&b.p, 6, 2) != before + per || at < walk ||
              (at - walk + 1) % s != 0))
             return fail("work was banked off a stroke at tick %lld", at);
-        if (event_now(&b, HAMLET_PEV_TAKE, 1) != NULL)
-            break;
-        if (at > walk + strokes * s)
+        if (at > walk + fell_strokes * s)
             return fail("no piece came free in one go");
     }
     t_one = at;
-    if (t_one != walk + strokes * s - 1)
+    if (t_one != walk + fell_strokes * s - 1)
         return fail("in one go the piece came at tick %lld, not %lld", t_one,
-                    walk + strokes * s - 1);
-    if (work_in(&b.p, 6, 2) != strokes * per)
-        return fail("in one go %lld units went in, not %lld",
-                    work_in(&b.p, 6, 2), strokes * per);
+                    walk + fell_strokes * s - 1);
+    if (node_at(&b.p, 6, 2) == NULL || node_at(&b.p, 6, 2)->standing != 0)
+        return fail("in one go the tree was not spent");
     /* The lift that follows, for (b). */
     lift_one = until(&b, HAMLET_PEV_LIFT, 1, 100);
     if (lift_one < 0)
@@ -246,22 +266,21 @@ static int mode_work(void)
         return 1;
     if (event_now(&b, HAMLET_PEV_JOB, 1) == NULL)
         return fail("it did not choose again at the next tick");
-    t_half = until(&b, HAMLET_PEV_TAKE, 1, strokes * s + 10);
-    if (t_half != at + (strokes - 3) * s - 1)
+    t_half = until(&b, HAMLET_PEV_FELL, 1, fell_strokes * s + 10);
+    if (t_half != at + (fell_strokes - 3) * s - 1)
         return fail("taken up again the piece came at tick %lld, not %lld",
-                    t_half, at + (strokes - 3) * s - 1);
-    if (work_in(&b.p, 6, 2) != strokes * per)
-        return fail("broken off and taken up, %lld units went in, not %lld",
-                    work_in(&b.p, 6, 2), strokes * per);
+                    t_half, at + (fell_strokes - 3) * s - 1);
+    if (node_at(&b.p, 6, 2) == NULL || node_at(&b.p, 6, 2)->standing != 0)
+        return fail("broken off and taken up, the tree was not spent");
     hamlet_plate_close(&b.p);
 
     /* (b) At half the rate the same act takes exactly twice as long:
-     * the taking and the lifting. */
+     * the felling and the lifting. */
     if (board_scenario(&b.p, 1) != 0)
         return fail("the board could not be laid");
     board_begin(&b);
     b.p.creature[0].rate = HAMLET_RATE_PLAIN / 2;
-    t_half = until(&b, HAMLET_PEV_TAKE, 1, walk + 2 * strokes * s + 10);
+    t_half = until(&b, HAMLET_PEV_FELL, 1, walk + 2 * fell_strokes * s + 10);
     if (t_half - walk + 1 != 2 * (t_one - walk + 1))
         return fail("at half the rate the taking took %lld ticks to the "
                     "plain rate's %lld", t_half - walk + 1, t_one - walk + 1);
@@ -274,11 +293,10 @@ static int mode_work(void)
                     "rate's %lld", lift_half - t_half, lift_one);
     hamlet_plate_close(&b.p);
 
-    /* (c) Half by one and half by another. Two stand beside a node
-     * of one piece; the lower id has it, and is broken off and put
-     * to sleep when half the strokes are in. The other then finds
-     * the node free, and the piece comes after exactly the other
-     * half. */
+    /* (c) Half by one and half by another. Two stand beside a tree of
+     * one log; the lower id has it, and is broken off and put to
+     * sleep when half the strokes are in. The other then finds the
+     * node free, and the fall comes after exactly the other half. */
     if (board_new(&b.p, 1, 9, 5) != 0 ||
         hamlet_board_stock(&b.p, 0, 2, 1, 1) != 0 ||
         hamlet_board_node(&b.p, 6, 2, k->name, k->piece_ml) != 0 ||
@@ -300,16 +318,16 @@ static int mode_work(void)
     job_two = until(&b, HAMLET_PEV_JOB, 2, 4 * s + 40);
     if (job_two < 0)
         return fail("the other did not take the node up");
-    t_two = until(&b, HAMLET_PEV_TAKE, 2, strokes * s);
+    t_two = until(&b, HAMLET_PEV_FELL, 2, strokes * s);
     if (t_two - job_two + 1 != strokes / 2 * s)
         return fail("the other half took %lld ticks, not %lld",
                     t_two - job_two + 1, strokes / 2 * s);
-    if (b.seen[HAMLET_PEV_TAKE] != 1 || b.seen[HAMLET_PEV_SPENT] != 1)
-        return fail("the node gave %lld pieces", b.seen[HAMLET_PEV_TAKE]);
+    if (b.seen[HAMLET_PEV_FELL] != 1 || b.seen[HAMLET_PEV_SPENT] != 1)
+        return fail("the node gave %lld falls", b.seen[HAMLET_PEV_FELL]);
     hamlet_plate_close(&b.p);
 
     printf("work: one go at tick %lld; %lld strokes of %lld units; a lift "
-           "of %lld ticks\n", t_one, strokes, per, lift_one);
+           "of %lld ticks\n", t_one, fell_strokes, per, lift_one);
     return 0;
 }
 
@@ -562,8 +580,13 @@ static int mode_claim(void)
                     "it alone");
     if (step(&b) != 0)
         return 1;
-    if (event_now(&b, HAMLET_PEV_IDLE, 2) == NULL)
+    if (event_now(&b, HAMLET_PEV_IDLE, 2) == NULL &&
+        event_now(&b, HAMLET_PEV_JOB, 2) == NULL)
         return fail("the other did not choose again at the next tick");
+    if ((b.p.creature[1].job == HAMLET_JOB_TAKE ||
+         b.p.creature[1].job == HAMLET_JOB_FELL) &&
+        b.p.creature[1].job_x == 4 && b.p.creature[1].job_y == 0)
+        return fail("the other took the node the lower id already has");
     hamlet_plate_close(&b.p);
 
     /* With a second node farther off, the other takes that one up a
@@ -591,8 +614,8 @@ static int mode_claim(void)
 /* Design G.5 */
 static int mode_drop(void)
 {
-    const hamlet_node_kind *k = board_kind(0), *block = board_block();
-    const hamlet_form *piece = board_piece(0);
+    const hamlet_node_kind *k = board_kind(1), *block = board_block();
+    const hamlet_form *piece = board_piece(1);
     const hamlet_verb *wait = hamlet_tab_verb(HAMLET_DO_WAIT);
     const hamlet_verb *take;
     const hamlet_pevent *e;
@@ -777,7 +800,10 @@ static int mode_drop(void)
         hamlet_board_creature(&b.p, 5, 1) != 1)
         return fail("the board could not be laid");
     board_begin(&b);
-    while (b.p.tick < 100) {
+    /* Mid-way through the first stroke, while the piece is not yet
+     * owed: a bush is quicker than a tree, so this is a few ticks,
+     * not a hundred. */
+    while (b.p.tick < 2) {
         if (step(&b) != 0)
             return 1;
     }
@@ -800,7 +826,11 @@ static int mode_drop(void)
         if (t_job < 0)
             return fail("the worker stopped choosing");
     } while (b.p.creature[0].job != HAMLET_JOB_TAKE);
-    if (b.seen[HAMLET_PEV_PUT] != fill)
+    /* Logs went one to a lift, so PUT events once equalled the fill.
+     * A bush's bunches go many to a load: the tile is clear when
+     * they take the node up again, which is the law. */
+    if (b.p.lying_ml[(1 - b.p.ground.y0) * b.p.ground.nx +
+                     (5 - b.p.ground.x0)] != 0)
         return fail("it took the node up with %lld of %lld things stored",
                     b.seen[HAMLET_PEV_PUT], fill);
     at = ceil_div(b.p.creature[0].route_mm, b.p.speed);
@@ -853,7 +883,7 @@ static int wild_run(int far, long long days, hamlet_pnode *out,
             move_to(&b.p, 1, 38, 2);
     }
     if (node_at(&b.p, 6, 2) == NULL || b.seen[HAMLET_PEV_SPENT] != 1 ||
-        b.seen[HAMLET_PEV_TAKE] != 1)
+        b.seen[HAMLET_PEV_FELL] != 1)
         return fail("the node was not felled once and left alone");
     *out = *node_at(&b.p, 6, 2);
     hamlet_plate_close(&b.p);
@@ -918,9 +948,8 @@ static int mode_map(void)
     while (b.p.tick < 600) {
         if (step(&b) != 0)
             return 1;
-        /* A piece lying beside its node; the piece in the
-         * stockpile and the worker back at the node; the node gone
-         * and both pieces in. */
+        /* Still at the standing tree (the fall is at 488); still
+         * at the tree; the node gone and both logs in the stockpile. */
         if (b.p.tick == 250 || b.p.tick == 300 || b.p.tick == 600) {
             putchar('\n');
             hamlet_plate_map(&b.p, 4, 2, 8, 5, stdout);

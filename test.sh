@@ -913,7 +913,7 @@ dump_l=
 # harness is given the plate as well, with athanor's chunk.c built as
 # the Makefile builds it, and the plate's tables baked in.
 if [ -f hamlet_plate_cli.c ]; then
-    dump_c="$dump_c hamlet_plate_cli.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_ground.c hamlet_path.c hamlet_tables.c vendor/athanor/chunk.c"
+    dump_c="$dump_c hamlet_plate_cli.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_ground.c hamlet_path.c hamlet_tables.c vendor/athanor/chunk.c"
     dump_l="-DNDEBUG $dump_l"
     [ -f hamlet_tables_embed.h ] ||
         python3 scripts/embed_defs.py defs hamlet_defs_embed.h hamlet_tables_embed.h
@@ -3000,7 +3000,7 @@ if [ ! -f hamlet_tables_embed.h ]; then
 fi
 if $hcc -DNDEBUG -I. -Itools -o "$dir/batch_unit" test/batch_unit.c tools/batch_plate.c \
     hamlet_world.c $roll_c hamlet_view.c $defs_c hamlet_sha256.c hamlet_tables.c \
-    hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate.c hamlet_plate_tick.c \
+    hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_plate.c hamlet_plate_tick.c \
     hamlet_plate_text.c vendor/athanor/chunk.c -lm
 then
     mkdir -p "$dir/burows"
@@ -4045,7 +4045,7 @@ fi
 # several times as much: seeds 1 and 2 at every tick and 3 to 24 at
 # every 32nd; the watched run seeds 1 to 3, mapped at every 16th
 # tick; the ground's tiles for 12 seeds and founding for 150.
-plate_c="hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
+plate_c="hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
 pl_parts="1:4:1 5:36:32 37:68:32 69:100:32"
 pl_seeds=100
 pl_watch="1:2:16:1 3:10:32:16"
@@ -4280,28 +4280,26 @@ if [ "$pl_built" -eq 1 ]; then
     # the count, the ml, the owner and the tile of each event. The
     # node comes up again on a day the seed sets, from 45 to 135 days
     # after it was felled.
-    SCENARIO="0 job 1 take 6,2,1 - 0 0 0 6 2 1
-248 take 1 - 6,2,1 log 1 62500 0 5 2 1
-249 job 1 haul - - 0 0 0 5 2 1
-252 lift 1 - - log 1 62500 0 5 2 1
-268 put 1 - - log 1 62500 1 0 2 1
-269 job 1 take 6,2,1 - 0 0 0 6 2 1
-520 take 1 - 6,2,1 log 1 62500 0 5 2 1
-520 spent 1 - 6,2,1 - 0 0 0 6 2 1
-521 job 1 haul - - 0 0 0 5 2 1
-524 lift 1 - - log 1 62500 0 5 2 1
-540 put 1 - - log 1 62500 1 0 2 1
-541 idle 1 - - - 0 0 0 1 2 1"
+    SCENARIO="0 job 1 fell - - 0 0 0 6 2 1
+488 fell 1 - 6,2,1 log 2 125000 0 6 2 1
+488 spent 1 - 6,2,1 - 0 0 0 6 2 1
+489 job 1 haul - - 0 0 0 6 2 1
+492 lift 1 - - log 1 62500 0 6 2 1
+508 put 1 - - log 1 62500 1 0 2 1
+509 job 1 haul - - 0 0 0 7 3 1
+527 lift 1 - - log 1 62500 0 7 3 1
+546 put 1 - - log 1 62500 1 0 2 1
+547 idle 1 - - - 0 0 0 1 2 1"
     "$dir/plate" scenario > "$dir/scen.out" 2> "$dir/scen.err"
     scrc=$?
-    scgot=$(awk -F '\t' 'NR > 1 && NR < 14 { print $2, $4, $5, $6, $7, $9, $11, $12, $13, $14, $15, $16 }' "$dir/scen.out")
-    scday=$(awk -F '\t' 'NR == 14 && $4 == "sprout" && $7 == "6,2,1" && $2 % 5760 == 0 { print $2 / 5760 }' "$dir/scen.out")
+    scgot=$(awk -F '\t' 'NR > 1 && $4 != "sprout" { print $2, $4, $5, $6, $7, $9, $11, $12, $13, $14, $15, $16 }' "$dir/scen.out")
+    scday=$(awk -F '\t' '$4 == "sprout" && $7 == "6,2,1" && $2 % 5760 == 0 { print $2 / 5760 }' "$dir/scen.out")
     if [ "$scrc" -eq 0 ] && [ "$scgot" = "$SCENARIO" ] &&
-        [ "$(wc -l < "$dir/scen.out")" -eq 14 ] && [ -n "$scday" ] &&
+        [ "$(wc -l < "$dir/scen.out")" -eq 12 ] && [ -n "$scday" ] &&
         [ "$scday" -ge 45 ] && [ "$scday" -le 135 ] &&
         [ "$(sed -n '2p' "$dir/scen.out" | cut -f 3)" = "1-01-01 00:00:00" ] &&
-        [ "$(sed -n '3p' "$dir/scen.out" | cut -f 3)" = "1-01-01 01:02:00" ] &&
-        [ "$(sed -n '13p' "$dir/scen.out" | cut -f 3)" = "1-01-01 02:15:15" ]
+        [ "$(sed -n '3p' "$dir/scen.out" | cut -f 3)" = "1-01-01 02:02:00" ] &&
+        [ "$(sed -n '11p' "$dir/scen.out" | cut -f 3)" = "1-01-01 02:16:45" ]
     then
         pass plate-scenario
     else
@@ -4334,7 +4332,7 @@ _....@T.
 
 ........
 ........
-=....@T.
+_....@T.
 ........
 ........
 
@@ -4417,7 +4415,7 @@ _....@T.
     nok=1
     "$dir/plate" scenario bare > "$dir/bare.plain" 2> /dev/null || nok=0
     HAMLET_DEFS="$pl_tmp/named" "$dir/plate" scenario bare > "$dir/bare.named" 2> /dev/null || nok=0
-    [ "$(wc -l < "$dir/bare.plain")" -eq 12 ] && cmp -s "$dir/bare.plain" "$dir/bare.named" || nok=0
+    [ "$(wc -l < "$dir/bare.plain")" -eq 10 ] && cmp -s "$dir/bare.plain" "$dir/bare.named" || nok=0
     HAMLET_DEFS="$pl_tmp/named" "$dir/plate" scenario 2> /dev/null | grep -q 'xlog.xwood' || nok=0
     HAMLET_DEFS="$pl_tmp/named" "$dir/plate" laws 1 2 1 64 > "$dir/named.out" 2> /dev/null || nok=0
     for k in sound books taking room missed stuck replay wheel; do
@@ -4428,7 +4426,7 @@ _....@T.
     [ "$(echo "$pl_names" | wc -w)" -ge 20 ] || nok=0
     for nm in $pl_names; do
         grep -n "\"$nm\"" hamlet_ground.c hamlet_ground.h hamlet_path.c hamlet_path.h \
-            hamlet_plate.c hamlet_plate.h hamlet_plate_in.h hamlet_plate_matter.c hamlet_matter.c hamlet_matter.h hamlet_fell.c hamlet_fell.h hamlet_hinge.c hamlet_hinge.h hamlet_plate_tick.c \
+            hamlet_plate.c hamlet_plate.h hamlet_plate_in.h hamlet_plate_matter.c hamlet_matter.c hamlet_matter.h hamlet_fell.c hamlet_fell.h hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_hinge.h hamlet_skill.h hamlet_plate_tick.c \
             hamlet_plate_text.c hamlet_plate_cli.c hamlet_plate_cli.h hamlet_tables.c \
             hamlet_tables.h tools/batch_plate.c tools/plate_check.h >> "$dir/named.hits"
     done
@@ -4529,7 +4527,7 @@ plok=1
 [ "$(sed -n '1,5p' "$dir/pl0.out" | tr '\n' ' ')" = "plate seed 1 edition e1 tick 0 date 1-01-01 00:00:00 " ] || plok=0
 [ "$(sed -n '8p' "$dir/pl0.out")" = "creatures 7" ] || plok=0
 [ "$(sed -n '9,15p' "$dir/pl0.out" | awk '$2 == "folk" && $6 == "-" && $7 == "none" && $8 == "-"' | wc -l)" -eq 7 ] || plok=0
-[ "$(sed -n '16,$p' "$dir/pl0.out" | tr '\n' ' ')" = "things bunch stockpile 0 outside 0 held 0 log stockpile 0 outside 0 held 0 nodes spent 0 sprouted 0 " ] || plok=0
+[ "$(sed -n '16,$p' "$dir/pl0.out" | tr '\n' ' ')" = "things bunch stockpile 0 outside 0 held 0 dirt stockpile 0 outside 0 held 0 fish stockpile 0 outside 0 held 0 log stockpile 0 outside 0 held 0 placeholder_ore stockpile 0 outside 0 held 0 sand stockpile 0 outside 0 held 0 stone stockpile 0 outside 0 held 0 nodes spent 0 sprouted 0 " ] || plok=0
 "$BIN" --plate --seed 1 --days 1 --hash < /dev/null > "$dir/pl1.out" 2> /dev/null || plok=0
 "$BIN" --plate --seed 1 --ticks 5760 --hash < /dev/null > "$dir/pl2.out" 2> /dev/null || plok=0
 cmp -s "$dir/pl1.out" "$dir/pl2.out" || plok=0
@@ -4628,14 +4626,17 @@ bpok=1
 cmp -s "$dir/bp1.out" "$dir/bp4.out" && cmp -s "$dir/bp1.tsv" "$dir/bp4.tsv" || bpok=0
 [ "$(wc -l < "$dir/bp1.err")" -eq 1 ] && grep -q -E "$BTCLOCK" "$dir/bp1.err" || bpok=0
 [ "$(sed -n '1,8p' "$dir/bp1.out" | tr '\t\n' '  ')" = "mode plate seeds 1..6 days_per_seed 2 edition e1 stuck_k 100 osc_m 8 ledger on rows 6 " ] || bpok=0
-for k in stopped ledger_breaks missed_jobs stuck_with_job drops; do
+# stopped, ledger and job-law counts stay 0. A founder may drop a
+# haul under H3 when several go for the same stack; it chooses again
+# next tick. The drop count is in the summary, not a break.
+for k in stopped ledger_breaks missed_jobs stuck_with_job; do
     [ "$(awk -F '\t' -v k="$k" '$1 == k { print $2 }' "$dir/bp1.out")" = 0 ] || bpok=0
 done
 [ "$(awk -F '\t' '$1 == "ticks" { print $2 }' "$dir/bp1.out")" = 69120 ] || bpok=0
 [ "$(sed -n '1p' "$dir/bp1.tsv")" = "# hamlet-batch rows, one line for each seed" ] || bpok=0
 [ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR == 2 { print $1, $2, $3, $4 }')" = \
     "1 11520 $(tr -d ' \t\r\n' < test/gold/plate-seed1-day2.state.sha256 2> /dev/null) 0" ] || bpok=0
-[ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR > 1 { n++ } NF != 20 { bad = 1 } END { print n, bad + 0 }')" = "6 0" ] || bpok=0
+[ "$(grep -v '^#' "$dir/bp1.tsv" | awk -F '\t' 'NR > 1 { n++ } NF != 30 { bad = 1 } END { print n, bad + 0 }')" = "6 0" ] || bpok=0
 if [ "$bpok" -eq 1 ]; then
     pass plate-batch
 else
@@ -4673,7 +4674,7 @@ fi
 # but the tables, which hamlet_tables.c keeps as hamlet_defs.c does;
 # none shares data under a name. None holds a fraction, and none asks
 # the machine for a clock or a draw of its own.
-pl_lib="hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_tables.c"
+pl_lib="hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_tables.c"
 stok=1
 : > "$dir/plstatic"
 for src in $pl_lib vendor/athanor/chunk.c; do
@@ -4695,7 +4696,7 @@ for src in $pl_lib vendor/athanor/chunk.c; do
         stok=0
     fi
 done
-for src in hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c; do
+for src in hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c; do
     [ -z "$(keeps "$src")" ] || stok=0
 done
 [ "$(keeps hamlet_tables.c)" = "g_edition[HAMLET_TAB_MAX] g_form[HAMLET_TAB_MAX] g_loaded g_mark[HAMLET_TAB_MAX] g_marks g_nedition g_nform g_nmark g_nnode g_node[HAMLET_TAB_MAX] g_time g_verb[HAMLET_NDO] g_world " ] || stok=0
@@ -4770,7 +4771,7 @@ fi
 #             colours, which is what sigl's gif target asks (mutant:
 #             an antialiased face)
 vw_sigl=${SIGL:-../sigl}
-vw_c="tools/plate_draw.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
+vw_c="tools/plate_draw.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
 vw_ticks=1500
 vw_pal="2880 48"
 case $BIN in
@@ -5017,7 +5018,7 @@ if [ -f hamlet_matter.c ] && [ -f hamlet_fell.c ] && [ -f hamlet_hinge.c ] && [ 
     fi
     msok=1
     : > "$dir/matter.static"
-    grep -n -w -E 'float|double' hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate_matter.c hamlet_matter.h hamlet_fell.h hamlet_hinge.h test/matter.c \
+    grep -n -w -E 'float|double' hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c hamlet_plate_work.c hamlet_plate_matter.c hamlet_matter.h hamlet_fell.h hamlet_hinge.h hamlet_skill.h test/matter.c \
         >> "$dir/matter.static" && msok=0
     if [ "$msok" -eq 1 ] && [ "$matter_ok" -eq 1 ]; then
         pass matter-static
@@ -5042,6 +5043,47 @@ if [ -f test/plate_matter.c ] && [ -f hamlet_plate_matter.c ]; then
         $hcc -I. -Werror -o "$dir/plate_matter" test/plate_matter.c $plate_c -lm 2>&1 | sed -n "1,8p"
     fi
 fi
+
+# H3: PF2e skill ranks (placeholder names), Adaptable, job grants.
+if [ -f hamlet_skill.c ] && [ -f test/skill.c ]; then
+    if $hcc -I. -Werror -o "$dir/skill" test/skill.c hamlet_skill.c
+    then
+        if "$dir/skill" all
+        then
+            pass skill-ranks
+        else
+            fail skill-ranks "case failed"
+        fi
+    else
+        fail skill-ranks "harness did not compile"
+        $hcc -I. -Werror -o "$dir/skill" test/skill.c hamlet_skill.c 2>&1 | sed -n "1,8p"
+    fi
+    : > "$dir/skill.static"
+    if grep -n -w -E 'float|double' hamlet_skill.c hamlet_skill.h test/skill.c >> "$dir/skill.static"
+    then
+        fail skill-static "the skill module holds a fraction"
+        sed -n '1,6p' "$dir/skill.static"
+    else
+        pass skill-static
+    fi
+fi
+
+# H3: construction, mining, felling, fishing, planting on a board.
+if [ -f test/plate_features.c ] && [ -f hamlet_plate_work.c ]; then
+    if $hcc -I. -Werror -o "$dir/plate_features" test/plate_features.c $plate_c -lm
+    then
+        if "$dir/plate_features"
+        then
+            pass plate-features
+        else
+            fail plate-features "case failed"
+        fi
+    else
+        fail plate-features "harness did not compile"
+        $hcc -I. -Werror -o "$dir/plate_features" test/plate_features.c $plate_c -lm 2>&1 | sed -n "1,8p"
+    fi
+fi
+
 
 echo "== $p pass, $f fail"
 [ "$f" -eq 0 ]

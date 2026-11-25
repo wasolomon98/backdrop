@@ -135,6 +135,19 @@ plant           0
 density         7850
 note            worked hard metal
 
+# PLACEHOLDER. The name, look and properties of this ore are
+# Solomon's; these figures are not book numbers.
+material        placeholder_ore
+phase           solid
+hardness        6
+weight          6
+edge            1
+flammability    0
+plant           0
+density         4000
+glyph           +
+note            PLACEHOLDER ore, unnamed; a seeded vein's material
+
 material        sand
 phase           solid
 hardness        1

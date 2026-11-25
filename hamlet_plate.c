@@ -211,6 +211,11 @@ static int site_add(hamlet_plate *p, int col, int kind)
     return 0;
 }
 
+int hamlet_pl_site_add(hamlet_plate *p, int col, int kind)
+{
+    return site_add(p, col, kind);
+}
+
 /* The seed's sites over the whole box: for each kind its draws on a
  * grid a spacing wider than the box all round, drawn once; then each
  * column asked as hamlet_plate_is_site asks it. Kinds claim in the
@@ -553,11 +558,45 @@ hamlet_thing *hamlet_pl_lying(hamlet_plate *p, int col, int form,
     return NULL;
 }
 
+/* A stack's owner is the tile's: settlement goods on the stockpile,
+ * nobody's off it. A log the hinge drops on a stockpile tile is
+ * claimed; two stacks that then match are one. */
+static void pl_own_lying(hamlet_plate *p, int col, int owner)
+{
+    int i, j, x = pl_x(p, col), y = pl_y(p, col);
+
+    for (i = 0; i < p->nthing; i++) {
+        hamlet_thing *t = &p->thing[i];
+
+        if (t->id != 0 && t->holder == 0 && t->x == x && t->y == y)
+            t->owner = owner;
+    }
+    for (i = 0; i < p->nthing; i++) {
+        hamlet_thing *t = &p->thing[i];
+
+        if (t->id == 0 || t->holder != 0 || t->x != x || t->y != y)
+            continue;
+        for (j = i + 1; j < p->nthing; j++) {
+            hamlet_thing *u = &p->thing[j];
+
+            if (u->id == 0 || u->holder != 0 || u->x != x || u->y != y ||
+                u->form != t->form || u->material != t->material ||
+                u->owner != t->owner)
+                continue;
+            t->count += u->count;
+            hamlet_pl_thing_free(p, u);
+        }
+    }
+}
+
 hamlet_thing *hamlet_pl_lay(hamlet_plate *p, int col, int form, int material,
                             int owner, long count)
 {
-    hamlet_thing *t = hamlet_pl_lying(p, col, form, material, owner);
+    hamlet_thing *t;
 
+    owner = hamlet_pl_stock_index(p, col) >= 0 ? 1 : 0;
+    pl_own_lying(p, col, owner);
+    t = hamlet_pl_lying(p, col, form, material, owner);
     if (t == NULL) {
         t = hamlet_pl_thing_new(p);
         if (t == NULL)
@@ -843,9 +882,10 @@ static int plate_alloc(hamlet_plate *p)
     p->queue = malloc(n * sizeof *p->queue);
     p->open2 = malloc(n);
     p->want = malloc(n);
+    p->mine_need = calloc(n, sizeof *p->mine_need);
     if (p->site == NULL || p->node_at == NULL || p->lying_ml == NULL ||
         p->open == NULL || p->reach == NULL || p->queue == NULL ||
-        p->open2 == NULL || p->want == NULL ||
+        p->open2 == NULL || p->want == NULL || p->mine_need == NULL ||
         hamlet_search_open(&p->search, (int)n) != 0)
         return -1;
     for (i = 0; i < n; i++) {
@@ -854,6 +894,7 @@ static int plate_alloc(hamlet_plate *p)
     }
     p->next_thing = 1;
     p->reach_stale = 1;
+    p->mine_stale = 1;
     return 0;
 }
 
@@ -900,6 +941,7 @@ static int creature_add(hamlet_plate *p, int col)
     c->rate = HAMLET_RATE_PLAIN;
     c->stock = -1;
     c->due = p->tick;
+    hamlet_skills_init(&c->skills);
     hamlet_pl_wheel(p, c->due, 0, c->id);
     return c->id;
 }
@@ -1061,6 +1103,7 @@ void hamlet_plate_close(hamlet_plate *p)
     free(p->queue);
     free(p->open2);
     free(p->want);
+    free(p->mine_need);
     free(p->due_node);
     free(p->wheel);
     free(p->now);
@@ -1292,7 +1335,7 @@ int hamlet_plate_sound(const hamlet_plate *p, int deep, FILE *err)
                 : c->act == HAMLET_ACT_WAITING)
             return unsound(err, "an act with no job, or a job that waits",
                            c->id, c->act);
-        if (c->job == HAMLET_JOB_TAKE) {
+        if (c->job == HAMLET_JOB_TAKE || c->job == HAMLET_JOB_FELL) {
             int at = pl_col(p, c->job_x, c->job_y);
 
             if (at < 0 || p->node_at[at] < 0 ||
@@ -1336,7 +1379,8 @@ int hamlet_plate_sound(const hamlet_plate *p, int deep, FILE *err)
         if (nd->reserved != 0) {
             const hamlet_creature *c = hamlet_plate_creature(p, nd->reserved);
 
-            if (c == NULL || c->job != HAMLET_JOB_TAKE ||
+            if (c == NULL ||
+                (c->job != HAMLET_JOB_TAKE && c->job != HAMLET_JOB_FELL) ||
                 pl_col(p, c->job_x, c->job_y) != col)
                 return unsound(err, "a node reserved with no job", nd->x,
                                nd->y);

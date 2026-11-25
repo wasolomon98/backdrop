@@ -38,12 +38,52 @@ enum {
 typedef struct {
     long long was[HAMLET_DEFS_MAX];     /* ml of each material, as last
                                          * counted */
+    long long fills[HAMLET_DEFS_MAX];   /* tile-fill ml, recounted only
+                                         * when a mine might have moved
+                                         * them */
 } plate_ledger;
+
+/* Tile fills are part of the plate's matter (H2) but are not in
+ * hamlet_plate_matter, which still sums nodes and things only. */
+static inline void plate_ledger_fills(const hamlet_plate *p, long long *sum)
+{
+    const hamlet_mgrid *g = &p->matter;
+    int32_t x, y, z;
+    int nm = hamlet_defs_material_count();
+    unsigned i;
+
+    if (g->tile == NULL)
+        return;
+    for (z = g->z0; z < g->z0 + (int)g->h; z++) {
+        for (y = g->y0; y < g->y0 + (int)g->d; y++) {
+            for (x = g->x0; x < g->x0 + (int)g->w; x++) {
+                const hamlet_fill *f = hamlet_mgrid_look(g, x, y, z);
+
+                if (f == NULL)
+                    continue;
+                for (i = 0; i < f->nmat; i++) {
+                    int m = (int)f->slot[i].mat;
+
+                    if (m > 0 && m < nm)
+                        sum[m] += (long long)f->slot[i].n *
+                                  (long long)HAMLET_ML_PER_PART;
+                }
+            }
+        }
+    }
+}
 
 static inline void plate_ledger_begin(plate_ledger *l, const hamlet_plate *p)
 {
     memset(l, 0, sizeof *l);
     hamlet_plate_matter(p, l->was);
+    plate_ledger_fills(p, l->fills);
+    {
+        int i, nm = hamlet_defs_material_count();
+
+        for (i = 0; i < nm; i++)
+            l->was[i] += l->fills[i];
+    }
 }
 
 /* After a tick: the number of materials whose change since the last
@@ -54,15 +94,25 @@ static inline int plate_ledger_step(plate_ledger *l, const hamlet_plate *p)
     long long now[HAMLET_DEFS_MAX], in[HAMLET_DEFS_MAX];
     const hamlet_pevent *ev;
     int i, n = hamlet_plate_events(p, &ev), nm = hamlet_defs_material_count();
-    int breaks = 0;
+    int breaks = 0, mined;
 
     memset(in, 0, sizeof in);
+    mined = 0;
     for (i = 0; i < n; i++) {
-        if ((ev[i].verb == HAMLET_PEV_GROW || ev[i].verb == HAMLET_PEV_BEAR) &&
+        if ((ev[i].verb == HAMLET_PEV_GROW || ev[i].verb == HAMLET_PEV_BEAR ||
+             ev[i].verb == HAMLET_PEV_FISH) &&
             ev[i].material >= 0 && ev[i].material < nm)
             in[ev[i].material] += ev[i].ml;
+        if (ev[i].verb == HAMLET_PEV_MINE)
+            mined = 1;
     }
     hamlet_plate_matter(p, now);
+    if (mined) {
+        memset(l->fills, 0, sizeof l->fills);
+        plate_ledger_fills(p, l->fills);
+    }
+    for (i = 0; i < nm; i++)
+        now[i] += l->fills[i];
     for (i = 0; i < nm; i++) {
         if (now[i] != l->was[i] + in[i])
             breaks++;

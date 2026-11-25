@@ -625,8 +625,14 @@ static int mode_marks(void)
     folk = hamlet_defs_kind_id("folk");
     dirt = hamlet_defs_material_id("dirt");
     n = hamlet_tab_mark_count();
-    if (n != 15 || hamlet_tab_mark(n) != NULL || hamlet_tab_mark(-1) != NULL)
-        return fail("there are not fifteen marks");
+    if (n < 15 || hamlet_tab_mark(n) != NULL || hamlet_tab_mark(-1) != NULL)
+        return fail("the marks did not load");
+    if (hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("fish")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("stone")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_THING, hamlet_tab_form_id("dirt")) == NULL ||
+        hamlet_tab_mark_of(HAMLET_MARK_GROUND,
+                           hamlet_defs_material_id("placeholder_ore")) == NULL)
+        return fail("a placeholder mark is missing");
     for (i = 0; i < n; i++) {
         m = hamlet_tab_mark(i);
         if (m == NULL || hamlet_tab_mark_of(m->of, m->ref) != m)

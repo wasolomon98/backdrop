@@ -197,6 +197,324 @@ static void pace(struct timespec *next, long ms)
     nanosleep(&now, NULL);
 }
 
+
+#ifdef HAMLET_TRI_GRAD
+/* A stored-deflate PNG (no libz), used when a dithered frame will not
+ * fit a 256-colour GIF palette. */
+static uint32_t crc32_feed(uint32_t crc, const unsigned char *s, size_t n)
+{
+    size_t i;
+    int b;
+
+    for (i = 0; i < n; i++) {
+        crc ^= s[i];
+        for (b = 0; b < 8; b++)
+            crc = (crc & 1u) ? (crc >> 1) ^ 0xEDB88320u : (crc >> 1);
+    }
+    return crc;
+}
+
+static int write_be32(FILE *fp, uint32_t v)
+{
+    unsigned char b[4];
+
+    b[0] = (unsigned char)(v >> 24);
+    b[1] = (unsigned char)(v >> 16);
+    b[2] = (unsigned char)(v >> 8);
+    b[3] = (unsigned char)v;
+    return fwrite(b, 1, 4, fp) == 4 ? 0 : -1;
+}
+
+static int write_chunk(FILE *fp, const char type[4],
+                       const unsigned char *data, uint32_t n)
+{
+    unsigned char typ[4];
+    uint32_t crc;
+
+    typ[0] = (unsigned char)type[0];
+    typ[1] = (unsigned char)type[1];
+    typ[2] = (unsigned char)type[2];
+    typ[3] = (unsigned char)type[3];
+    if (write_be32(fp, n) != 0 || fwrite(typ, 1, 4, fp) != 4)
+        return -1;
+    if (n > 0 && fwrite(data, 1, n, fp) != n)
+        return -1;
+    crc = crc32_feed(0xFFFFFFFFu, typ, 4);
+    if (n > 0)
+        crc = crc32_feed(crc, data, n);
+    return write_be32(fp, ~crc);
+}
+
+static int write_png(const char *path, const sigl_canvas *f)
+{
+    FILE *fp;
+    unsigned char ihdr[13], zhead[2], blk[5];
+    unsigned char *raw;
+    size_t rowb, rawn, off, len, rem;
+    uint32_t a = 1, b = 0;
+    size_t i;
+    int x, y, last;
+
+    if (path == NULL || f == NULL || f->w <= 0 || f->h <= 0)
+        return -1;
+    rowb = 1u + (size_t)f->w * 3u;
+    rawn = rowb * (size_t)f->h;
+    raw = malloc(rawn);
+    if (raw == NULL)
+        return -1;
+    for (y = 0; y < f->h; y++) {
+        unsigned char *row = raw + (size_t)y * rowb;
+
+        row[0] = 0;
+        for (x = 0; x < f->w; x++) {
+            uint32_t c = *sigl_px(f, x, y) & 0xFFFFFFu;
+
+            row[1 + 3 * x] = (unsigned char)((c >> 16) & 255);
+            row[2 + 3 * x] = (unsigned char)((c >> 8) & 255);
+            row[3 + 3 * x] = (unsigned char)(c & 255);
+        }
+    }
+    for (i = 0; i < rawn; i++) {
+        a += raw[i];
+        b += a;
+        if ((i & 0xFFF) == 0xFFF) {
+            a %= 65521u;
+            b %= 65521u;
+        }
+    }
+    a %= 65521u;
+    b %= 65521u;
+    fp = fopen(path, "wb");
+    if (fp == NULL) {
+        free(raw);
+        return -1;
+    }
+    if (fwrite("\x89PNG\r\n\x1a\n", 1, 8, fp) != 8) {
+        fclose(fp);
+        free(raw);
+        return -1;
+    }
+    ihdr[0] = (unsigned char)((unsigned)f->w >> 24);
+    ihdr[1] = (unsigned char)((unsigned)f->w >> 16);
+    ihdr[2] = (unsigned char)((unsigned)f->w >> 8);
+    ihdr[3] = (unsigned char)f->w;
+    ihdr[4] = (unsigned char)((unsigned)f->h >> 24);
+    ihdr[5] = (unsigned char)((unsigned)f->h >> 16);
+    ihdr[6] = (unsigned char)((unsigned)f->h >> 8);
+    ihdr[7] = (unsigned char)f->h;
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    ihdr[10] = 0;
+    ihdr[11] = 0;
+    ihdr[12] = 0;
+    if (write_chunk(fp, "IHDR", ihdr, 13) != 0) {
+        fclose(fp);
+        free(raw);
+        return -1;
+    }
+    /* zlib stored stream, one IDAT. */
+    {
+        size_t nblk = (rawn + 65535u) / 65535u, zlen;
+        unsigned char *z;
+        size_t zp = 0;
+
+        if (nblk == 0)
+            nblk = 1;
+        zlen = 2 + nblk * 5 + rawn + 4;
+        z = malloc(zlen);
+        if (z == NULL) {
+            fclose(fp);
+            free(raw);
+            return -1;
+        }
+        z[zp++] = 0x78;
+        z[zp++] = 0x01;
+        off = 0;
+        rem = rawn;
+        while (off < rawn || rem == 0) {
+            len = rem > 65535u ? 65535u : rem;
+            last = (off + len >= rawn);
+            z[zp++] = (unsigned char)(last ? 0x01 : 0x00);
+            z[zp++] = (unsigned char)(len & 255);
+            z[zp++] = (unsigned char)((len >> 8) & 255);
+            z[zp++] = (unsigned char)((~len) & 255);
+            z[zp++] = (unsigned char)(((~len) >> 8) & 255);
+            if (len > 0) {
+                memcpy(z + zp, raw + off, len);
+                zp += len;
+            }
+            off += len;
+            rem -= len;
+            if (last)
+                break;
+        }
+        z[zp++] = (unsigned char)((b >> 8) & 255);
+        z[zp++] = (unsigned char)(b & 255);
+        z[zp++] = (unsigned char)((a >> 8) & 255);
+        z[zp++] = (unsigned char)(a & 255);
+        if (write_chunk(fp, "IDAT", z, (uint32_t)zp) != 0) {
+            free(z);
+            fclose(fp);
+            free(raw);
+            return -1;
+        }
+        free(z);
+    }
+    (void)zhead;
+    (void)blk;
+    if (write_chunk(fp, "IEND", NULL, 0) != 0) {
+        fclose(fp);
+        free(raw);
+        return -1;
+    }
+    fclose(fp);
+    free(raw);
+    return 0;
+}
+
+static int pal_add_canvas(sigl_palette *pal, const sigl_canvas *f)
+{
+    int x, y;
+
+    for (y = 0; y < f->h; y++) {
+        for (x = 0; x < f->w; x++) {
+            if (sigl_palette_add(pal, *sigl_px(f, x, y) & 0xFFFFFFu) < 0)
+                return -1;
+        }
+    }
+    return 0;
+}
+
+static int png_frame_path(char *dst, size_t cap, const char *hint, int frame)
+{
+    const char *p;
+    size_t n;
+
+    if (hint == NULL || strncmp(hint, "gif:", 4) != 0)
+        return -1;
+    p = hint + 4;
+    if (p[0] == '\0' || strcmp(p, "-") == 0)
+        return -1;
+    n = strlen(p);
+    if (n >= 4 && strcmp(p + n - 4, ".gif") == 0)
+        n -= 4;
+    if (n + 16 >= cap)
+        return -1;
+    memcpy(dst, p, n);
+    if (sprintf(dst + n, "-%04d.png", frame) < 0)
+        return -1;
+    return 0;
+}
+
+static int run_gif_grad(const options *o)
+{
+    const hamlet_tab_time *tm;
+    hamlet_plate p;
+    plate_view v;
+    sigl_canvas *own = NULL, **frame = NULL;
+    sigl_palette pal;
+    sigl_target *target = NULL;
+    long long ticks, i;
+    long frame_ms, cs;
+    int why, rc = 0, overflow = 0, nframe = 0, cap = 0, k;
+    char pngpath[4096];
+
+    if (plate_draw_load() != 0)
+        return refuse("failed to load defs", NULL);
+    tm = hamlet_tab_time_get();
+    if (o->edition != NULL && hamlet_tab_edition_id(o->edition) < 0)
+        return refuse("no such edition", o->edition);
+    if (o->days >= 0 && o->days > HAMLET_PLATE_TICKS_MAX / tm->ticks_per_day)
+        return refuse("bad days", "too many");
+    ticks = o->days >= 0 ? o->days * tm->ticks_per_day : o->ticks;
+    frame_ms = o->every * tm->tick_ms / o->speed;
+    if (frame_ms < 1)
+        frame_ms = 1;
+    cs = frame_ms / 10;
+    if (cs < 2)
+        cs = 2;
+    own = sigl_canvas_alloc(o->w, o->h);
+    if (own == NULL)
+        return refuse("cannot open the target", o->out);
+    if (hamlet_plate_open(&p, o->seed, o->edition, &why) != 0) {
+        sigl_canvas_free(own);
+        return refuse("no plate for that seed", hamlet_plate_error_text(why));
+    }
+    if (o->have_at)
+        plate_view_at(&p, o->tile, o->at_x, o->at_y, &v);
+    else
+        plate_view_home(&p, o->tile, &v);
+    v.dither_bits = 4;
+    sigl_palette_init(&pal);
+    for (i = 0; rc == 0 && i <= ticks; i++) {
+        sigl_canvas *snap;
+        int y;
+
+        if (i > 0 && hamlet_plate_tick(&p) != 0) {
+            fprintf(stderr, PROG ": the plate stopped at tick %lld: %s\n",
+                    p.tick,
+                    hamlet_plate_error_text(hamlet_plate_error(&p, NULL)));
+            rc = 1;
+            break;
+        }
+        if (i % o->every != 0)
+            continue;
+        if (plate_draw(&p, &v, own) != 0) {
+            rc = refuse("cannot draw", strerror(errno));
+            break;
+        }
+        if (!overflow && pal_add_canvas(&pal, own) != 0)
+            overflow = 1;
+        if (nframe == cap) {
+            int ncap = cap ? cap * 2 : 16;
+            sigl_canvas **list = realloc(frame, (size_t)ncap * sizeof *list);
+
+            if (list == NULL) {
+                rc = refuse("cannot draw", "out of memory");
+                break;
+            }
+            frame = list;
+            cap = ncap;
+        }
+        snap = sigl_canvas_alloc(own->w, own->h);
+        if (snap == NULL) {
+            rc = refuse("cannot draw", "out of memory");
+            break;
+        }
+        for (y = 0; y < own->h; y++)
+            memcpy(sigl_px(snap, 0, y), sigl_px(own, 0, y),
+                   (size_t)own->w * 4);
+        frame[nframe++] = snap;
+    }
+    hamlet_plate_close(&p);
+    if (rc == 0 && overflow) {
+        fprintf(stderr, PROG ": a frame has more than 256 colours; "
+                "writing PNG frames\n");
+        for (k = 0; k < nframe && rc == 0; k++) {
+            if (png_frame_path(pngpath, sizeof pngpath, o->out, k) != 0 ||
+                write_png(pngpath, frame[k]) != 0)
+                rc = refuse("cannot write a PNG frame", pngpath);
+        }
+    } else if (rc == 0) {
+        target = sigl_target_open(o->out, 0, &pal);
+        if (target == NULL)
+            rc = refuse("cannot open the target", o->out);
+        for (k = 0; rc == 0 && k < nframe; k++) {
+            if (sigl_target_write(target, frame[k], (unsigned)cs) != 0)
+                rc = refuse("cannot write a frame", o->out);
+        }
+        if (target != NULL && sigl_target_close(target) != 0 && rc == 0)
+            rc = refuse("cannot finish the target", o->out);
+    }
+    for (k = 0; k < nframe; k++)
+        sigl_canvas_free(frame[k]);
+    free(frame);
+    sigl_canvas_free(own);
+    return rc;
+}
+
+#endif
+
 static int run(const options *o)
 {
     const hamlet_tab_time *tm;
@@ -400,5 +718,9 @@ int main(int argc, char **argv)
     if (out_kind(o.out) == OUT_PPM_STREAM && isatty(STDOUT_FILENO))
         return refuse("stdout is a terminal: name a surface with -o, or "
                       "pipe the frames", NULL);
+    #ifdef HAMLET_TRI_GRAD
+    if (out_kind(o.out) == OUT_GIF)
+        return run_gif_grad(&o);
+#endif
     return run(&o);
 }

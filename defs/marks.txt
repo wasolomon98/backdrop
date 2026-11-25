@@ -76,6 +76,40 @@ least       -
 depth       0
 fill        ECE7DB
 
+mark        dirt_item
+of          thing dirt
+shape       rect
+size        x 300  y 300  z 300
+least       100
+depth       2
+fill        ECE7DB
+
+mark        dirt_item_held
+of          held dirt
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
+fill        ECE7DB
+
+# Placeholder appearance for the fish form; fill and size are not
+# a book ruling.
+mark        fish
+of          thing fish
+shape       rect
+size        x 200  y 100  z 100
+least       100
+depth       2
+fill        C47A6A
+
+mark        fish_held
+of          held fish
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
+fill        C47A6A
+
 mark        folk
 of          creature folk
 shape       disc
@@ -100,12 +134,53 @@ least       -
 depth       6
 fill        8A5A2B
 
+# PLACEHOLDER. Colour and name of this ore are Solomon's.
+mark        placeholder_ore
+of          ground placeholder_ore
+shape       rect
+size        -
+least       -
+depth       0
+fill        C4A054
+
+mark        ore_item
+of          thing placeholder_ore
+shape       rect
+size        x 300  y 300  z 300
+least       100
+depth       2
+fill        C4A054
+
+mark        ore_item_held
+of          held placeholder_ore
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
+fill        C4A054
+
 mark        sand
 of          ground sand
 shape       rect
 size        -
 least       -
 depth       0
+fill        E3D5A3
+
+mark        sand_item
+of          thing sand
+shape       rect
+size        x 300  y 300  z 300
+least       100
+depth       2
+fill        E3D5A3
+
+mark        sand_item_held
+of          held sand
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
 fill        E3D5A3
 
 mark        stock
@@ -122,6 +197,25 @@ shape       rect
 size        -
 least       -
 depth       0
+fill        B9B9BF
+
+
+# Placeholder appearance for a mined stone unit; fill matches the
+# ground stone mark.
+mark        stone_item
+of          thing stone
+shape       rect
+size        x 300  y 300  z 300
+least       100
+depth       2
+fill        B9B9BF
+
+mark        stone_item_held
+of          held stone
+shape       rect
+size        x 100  y 100  z 100
+least       -
+depth       6
 fill        B9B9BF
 
 mark        tree

@@ -26,11 +26,11 @@ enum {
 
 static const char *const VERB_NAME[HAMLET_NPEV] = {
     "job", "take", "lift", "put", "spent", "sprout", "grow", "bear", "idle",
-    "drop"
+    "drop", "build", "mine", "fell", "fi" "sh", "plant"
 };
 
 static const char *const JOB_NAME[HAMLET_NJOB] = {
-    "-", "take", "haul", "store"
+    "-", "take", "haul", "store", "build", "mine", "fell", "fi" "sh", "plant"
 };
 
 static const char *const ACT_NAME[HAMLET_NACT] = {

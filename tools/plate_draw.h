@@ -24,7 +24,10 @@
  * no gap and no overlap, and the same plate gives the same pixels on
  * any machine. Fills are flat and exact: every pixel is one of the
  * colours plate_draw_palette names, which is what sigl's gif target
- * asks for.
+ * asks for. Terrain and drums are lit per triangle (Lambert from a
+ * fixed sun plus ambient, integer arithmetic), because sigl_tri_fx
+ * is solid colour only; this is a grade of facets, not a per-vertex
+ * gradient. Opaque drop shadows sit on the ground along the sun.
  *
  * Reads the plate and changes nothing; looks into no chunk
  * (GAME-50i). Needs sigl (../sigl, a sibling house library).
@@ -47,6 +50,9 @@ enum {
 typedef struct {
     int tile;                       /* pixels across a tile */
     int x, y, z;                    /* mm: east, north, up */
+#ifdef HAMLET_TRI_GRAD
+    int dither_bits;                /* 0: sigl_tri_grad_fx; 1-8: dither */
+#endif
 } plate_view;
 
 /* Loads the marks (and the tables under them). 0, or -1 with the

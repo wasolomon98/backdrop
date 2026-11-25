@@ -28,12 +28,59 @@ size        x 1000  y 1000  z 1000
 hands       0
 fixed       1
 
+
+# Placeholder form for one mined dirt unit (1/64 of a cubic metre).
+# Volume, size and glyph are not book figures.
+form        dirt
+matter      body dirt 15625
+size        x 250  y 250  z 250
+hands       1
+fixed       0
+glyph       d
+
+# Placeholder form (Solomon asked for fish as items). Volume, size,
+# glyph and material are not book numbers; flesh stands in until he
+# fills them.
+form        fish
+matter      body flesh 1000
+size        x 200  y 100  z 50
+hands       1
+fixed       0
+glyph       f
+
 form        log
 matter      body wood 62500
 size        x 250  y 250  z 1000
 hands       2
 fixed       0
 glyph       =
+
+
+# PLACEHOLDER form for one unit of unnamed ore (1/64 of a cubic metre).
+# Volume, size and glyph are not book figures.
+form        placeholder_ore
+matter      body placeholder_ore 15625
+size        x 250  y 250  z 250
+hands       1
+fixed       0
+glyph       %
+
+# Placeholder form for one mined sand unit. Not book figures.
+form        sand
+matter      body sand 15625
+size        x 250  y 250  z 250
+hands       1
+fixed       0
+glyph       s
+
+# Placeholder form for one mined matter unit (1/64 of a cubic metre
+# of stone, 15625 ml). Size and glyph are not book figures.
+form        stone
+matter      body stone 15625
+size        x 250  y 250  z 250
+hands       1
+fixed       0
+glyph       o
 
 form        tree
 size        x 1000  y 1000  z 6000

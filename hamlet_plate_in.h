@@ -64,6 +64,165 @@ static inline int pl_z(const hamlet_plate *p, int col)
     return p->ground.top[col] + 1;
 }
 
+/* Records are found by their table properties, not by their names
+ * (the names test loads a renamed copy of the tables). */
+
+static inline int pl_land_mat(int mat)
+{
+    const hamlet_tab_world *wd = hamlet_tab_world_get();
+    int i;
+
+    if (wd == NULL || mat <= 0)
+        return 0;
+    for (i = 0; i < HAMLET_TAB_KINDS; i++) {
+        if (wd->kind_material[i] == mat)
+            return 1;
+    }
+    return 0;
+}
+
+/* The densest ground kind: rock in the starter tables. */
+static inline int pl_rock_mat(void)
+{
+    const hamlet_tab_world *wd = hamlet_tab_world_get();
+    int i, best = -1, dens = -1, d, m;
+
+    if (wd == NULL)
+        return -1;
+    for (i = 0; i < HAMLET_TAB_KINDS; i++) {
+        m = wd->kind_material[i];
+        if (m <= 0)
+            continue;
+        d = hamlet_defs_material_density(m);
+        if (d > dens) {
+            dens = d;
+            best = m;
+        }
+    }
+    return best;
+}
+
+/* A marked solid denser than the ground rock, not itself a ground
+ * kind: the PLACEHOLDER vein material in the starter tables. */
+static inline int pl_vein_mat(void)
+{
+    int rock = pl_rock_mat(), i, n, d, rd;
+
+    rd = rock > 0 ? hamlet_defs_material_density(rock) : 0;
+    n = hamlet_defs_material_count();
+    for (i = 1; i < n; i++) {
+        if (pl_land_mat(i) || hamlet_defs_material_glyph(i) == 0)
+            continue;
+        d = hamlet_defs_material_density(i);
+        if (d > rd)
+            return i;
+    }
+    return -1;
+}
+
+static inline int pl_mat_is_rock(int mat)
+{
+    return mat > 0 && (mat == pl_rock_mat() || mat == pl_vein_mat());
+}
+
+/* A held form of this matter, preferring a fill-part's volume. */
+static inline int pl_item_form(int mat)
+{
+    int i, n, found = -1;
+
+    if (mat <= 0)
+        return -1;
+    n = hamlet_tab_form_count();
+    for (i = 0; i < n; i++) {
+        const hamlet_form *f = hamlet_tab_form(i);
+
+        if (f == NULL || f->material != mat || f->hands == 0 || f->fixed)
+            continue;
+        if (f->ml == (long)HAMLET_ML_PER_PART)
+            return i;
+        if (found < 0)
+            found = i;
+    }
+    return found;
+}
+
+/* A held form that is not a node's piece and not a fill part: the
+ * catch a fisher lays in the starter tables. */
+static inline int pl_catch_form(void)
+{
+    int i, n = hamlet_tab_form_count(), j, nn = hamlet_tab_node_count();
+
+    for (i = 0; i < n; i++) {
+        const hamlet_form *f = hamlet_tab_form(i);
+        int piece = 0;
+
+        if (f == NULL || f->hands == 0 || f->fixed || f->ml <= 0)
+            continue;
+        if (f->ml == (long)HAMLET_ML_PER_PART)
+            continue;
+        for (j = 0; j < nn; j++) {
+            const hamlet_node_kind *k = hamlet_tab_node(j);
+
+            if (k != NULL && k->piece == i) {
+                piece = 1;
+                break;
+            }
+        }
+        if (!piece)
+            return i;
+    }
+    return -1;
+}
+
+/* A tree: it has a piece and does not bear back. Bushes stay on take. */
+static inline int pl_is_fell_kind(const hamlet_node_kind *k)
+{
+    return k != NULL && k->piece >= 0 && k->bears <= 0;
+}
+
+static inline int pl_fell_piece(void)
+{
+    int i, n = hamlet_tab_node_count();
+
+    for (i = 0; i < n; i++) {
+        const hamlet_node_kind *k = hamlet_tab_node(i);
+
+        if (pl_is_fell_kind(k))
+            return k->piece;
+    }
+    return -1;
+}
+
+/* A kind that bears and has a piece: a bush in the starter tables. */
+static inline int pl_bear_kind(void)
+{
+    int i, n = hamlet_tab_node_count();
+
+    for (i = 0; i < n; i++) {
+        const hamlet_node_kind *k = hamlet_tab_node(i);
+
+        if (k != NULL && k->piece >= 0 && k->bears > 0)
+            return i;
+    }
+    return -1;
+}
+
+static inline int pl_kind_wants_mat(const hamlet_node_kind *k, int mat)
+{
+    int i, listed = 0;
+
+    if (k == NULL)
+        return 0;
+    for (i = 0; i < HAMLET_TAB_GROUND; i++) {
+        if (k->ground[i] >= 0) {
+            listed = 1;
+            if (k->ground[i] == mat)
+                return 1;
+        }
+    }
+    return !listed;
+}
+
 /* The plate stops, for a reason. The first reason is kept. */
 void hamlet_pl_fail(hamlet_plate *p, int why);
 
@@ -91,6 +250,8 @@ long long hamlet_pl_grow_day(const hamlet_node_kind *k,
 hamlet_pnode *hamlet_pl_node_touch(hamlet_plate *p, int col);
 /* Drops the record of a node that is again as its seed made it. */
 void hamlet_pl_node_settle(hamlet_plate *p, int col);
+/* A site of a kind at a column, inserted in address order. 0, or -1. */
+int hamlet_pl_site_add(hamlet_plate *p, int col, int kind);
 
 /* Room */
 /* Bodies in a column, not counting the creature with id but. */
@@ -147,5 +308,8 @@ int hamlet_pl_fdiv(int a, int b);
 /* Matter grid: fill from the land, or free it. 0, or -1 on memory. */
 int hamlet_pl_matter_open(hamlet_plate *p);
 void hamlet_pl_matter_close(hamlet_plate *p);
+/* Refresh cached mining stroke need for one column or the plate. */
+void hamlet_pl_mine_refresh(hamlet_plate *p, int x, int y);
+void hamlet_pl_mine_fresh(hamlet_plate *p);
 
 #endif

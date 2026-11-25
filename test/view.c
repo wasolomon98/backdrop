@@ -45,9 +45,9 @@
 
 enum {
     PAPER = 0xFAFAFA,
-    TOP = 100,                  /* the three lights, written out again */
-    WEST = 80,
-    SOUTH = 62,
+    TOP = 100,                  /* a level top, lit to keep its fill */
+    WEST = 55,                  /* a west wall: away from the NE/up sun */
+    SOUTH = 55,                 /* a south wall: likewise, only ambient */
     MM = 1000
 };
 

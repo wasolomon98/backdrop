@@ -175,7 +175,7 @@ static int amounts_step(amounts *a, const hamlet_plate *p)
         for (j = i; j < n; j++) {
             if (!ev[j].node || ev[j].nx != ev[i].nx || ev[j].ny != ev[i].ny)
                 continue;
-            if (ev[j].verb == HAMLET_PEV_TAKE)
+            if (ev[j].verb == HAMLET_PEV_TAKE || ev[j].verb == HAMLET_PEV_FELL)
                 want -= ev[j].ml;
             else if (ev[j].verb == HAMLET_PEV_GROW ||
                      ev[j].verb == HAMLET_PEV_BEAR)
@@ -266,7 +266,12 @@ static int run(uint32_t seed, long long ticks, long every, int everyone,
                     hamlet_plate_event(&p, ev[j].seq - HAMLET_PLATE_RING)
                         != NULL || hamlet_plate_event(&p, p.nevent) != NULL)
                     t->sound++;
-                t->takes += ev[j].verb == HAMLET_PEV_TAKE;
+                /* A fell frees every log in one event; count the
+                 * pieces so the long-run "work happened" check stays
+                 * in the same units as piece-by-piece take. */
+                if (ev[j].verb == HAMLET_PEV_TAKE ||
+                    ev[j].verb == HAMLET_PEV_FELL)
+                    t->takes += ev[j].count > 0 ? ev[j].count : 1;
                 t->bears += ev[j].verb == HAMLET_PEV_BEAR;
                 t->grows += ev[j].verb == HAMLET_PEV_GROW;
                 t->sprouts += ev[j].verb == HAMLET_PEV_SPROUT;
