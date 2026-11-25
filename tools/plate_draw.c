@@ -175,76 +175,155 @@ static void face(const painter *t, sigl_ptfx a, sigl_ptfx b, sigl_ptfx c,
     sigl_tri_fx(t->f, a, c, d, colour);
 }
 
-/* The height, in tiles, of what a column shows from above: the top of
- * its ground, or of the sea over it. INT_MIN outside the plate. */
-static int surface(const painter *t, int x, int y)
+/* The mark of the matter in tile (x, y, z), or of the land rule if
+ * the tile has no fill. */
+static const hamlet_mark *tile_mark(const painter *t, int x, int y, int z)
 {
+    const hamlet_fill *f = hamlet_plate_fill(t->p, x, y, z);
+    const hamlet_mark *m;
     const hamlet_ground *g = &t->p->ground;
+    int kind, i, mat = 0, n = 0;
 
-    if (!hamlet_ground_has(g, x, y))
-        return INT_MIN;
-    return hamlet_ground_dry(g, x, y) ? hamlet_ground_top(g, x, y) + 1
-                                      : t->sea + 1;
+    if (f != NULL) {
+        for (i = 0; i < f->nmat; i++) {
+            if (f->slot[i].n > n && f->slot[i].mat != 0) {
+                n = f->slot[i].n;
+                mat = f->slot[i].mat;
+            }
+        }
+        if (mat != 0) {
+            m = hamlet_tab_mark_of(HAMLET_MARK_GROUND, mat);
+            if (m != NULL)
+                return m;
+        }
+    }
+    kind = hamlet_ground_kind(g, x, y, z);
+    return kind >= 0 && kind < HAMLET_TAB_KINDS ? t->ground[kind] : NULL;
 }
 
-/* One side of a column, from where its neighbour's surface leaves it
- * bare up to its own, in the materials it is made of: west of it
- * (south 0) or south of it (south 1). At the plate's edge the side
- * runs down to the floor of the box. */
-static void side(const painter *t, int x, int y, int top, int south)
+static int solid_enough(const hamlet_plate *p, int x, int y, int z);
+
+/* The mark of a column's top: stock, or the top solid, or the sea. */
+static const hamlet_mark *column_mark(const painter *t, int x, int y)
 {
     const hamlet_ground *g = &t->p->ground;
-    int low = south ? surface(t, x, y - 1) : surface(t, x - 1, y);
-    long long x0 = (long long)x * TILE_MM, y0 = (long long)y * TILE_MM;
-    long long x1 = south ? x0 + TILE_MM : x0, y1 = south ? y0 : y0 + TILE_MM;
-    int z, from;
+    const hamlet_mark *m;
+    int z, kind;
 
-    if (low == INT_MIN)
-        low = g->z0;
-    for (from = low; from < top; from = z) {
-        int kind = hamlet_ground_kind(g, x, y, from);
-        const hamlet_mark *m;
+    if (t->stock != NULL && hamlet_plate_is_stock(t->p, x, y))
+        return t->stock;
+    if (!hamlet_ground_dry(g, x, y)) {
+        kind = hamlet_ground_face(g, x, y);
+        return kind >= 0 && kind < HAMLET_TAB_KINDS ? t->ground[kind] : NULL;
+    }
+    for (z = g->z0 + g->nz - 1; z >= g->z0; z--) {
+        m = tile_mark(t, x, y, z);
+        if (m != NULL && hamlet_plate_fill(t->p, x, y, z) != NULL &&
+            solid_enough(t->p, x, y, z))
+            return m;
+        if (m != NULL && hamlet_plate_fill(t->p, x, y, z) == NULL)
+            return m;
+    }
+    kind = hamlet_ground_face(g, x, y);
+    return kind >= 0 && kind < HAMLET_TAB_KINDS ? t->ground[kind] : NULL;
+}
 
-        for (z = from + 1; z < top && hamlet_ground_kind(g, x, y, z) == kind;
-             z++)
-            ;
-        m = kind >= 0 && kind < HAMLET_TAB_KINDS ? t->ground[kind] : NULL;
+/* 1 if the tile holds solid matter (not only water or air). */
+static int solid_enough(const hamlet_plate *p, int x, int y, int z)
+{
+    const hamlet_fill *f = hamlet_plate_fill(p, x, y, z);
+    const hamlet_tab_world *wd = hamlet_tab_world_get();
+    unsigned water, i;
+
+    if (f == NULL || f->used == 0)
+        return 0;
+    water = wd != NULL ? (unsigned)wd->kind_material[CHUNK_WATER] : 0;
+    for (i = 0; i < f->nmat; i++) {
+        if (f->slot[i].mat != 0 && f->slot[i].mat != (uint16_t)water &&
+            f->slot[i].n > 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* A skirt at the box's west (south 0) or south (south 1) edge, from
+ * the floor up to the sloped surface, in the materials of the column. */
+static void skirt(const painter *t, int x, int y, int south)
+{
+    const hamlet_ground *g = &t->p->ground;
+    long long t0, t1, x0, y0, x1, y1, lo, hi, a0, a1, top;
+    int from, z;
+    const hamlet_mark *m, *m2;
+
+    t0 = hamlet_plate_corner_mm(t->p, x, y);
+    if (south) {
+        t1 = hamlet_plate_corner_mm(t->p, x + 1, y);
+        x0 = (long long)x * TILE_MM;
+        y0 = (long long)y * TILE_MM;
+        x1 = x0 + TILE_MM;
+        y1 = y0;
+    } else {
+        t1 = hamlet_plate_corner_mm(t->p, x, y + 1);
+        x0 = (long long)x * TILE_MM;
+        y0 = (long long)y * TILE_MM;
+        x1 = x0;
+        y1 = y0 + TILE_MM;
+    }
+    if (t0 == LLONG_MIN)
+        t0 = (long long)g->z0 * TILE_MM;
+    if (t1 == LLONG_MIN)
+        t1 = (long long)g->z0 * TILE_MM;
+    top = t0 > t1 ? t0 : t1;
+    for (from = g->z0; (long long)from * TILE_MM < top; from = z) {
+        m = tile_mark(t, x, y, from);
+        for (z = from + 1; (long long)z * TILE_MM < top; z++) {
+            m2 = tile_mark(t, x, y, z);
+            if (m2 != m)
+                break;
+        }
         if (m == NULL)
             continue;
-        /* West: from the north corner to the south one. South: from
-         * the west corner to the east one. */
+        lo = (long long)from * TILE_MM;
+        hi = (long long)z * TILE_MM;
+        a0 = t0 < lo ? lo : (t0 > hi ? hi : t0);
+        a1 = t1 < lo ? lo : (t1 > hi ? hi : t1);
+        if (t0 < lo && t1 < lo)
+            continue;
         if (south)
-            face(t, at(t, x0, y0, (long long)from * TILE_MM),
-                 at(t, x1, y1, (long long)from * TILE_MM),
-                 at(t, x1, y1, (long long)z * TILE_MM),
-                 at(t, x0, y0, (long long)z * TILE_MM),
+            face(t, at(t, x0, y0, lo), at(t, x1, y1, lo),
+                 at(t, x1, y1, a1), at(t, x0, y0, a0),
                  lit(m->fill, LIGHT_SOUTH));
         else
-            face(t, at(t, x1, y1, (long long)from * TILE_MM),
-                 at(t, x0, y0, (long long)from * TILE_MM),
-                 at(t, x0, y0, (long long)z * TILE_MM),
-                 at(t, x1, y1, (long long)z * TILE_MM),
+            face(t, at(t, x1, y1, lo), at(t, x0, y0, lo),
+                 at(t, x0, y0, a0), at(t, x1, y1, a1),
                  lit(m->fill, LIGHT_WEST));
     }
 }
 
-/* A column of ground: its two near sides, then its top. */
+/* A column of ground: a sloped top from its four corners (the count
+ * of this tile and its neighbours), and a skirt at the box's west or
+ * south edge. Interior steps are the one surface, not cliffs. */
 static void column(const painter *t, int x, int y)
 {
     const hamlet_ground *g = &t->p->ground;
-    int top = surface(t, x, y), kind = hamlet_ground_face(g, x, y);
     long long x0 = (long long)x * TILE_MM, y0 = (long long)y * TILE_MM;
-    long long z = (long long)top * TILE_MM;
-    const hamlet_mark *m = kind >= 0 && kind < HAMLET_TAB_KINDS
-                               ? t->ground[kind] : NULL;
+    long long h00, h10, h01, h11;
+    const hamlet_mark *m = column_mark(t, x, y);
 
-    side(t, x, y, top, 0);
-    side(t, x, y, top, 1);
-    if (t->stock != NULL && hamlet_plate_is_stock(t->p, x, y))
-        m = t->stock;
+    if (x == g->x0)
+        skirt(t, x, y, 0);
+    if (y == g->y0)
+        skirt(t, x, y, 1);
+    h00 = hamlet_plate_corner_mm(t->p, x, y);
+    h10 = hamlet_plate_corner_mm(t->p, x + 1, y);
+    h01 = hamlet_plate_corner_mm(t->p, x, y + 1);
+    h11 = hamlet_plate_corner_mm(t->p, x + 1, y + 1);
+    if (h00 == LLONG_MIN || h10 == LLONG_MIN || h01 == LLONG_MIN ||
+        h11 == LLONG_MIN)
+        return;
     if (m != NULL)
-        face(t, at(t, x0, y0, z), at(t, x0 + TILE_MM, y0, z),
-             at(t, x0 + TILE_MM, y0 + TILE_MM, z), at(t, x0, y0 + TILE_MM, z),
+        face(t, at(t, x0, y0, h00), at(t, x0 + TILE_MM, y0, h10),
+             at(t, x0 + TILE_MM, y0 + TILE_MM, h11), at(t, x0, y0 + TILE_MM, h01),
              lit(m->fill, LIGHT_TOP));
 }
 
@@ -410,7 +489,8 @@ static void gather(items *s, const hamlet_plate *p)
                                       : HAMLET_MARK_NODE_BARE, kind);
         add(s, p, m, (long long)x * TILE_MM + TILE_MM / 2,
             (long long)y * TILE_MM + TILE_MM / 2,
-            (long long)(hamlet_ground_top(g, x, y) + 1) * TILE_MM,
+            hamlet_plate_surface_mm(p, (long long)x * TILE_MM + TILE_MM / 2,
+                                    (long long)y * TILE_MM + TILE_MM / 2),
             ml > 0 ? plate_draw_scale(m, ml, hamlet_tab_node(kind)->amount)
                    : PLATE_DRAW_FULL);
     }
@@ -437,7 +517,9 @@ static void gather(items *s, const hamlet_plate *p)
                                      HAMLET_ML_PER_TILE);
         heap[n].x = (long long)t->x * TILE_MM + TILE_MM / 2;
         heap[n].y = (long long)t->y * TILE_MM + TILE_MM / 2;
-        heap[n].z = (long long)t->z * TILE_MM;
+        heap[n].z = hamlet_plate_surface_mm(p, heap[n].x, heap[n].y);
+        if (heap[n].z == LLONG_MIN)
+            heap[n].z = (long long)t->z * TILE_MM;
         n++;
     }
     if (n > 1)
@@ -457,7 +539,10 @@ static void gather(items *s, const hamlet_plate *p)
         if (c->id == 0)
             continue;
         m = hamlet_tab_mark_of(HAMLET_MARK_CREATURE, c->kind);
-        add(s, p, m, c->mx, c->my, (long long)c->z * TILE_MM,
+        add(s, p, m, c->mx, c->my,
+            hamlet_plate_surface_mm(p, c->mx, c->my) == LLONG_MIN
+                ? (long long)c->z * TILE_MM
+                : hamlet_plate_surface_mm(p, c->mx, c->my),
             PLATE_DRAW_FULL);
         if (c->holds == 0 || m == NULL)
             continue;
@@ -469,8 +554,13 @@ static void gather(items *s, const hamlet_plate *p)
         if (j == p->nthing)
             continue;
         hm = hamlet_tab_mark_of(HAMLET_MARK_HELD, p->thing[j].form);
-        add(s, p, hm, c->mx, c->my,
-            (long long)c->z * TILE_MM + m->size[2], PLATE_DRAW_FULL);
+        {
+            long long foot = hamlet_plate_surface_mm(p, c->mx, c->my);
+
+            if (foot == LLONG_MIN)
+                foot = (long long)c->z * TILE_MM;
+            add(s, p, hm, c->mx, c->my, foot + m->size[2], PLATE_DRAW_FULL);
+        }
     }
 }
 

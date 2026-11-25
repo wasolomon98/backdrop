@@ -1020,7 +1020,7 @@ int hamlet_plate_open(hamlet_plate *p, uint32_t seed, const char *edition,
         e = hamlet_tab_edition(p->edition);
         if (hamlet_ground_open(&p->ground, seed, e->box[0], e->box[1],
                                e->box[2]) != 0 || plate_alloc(p) != 0 ||
-            sites_build(p) != 0)
+            sites_build(p) != 0 || hamlet_pl_matter_open(p) != 0)
             rc = HAMLET_PERR_MEMORY;
     }
     if (rc == 0) {
@@ -1046,6 +1046,7 @@ void hamlet_plate_close(hamlet_plate *p)
 
     for (i = 0; i < HAMLET_PLATE_CREATURES; i++)
         free(p->creature[i].route);
+    hamlet_pl_matter_close(p);
     hamlet_ground_close(&p->ground);
     free(p->site);
     free(p->site_col);
@@ -1073,7 +1074,7 @@ int hamlet_plate_board(hamlet_plate *p, uint32_t seed, const char *edition,
     int rc = plate_begin(p, seed, edition);
 
     if (rc == 0 && (hamlet_ground_flat(&p->ground, w, h) != 0 ||
-                    plate_alloc(p) != 0))
+                    plate_alloc(p) != 0 || hamlet_pl_matter_open(p) != 0))
         rc = w < 1 || h < 1 || w > 1024 || h > 1024 ? HAMLET_PERR_BOARD
                                                     : HAMLET_PERR_MEMORY;
     if (rc != 0) {

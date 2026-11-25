@@ -18,6 +18,7 @@
 
 /* Local Headers */
 #include "hamlet_ground.h"
+#include "hamlet_matter.h"
 #include "hamlet_path.h"
 
 /* Standard Headers */
@@ -272,6 +273,11 @@ typedef struct hamlet_plate {
     long long drops;                /* jobs given up */
     long long spent, sprouts;       /* nodes gone, and come up */
     long long searches;             /* route searches run */
+
+    /* Matter core (H2): per-material counts for every tile, the
+     * neighbour-update queue, and harm records. The land rule fills
+     * it at open; athanor's chunks are not written back. */
+    hamlet_mgrid matter;
 } hamlet_plate;
 
 /* What a look at a tile found (hamlet_plate_look). */
@@ -423,5 +429,33 @@ int hamlet_board_thing(hamlet_plate *p, int x, int y, const char *form,
 /* Things put straight into the hands of a creature of a board that
  * holds nothing; the thing's id, or -1. */
 int hamlet_board_give(hamlet_plate *p, int id, const char *form, long count);
+
+
+/* Matter (H2) */
+/* The fill of the tile (x, y, z), or NULL outside the box or if the
+ * matter grid was not made. */
+const hamlet_fill *hamlet_plate_fill(const hamlet_plate *p, int x, int y,
+                                     int z);
+/* Add or take n units of mat in that tile, and mark it and its
+ * neighbours for a fall. 0, or -1 if it will not fit or is outside. */
+int hamlet_plate_fill_add(hamlet_plate *p, int x, int y, int z, uint16_t mat,
+                          unsigned n);
+int hamlet_plate_fill_sub(hamlet_plate *p, int x, int y, int z, uint16_t mat,
+                          unsigned n);
+/* Pour until the dirty queue is empty, then drop lying things whose
+ * tile is now above the surface. Returns units poured. */
+unsigned hamlet_plate_settle(hamlet_plate *p);
+/* The solid surface of a column, in millimetres of z (WORLD-2).
+ * LLONG_MIN outside the plate. */
+long long hamlet_plate_column_mm(const hamlet_plate *p, int x, int y);
+/* The shared corner at integer tile coordinates (cx, cy): the
+ * south-west corner of tile (cx, cy). Land corners average the
+ * columns that meet there; a corner that touches water is at sea
+ * level. LLONG_MIN if no column of the plate meets it. */
+long long hamlet_plate_corner_mm(const hamlet_plate *p, int cx, int cy);
+/* The surface under a point, in millimetres of z: bilinear on the
+ * four corners of the tile that holds (x, y). */
+long long hamlet_plate_surface_mm(const hamlet_plate *p, long long x,
+                                  long long y);
 
 #endif

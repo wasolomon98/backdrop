@@ -913,7 +913,7 @@ dump_l=
 # harness is given the plate as well, with athanor's chunk.c built as
 # the Makefile builds it, and the plate's tables baked in.
 if [ -f hamlet_plate_cli.c ]; then
-    dump_c="$dump_c hamlet_plate_cli.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_ground.c hamlet_path.c hamlet_tables.c vendor/athanor/chunk.c"
+    dump_c="$dump_c hamlet_plate_cli.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_ground.c hamlet_path.c hamlet_tables.c vendor/athanor/chunk.c"
     dump_l="-DNDEBUG $dump_l"
     [ -f hamlet_tables_embed.h ] ||
         python3 scripts/embed_defs.py defs hamlet_defs_embed.h hamlet_tables_embed.h
@@ -3000,7 +3000,7 @@ if [ ! -f hamlet_tables_embed.h ]; then
 fi
 if $hcc -DNDEBUG -I. -Itools -o "$dir/batch_unit" test/batch_unit.c tools/batch_plate.c \
     hamlet_world.c $roll_c hamlet_view.c $defs_c hamlet_sha256.c hamlet_tables.c \
-    hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c \
+    hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate.c hamlet_plate_tick.c \
     hamlet_plate_text.c vendor/athanor/chunk.c -lm
 then
     mkdir -p "$dir/burows"
@@ -4045,7 +4045,7 @@ fi
 # several times as much: seeds 1 and 2 at every tick and 3 to 24 at
 # every 32nd; the watched run seeds 1 to 3, mapped at every 16th
 # tick; the ground's tiles for 12 seeds and founding for 150.
-plate_c="hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
+plate_c="hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
 pl_parts="1:4:1 5:36:32 37:68:32 69:100:32"
 pl_seeds=100
 pl_watch="1:2:16:1 3:10:32:16"
@@ -4428,7 +4428,7 @@ _....@T.
     [ "$(echo "$pl_names" | wc -w)" -ge 20 ] || nok=0
     for nm in $pl_names; do
         grep -n "\"$nm\"" hamlet_ground.c hamlet_ground.h hamlet_path.c hamlet_path.h \
-            hamlet_plate.c hamlet_plate.h hamlet_plate_in.h hamlet_plate_tick.c \
+            hamlet_plate.c hamlet_plate.h hamlet_plate_in.h hamlet_plate_matter.c hamlet_matter.c hamlet_matter.h hamlet_fell.c hamlet_fell.h hamlet_hinge.c hamlet_hinge.h hamlet_plate_tick.c \
             hamlet_plate_text.c hamlet_plate_cli.c hamlet_plate_cli.h hamlet_tables.c \
             hamlet_tables.h tools/batch_plate.c tools/plate_check.h >> "$dir/named.hits"
     done
@@ -4673,7 +4673,7 @@ fi
 # but the tables, which hamlet_tables.c keeps as hamlet_defs.c does;
 # none shares data under a name. None holds a fraction, and none asks
 # the machine for a clock or a draw of its own.
-pl_lib="hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_tables.c"
+pl_lib="hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_tables.c"
 stok=1
 : > "$dir/plstatic"
 for src in $pl_lib vendor/athanor/chunk.c; do
@@ -4695,7 +4695,7 @@ for src in $pl_lib vendor/athanor/chunk.c; do
         stok=0
     fi
 done
-for src in hamlet_ground.c hamlet_path.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c; do
+for src in hamlet_ground.c hamlet_path.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c; do
     [ -z "$(keeps "$src")" ] || stok=0
 done
 [ "$(keeps hamlet_tables.c)" = "g_edition[HAMLET_TAB_MAX] g_form[HAMLET_TAB_MAX] g_loaded g_mark[HAMLET_TAB_MAX] g_marks g_nedition g_nform g_nmark g_nnode g_node[HAMLET_TAB_MAX] g_time g_verb[HAMLET_NDO] g_world " ] || stok=0
@@ -4770,7 +4770,7 @@ fi
 #             colours, which is what sigl's gif target asks (mutant:
 #             an antialiased face)
 vw_sigl=${SIGL:-../sigl}
-vw_c="tools/plate_draw.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
+vw_c="tools/plate_draw.c hamlet_plate.c hamlet_plate_tick.c hamlet_plate_text.c hamlet_plate_matter.c hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_ground.c hamlet_path.c $tables_c $roll_c"
 vw_ticks=1500
 vw_pal="2880 48"
 case $BIN in
@@ -4990,6 +4990,58 @@ else
     sed -n '1,6p' "$dir/view.cc"
 fi
 
+
+# Matter core (counts, neighbour-update falls, item layer, fall heading).
+# Not linked into bin/hamlet. Integer math, C99.
+matter_src="hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_roll.c"
+if [ -f hamlet_matter.c ] && [ -f hamlet_fell.c ] && [ -f hamlet_hinge.c ] && [ -f test/matter.c ]; then
+    matter_ok=1
+    if $hcc -I. -Werror -o "$dir/matter" test/matter.c $matter_src
+    then
+        for tname in fill layout convert fall fall-det items carry fell-heading hinge; do
+            if "$dir/matter" "$tname"
+            then
+                pass "matter-$tname"
+            else
+                fail "matter-$tname" "case failed"
+                matter_ok=0
+            fi
+        done
+    else
+        for tname in fill layout convert fall fall-det items carry fell-heading hinge; do
+            fail "matter-$tname" "harness did not compile"
+        done
+        matter_ok=0
+        sed -n '1,8p' "$dir/matter.cc" 2>/dev/null
+        $hcc -I. -Werror -o "$dir/matter" test/matter.c $matter_src 2>&1 | sed -n '1,8p'
+    fi
+    msok=1
+    : > "$dir/matter.static"
+    grep -n -w -E 'float|double' hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_plate_matter.c hamlet_matter.h hamlet_fell.h hamlet_hinge.h test/matter.c \
+        >> "$dir/matter.static" && msok=0
+    if [ "$msok" -eq 1 ] && [ "$matter_ok" -eq 1 ]; then
+        pass matter-static
+    else
+        fail matter-static "the matter core holds a fraction, warns, or its tests failed to build"
+        sed -n '1,6p' "$dir/matter.static"
+    fi
+fi
+
+# H2: the plate's matter grid, surface and falls.
+if [ -f test/plate_matter.c ] && [ -f hamlet_plate_matter.c ]; then
+    if $hcc -I. -Werror -o "$dir/plate_matter" test/plate_matter.c $plate_c -lm
+    then
+        if "$dir/plate_matter"
+        then
+            pass plate-matter
+        else
+            fail plate-matter "case failed"
+        fi
+    else
+        fail plate-matter "harness did not compile"
+        $hcc -I. -Werror -o "$dir/plate_matter" test/plate_matter.c $plate_c -lm 2>&1 | sed -n "1,8p"
+    fi
+fi
 
 echo "== $p pass, $f fail"
 [ "$f" -eq 0 ]

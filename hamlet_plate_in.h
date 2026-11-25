@@ -144,4 +144,8 @@ long long hamlet_pl_isqrt(long long v);
 /* Floor division, for a place below zero. */
 int hamlet_pl_fdiv(int a, int b);
 
+/* Matter grid: fill from the land, or free it. 0, or -1 on memory. */
+int hamlet_pl_matter_open(hamlet_plate *p);
+void hamlet_pl_matter_close(hamlet_plate *p);
+
 #endif
