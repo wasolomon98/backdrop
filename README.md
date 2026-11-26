@@ -35,6 +35,7 @@ To look at the plate locally:
     make -C ../sigl libsigl.a && make view     # or: make view SIGL=DIR
     bin/hamlet-view --seed 1 --ticks 0 --tile 16 -s 640x360 -o ppm:plate.ppm
     bin/hamlet-view --seed 1 --days 3 --every 192 --delay 240 --loop --tile 8 -s 640x360 -o gif:plate.gif
+    bin/hamlet-view --seed 1 --ticks 16 --every 1 --frames-per-tick 4 --delay 240 --tile 16 -s 640x360 -o gif:glide.gif
 
 `ppm:PATH` is the last frame; `gif:PATH` is the run. A live window uses
 spellbook's `frame` and `-o shm:...` (see The plate in the round).
@@ -873,6 +874,19 @@ line is written on stderr. The tick itself is unchanged; a run
 without `--loop` stays byte-identical to one from before this flag.
 `--days` and `--ticks` still bound the whole run, including after a
 reset.
+
+`--frames-per-tick N` draws N poses through each stretch of `--every`
+ticks (1 to 32; the default is 1). Bodies are already drawn at their
+millimetre points (`mx`, `my`, `mz`), not snapped to a tile centre.
+N > 1 interpolates from the last frame's point to the current one,
+in integers only, and does not change the tick or the sim rules. The
+glide rate is 1400 mm a second for folk: the kind's `speed`, equal to
+the edition's `mm_per_tick * 1000 / tick_ms` (350 mm a tick at a 250
+ms tick). Walk and default movement animations will sync to this rate
+(`hamlet_tab_glide_mm_s`, `hamlet_plate_glide_mm_s`) once we move past
+pawn marks. A smooth watch of a walk is `--every 1 --frames-per-tick 4
+--delay 240`. Omitting the flag, or passing `--frames-per-tick 1`,
+keeps existing view golds byte-identical.
 
 `-s WxH` is the picture where the surface has no size of its own
 (1280x720). The flags are refused by name; the form reads no stdin.

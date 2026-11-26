@@ -201,6 +201,11 @@ const char *hamlet_tab_verb_name(int verb);
 int hamlet_tab_edition_count(void);
 const hamlet_edition *hamlet_tab_edition(int id);
 int hamlet_tab_edition_id(const char *name);
+/* Millimetres a second a body of this kind walks (TIME-9): the kind's
+ * speed, and equal to the edition's mm_per_tick * 1000 / tick_ms.
+ * Walk and default movement animations sync to this rate once we
+ * move past pawn marks. 0 if the kind is not loaded. */
+int hamlet_tab_glide_mm_s(int kind);
 
 /* The marks */
 /* Reads marks from where the six were read, loading those first if

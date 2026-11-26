@@ -8,7 +8,10 @@
  * or a GIF. The drawing is tools/plate_draw.c's. This file is flags,
  * the loop and the pace; with the shared canvas it reads the wall
  * clock to keep the pace, and the plate does not. --delay sets a
- * frame's time in milliseconds; --loop restarts the seed when the
+ * frame's time in milliseconds; --frames-per-tick draws that many
+ * poses through each stretch of --every ticks, interpolating the
+ * millimetre points in integers, and does not change the tick;
+ * --loop restarts the seed when the
  * plate is halted, after a short settle, and says so on stderr.
  *
  * The shared canvas is written as backdrop writes it, which is the
@@ -54,6 +57,7 @@ typedef struct {
     long speed;                 /* times the pace of bodies */
     long delay;                 /* ms a frame is shown; -1: from every/speed */
     int loop;                   /* 1: restart the seed when the plate halts */
+    long frames_per_tick;       /* poses through each --every stretch */
     int tile;
     int have_at, at_x, at_y;
     int w, h;
@@ -93,9 +97,9 @@ static void usage(FILE *out)
 {
     fputs("usage: hamlet-view [--seed N] (--ticks N | --days N) [--every N]"
           " [--speed N]\n"
-          "                   [--delay N] [--loop] [--tile N] [--at X,Y]"
-          " [-s WxH] [-o HINT]\n"
-          "                   [--edition NAME]\n"
+          "                   [--delay N] [--loop] [--frames-per-tick N]"
+          " [--tile N]\n"
+          "                   [--at X,Y] [-s WxH] [-o HINT] [--edition NAME]\n"
           "       hamlet-view -h | --help\n", out);
 }
 
@@ -121,6 +125,13 @@ static void help(void)
           "  --loop      when the stockpile is full and every creature\n"
           "              has halted, restart from the seed after a\n"
           "              short settle, and say so on stderr\n"
+          "  --frames-per-tick N\n"
+          "              poses drawn through each stretch of --every\n"
+          "              ticks (1 to 32; 1). Bodies are drawn at their\n"
+          "              millimetre points; N > 1 interpolates from the\n"
+          "              last frame's point to the current one, in\n"
+          "              integers, and does not change the tick. 4 at\n"
+          "              --delay 240 is a smooth watch of a walk.\n"
           "  -s WxH      the picture, in pixels (1280x720), where the\n"
           "              surface has no size of its own\n"
           "  --tile N    pixels across a tile: 8 to 128, a multiple of 8\n"
@@ -172,7 +183,8 @@ static int pair(const char *s, char mark, long long lo, long long hi,
 
 enum {
     DELAY_MIN_MS = 20,
-    DELAY_MAX_MS = 60000
+    DELAY_MAX_MS = 60000,
+    FRAMES_PER_TICK_MAX = 32
 };
 
 /* A frame lasts as long as its ticks do, at the pace asked for, or
@@ -241,6 +253,40 @@ static int demo_reset(const options *o, hamlet_plate *p, plate_view *v,
     *settled = 0;
     (*loops)++;
     return 1;
+}
+
+static void pose_hold(int *id, int *mx, int *my, int *mz, int *n,
+                      const hamlet_plate *p)
+{
+    int i, cap = HAMLET_PLATE_CREATURES;
+
+    *n = p->ncreature < cap ? p->ncreature : cap;
+    for (i = 0; i < *n; i++) {
+        id[i] = p->creature[i].id;
+        mx[i] = p->creature[i].mx;
+        my[i] = p->creature[i].my;
+        mz[i] = p->creature[i].mz;
+    }
+}
+
+static void pose_bind(plate_view *v, const int *id, const int *mx,
+                      const int *my, const int *mz, int n, int phase,
+                      int phases)
+{
+    v->prev_id = id;
+    v->prev_mx = mx;
+    v->prev_my = my;
+    v->prev_mz = mz;
+    v->nprev = n;
+    v->phase = phase;
+    v->phases = phases;
+}
+
+static void pose_clear(plate_view *v)
+{
+    v->prev_id = v->prev_mx = v->prev_my = v->prev_mz = NULL;
+    v->nprev = 0;
+    v->phase = v->phases = 0;
 }
 
 static int out_kind(const char *hint)
@@ -490,6 +536,62 @@ static int png_frame_path(char *dst, size_t cap, const char *hint, int frame)
     return 0;
 }
 
+#ifdef HAMLET_TRI_GRAD
+static int gif_push(sigl_canvas *own, const hamlet_plate *p, plate_view *v,
+                    sigl_canvas ***frame, int *nframe, int *cap,
+                    sigl_palette *pal, int *overflow)
+{
+    sigl_canvas *snap;
+    int y;
+
+    if (plate_draw(p, v, own) != 0)
+        return refuse("cannot draw", strerror(errno));
+    if (!*overflow && pal_add_canvas(pal, own) != 0)
+        *overflow = 1;
+    if (*nframe == *cap) {
+        int ncap = *cap ? *cap * 2 : 16;
+        sigl_canvas **list = realloc(*frame, (size_t)ncap * sizeof *list);
+
+        if (list == NULL)
+            return refuse("cannot draw", "out of memory");
+        *frame = list;
+        *cap = ncap;
+    }
+    snap = sigl_canvas_alloc(own->w, own->h);
+    if (snap == NULL)
+        return refuse("cannot draw", "out of memory");
+    for (y = 0; y < own->h; y++)
+        memcpy(sigl_px(snap, 0, y), sigl_px(own, 0, y),
+               (size_t)own->w * 4);
+    (*frame)[(*nframe)++] = snap;
+    return 0;
+}
+
+static int gif_push_glide(const options *o, sigl_canvas *own, hamlet_plate *p,
+                          plate_view *v, sigl_canvas ***frame, int *nframe,
+                          int *cap, sigl_palette *pal, int *overflow,
+                          int have_prev, const int *prev_id, const int *prev_mx,
+                          const int *prev_my, const int *prev_mz, int nprev)
+{
+    int k, phases = (int)o->frames_per_tick, rc;
+
+    if (!have_prev || phases < 2) {
+        pose_clear(v);
+        return gif_push(own, p, v, frame, nframe, cap, pal, overflow);
+    }
+    for (k = 1; k <= phases; k++) {
+        pose_bind(v, prev_id, prev_mx, prev_my, prev_mz, nprev, k, phases);
+        rc = gif_push(own, p, v, frame, nframe, cap, pal, overflow);
+        if (rc != 0) {
+            pose_clear(v);
+            return rc;
+        }
+    }
+    pose_clear(v);
+    return 0;
+}
+#endif
+
 static int run_gif_grad(const options *o)
 {
     const hamlet_tab_time *tm;
@@ -502,6 +604,9 @@ static int run_gif_grad(const options *o)
     long frame_ms, settled = 0;
     unsigned cs;
     int why, rc = 0, overflow = 0, nframe = 0, cap = 0, k, loops = 0;
+    int prev_id[HAMLET_PLATE_CREATURES], prev_mx[HAMLET_PLATE_CREATURES];
+    int prev_my[HAMLET_PLATE_CREATURES], prev_mz[HAMLET_PLATE_CREATURES];
+    int nprev = 0, have_prev = 0;
     char pngpath[4096];
 
     if (plate_draw_load() != 0)
@@ -525,9 +630,6 @@ static int run_gif_grad(const options *o)
     v.dither_bits = 4;
     sigl_palette_init(&pal);
     for (i = 0; rc == 0 && i <= ticks; i++) {
-        sigl_canvas *snap;
-        int y;
-
         if (i > 0 && hamlet_plate_tick(&p) != 0) {
             fprintf(stderr, PROG ": the plate stopped at tick %lld: %s\n",
                     p.tick,
@@ -536,32 +638,13 @@ static int run_gif_grad(const options *o)
             break;
         }
         if (i % o->every == 0) {
-        if (plate_draw(&p, &v, own) != 0) {
-            rc = refuse("cannot draw", strerror(errno));
-            break;
-        }
-        if (!overflow && pal_add_canvas(&pal, own) != 0)
-            overflow = 1;
-        if (nframe == cap) {
-            int ncap = cap ? cap * 2 : 16;
-            sigl_canvas **list = realloc(frame, (size_t)ncap * sizeof *list);
-
-            if (list == NULL) {
-                rc = refuse("cannot draw", "out of memory");
+            rc = gif_push_glide(o, own, &p, &v, &frame, &nframe, &cap, &pal,
+                                &overflow, have_prev, prev_id, prev_mx,
+                                prev_my, prev_mz, nprev);
+            if (rc != 0)
                 break;
-            }
-            frame = list;
-            cap = ncap;
-        }
-        snap = sigl_canvas_alloc(own->w, own->h);
-        if (snap == NULL) {
-            rc = refuse("cannot draw", "out of memory");
-            break;
-        }
-        for (y = 0; y < own->h; y++)
-            memcpy(sigl_px(snap, 0, y), sigl_px(own, 0, y),
-                   (size_t)own->w * 4);
-        frame[nframe++] = snap;
+            pose_hold(prev_id, prev_mx, prev_my, prev_mz, &nprev, &p);
+            have_prev = 1;
         }
         k = demo_reset(o, &p, &v, &settled, &loops);
         if (k < 0) {
@@ -573,35 +656,13 @@ static int run_gif_grad(const options *o)
         /* A reset mid-stride still writes the fresh plate, so the
          * GIF shows the restart. */
         if (k == 1) {
-            sigl_canvas *snap;
-            int y;
-
-            if (plate_draw(&p, &v, own) != 0) {
-                rc = refuse("cannot draw", strerror(errno));
+            pose_clear(&v);
+            rc = gif_push(own, &p, &v, &frame, &nframe, &cap, &pal,
+                          &overflow);
+            if (rc != 0)
                 break;
-            }
-            if (!overflow && pal_add_canvas(&pal, own) != 0)
-                overflow = 1;
-            if (nframe == cap) {
-                int ncap = cap ? cap * 2 : 16;
-                sigl_canvas **list = realloc(frame, (size_t)ncap * sizeof *list);
-
-                if (list == NULL) {
-                    rc = refuse("cannot draw", "out of memory");
-                    break;
-                }
-                frame = list;
-                cap = ncap;
-            }
-            snap = sigl_canvas_alloc(own->w, own->h);
-            if (snap == NULL) {
-                rc = refuse("cannot draw", "out of memory");
-                break;
-            }
-            for (y = 0; y < own->h; y++)
-                memcpy(sigl_px(snap, 0, y), sigl_px(own, 0, y),
-                       (size_t)own->w * 4);
-            frame[nframe++] = snap;
+            pose_hold(prev_id, prev_mx, prev_my, prev_mz, &nprev, &p);
+            have_prev = 1;
         }
     }
     hamlet_plate_close(&p);
@@ -678,6 +739,33 @@ static int run_emit(const options *o, int kind, hamlet_plate *p, plate_view *v,
     return 0;
 }
 
+static int run_emit_glide(const options *o, int kind, hamlet_plate *p,
+                          plate_view *v, sigl_surface **surface,
+                          sigl_target *target, sigl_canvas **own, char *path,
+                          ino_t *ino, long frame_ms, struct timespec *next,
+                          int have_prev, const int *prev_id, const int *prev_mx,
+                          const int *prev_my, const int *prev_mz, int nprev)
+{
+    int k, phases = (int)o->frames_per_tick, rc;
+
+    if (!have_prev || phases < 2) {
+        pose_clear(v);
+        return run_emit(o, kind, p, v, surface, target, own, path, ino,
+                        frame_ms, next);
+    }
+    for (k = 1; k <= phases; k++) {
+        pose_bind(v, prev_id, prev_mx, prev_my, prev_mz, nprev, k, phases);
+        rc = run_emit(o, kind, p, v, surface, target, own, path, ino,
+                      frame_ms, next);
+        if (rc != 0) {
+            pose_clear(v);
+            return rc;
+        }
+    }
+    pose_clear(v);
+    return 0;
+}
+
 static int run(const options *o)
 {
     const hamlet_tab_time *tm;
@@ -693,6 +781,9 @@ static int run(const options *o)
     long long ticks, i;
     long frame_ms, settled = 0;
     int kind = out_kind(o->out), why, rc = 0, loops = 0;
+    int prev_id[HAMLET_PLATE_CREATURES], prev_mx[HAMLET_PLATE_CREATURES];
+    int prev_my[HAMLET_PLATE_CREATURES], prev_mz[HAMLET_PLATE_CREATURES];
+    int nprev = 0, have_prev = 0;
 
     if (plate_draw_load() != 0)
         return refuse("failed to load defs", NULL);
@@ -738,10 +829,13 @@ static int run(const options *o)
         }
         /* A file holds its latest frame: the last is the one drawn. */
         if (kind == OUT_PPM_FILE ? i == ticks : i % o->every == 0) {
-            rc = run_emit(o, kind, &p, &v, &surface, target, &own, path,
-                          &ino, frame_ms, &next);
+            rc = run_emit_glide(o, kind, &p, &v, &surface, target, &own,
+                                path, &ino, frame_ms, &next, have_prev,
+                                prev_id, prev_mx, prev_my, prev_mz, nprev);
             if (rc != 0)
                 break;
+            pose_hold(prev_id, prev_mx, prev_my, prev_mz, &nprev, &p);
+            have_prev = 1;
         }
         {
             int r = demo_reset(o, &p, &v, &settled, &loops);
@@ -753,10 +847,13 @@ static int run(const options *o)
             /* A reset mid-stride still writes the fresh plate, so a
              * watch or a GIF shows the restart. */
             if (r == 1) {
+                pose_clear(&v);
                 rc = run_emit(o, kind, &p, &v, &surface, target, &own,
                               path, &ino, frame_ms, &next);
                 if (rc != 0)
                     break;
+                pose_hold(prev_id, prev_mx, prev_my, prev_mz, &nprev, &p);
+                have_prev = 1;
             }
         }
     }
@@ -781,6 +878,7 @@ int main(int argc, char **argv)
     o.every = 4;
     o.speed = 40;
     o.delay = -1;
+    o.frames_per_tick = 1;
     o.tile = 16;
     o.w = 1280;
     o.h = 720;
@@ -799,7 +897,7 @@ int main(int argc, char **argv)
         if (strcmp(f, "--seed") != 0 && strcmp(f, "--ticks") != 0 &&
             strcmp(f, "--days") != 0 && strcmp(f, "--every") != 0 &&
             strcmp(f, "--speed") != 0 && strcmp(f, "--delay") != 0 &&
-            strcmp(f, "--tile") != 0 &&
+            strcmp(f, "--frames-per-tick") != 0 && strcmp(f, "--tile") != 0 &&
             strcmp(f, "--at") != 0 && strcmp(f, "-s") != 0 &&
             strcmp(f, "-o") != 0 && strcmp(f, "--edition") != 0) {
             refuse(f[0] == '-' ? "unknown flag" : "unexpected operand", f);
@@ -831,6 +929,10 @@ int main(int argc, char **argv)
             if (number(val, DELAY_MIN_MS, DELAY_MAX_MS, &a) != 0)
                 return refuse("bad delay, want 20 to 60000 ms", val);
             o.delay = (long)a;
+        } else if (strcmp(f, "--frames-per-tick") == 0) {
+            if (number(val, 1, FRAMES_PER_TICK_MAX, &a) != 0)
+                return refuse("bad frames-per-tick, want 1 to 32", val);
+            o.frames_per_tick = (long)a;
         } else if (strcmp(f, "--tile") == 0) {
             if (number(val, PLATE_DRAW_TILE_MIN, PLATE_DRAW_TILE_MAX, &a) != 0 ||
                 a % 8 != 0)

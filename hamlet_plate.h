@@ -393,6 +393,21 @@ long long hamlet_plate_idle_ticks(const hamlet_plate *p);
  * said it has nothing to do: the stockpile is full and cannot grow,
  * and each body is idle with no job. A read; it changes nothing. */
 int hamlet_plate_halted(const hamlet_plate *p);
+/* Millimetres a second bodies walk on this plate: the edition's
+ * mm_per_tick * 1000 / tick_ms, the same rate hamlet_tab_glide_mm_s
+ * names for the founding kind. Walk and default movement animations
+ * sync to this rate once we move past pawn marks. 0 if the plate or
+ * the time table is not ready. A read; it changes nothing. */
+int hamlet_plate_glide_mm_s(const hamlet_plate *p);
+/* The millimetre point at which to draw this body, phase/phases of
+ * the way from a previous point to the current one. A read; it
+ * changes nothing. phases < 2, phase out of 1..phases, or a previous
+ * id that is not this body's, yields the current point. phase ==
+ * phases is the current point exactly. Integer only. */
+void hamlet_plate_glide_point(const hamlet_creature *c,
+                              int prev_id, int prev_mx, int prev_my,
+                              int prev_mz, int phase, int phases,
+                              int *mx, int *my, int *mz);
 /* Looks at one tile: reads it out of athanor's box, which makes its
  * chunk if nobody has looked there yet, and counts what is in it. A
  * chunk made by looking is not state (GAME-50i). 0, or -1 outside the

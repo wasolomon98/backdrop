@@ -893,6 +893,46 @@ int hamlet_plate_halted(const hamlet_plate *p)
     return bodies > 0;
 }
 
+int hamlet_plate_glide_mm_s(const hamlet_plate *p)
+{
+    const hamlet_tab_time *tm = hamlet_tab_time_get();
+
+    if (p == NULL || tm == NULL || tm->tick_ms <= 0)
+        return 0;
+    return (int)((long)p->speed * 1000 / tm->tick_ms);
+}
+
+void hamlet_plate_glide_point(const hamlet_creature *c,
+                              int prev_id, int prev_mx, int prev_my,
+                              int prev_mz, int phase, int phases,
+                              int *mx, int *my, int *mz)
+{
+    int x, y, z;
+
+    if (c == NULL || c->id == 0) {
+        x = y = z = 0;
+    } else if (phases < 2 || phase < 1 || phase > phases ||
+               prev_id != c->id) {
+        x = c->mx;
+        y = c->my;
+        z = c->mz;
+    } else if (phase == phases) {
+        x = c->mx;
+        y = c->my;
+        z = c->mz;
+    } else {
+        x = prev_mx + (int)(((long long)c->mx - prev_mx) * phase / phases);
+        y = prev_my + (int)(((long long)c->my - prev_my) * phase / phases);
+        z = prev_mz + (int)(((long long)c->mz - prev_mz) * phase / phases);
+    }
+    if (mx != NULL)
+        *mx = x;
+    if (my != NULL)
+        *my = y;
+    if (mz != NULL)
+        *mz = z;
+}
+
 int hamlet_plate_look(hamlet_plate *p, int x, int y, int z, hamlet_look *out)
 {
     int count[HAMLET_TAB_KINDS], col = pl_col(p, x, y), k, i;

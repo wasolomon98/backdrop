@@ -4881,6 +4881,9 @@ then
     if grep -q reset "$dir/view.loop.err"; then
         vcok=0
     fi
+    # --frames-per-tick 1 is the default: the same bytes as omitting it.
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --frames-per-tick 1 --tile 8         -s 320x200 -o "gif:$dir/view-f1.gif" > /dev/null 2> /dev/null || vcok=0
+    cmp -s "$dir/view.gif" "$dir/view-f1.gif" || vcok=0
     "$dir/hamlet-view" --help > "$dir/view.help" 2> /dev/null || vcok=0
     [ "$(sed -n '1p' "$dir/view.help")" = "usage: hamlet-view [--seed N] (--ticks N | --days N) [--every N] [--speed N]" ] || vcok=0
     if [ "$vcok" -eq 1 ]; then
@@ -4940,6 +4943,8 @@ then
     vw_refused "hamlet-view: bad speed, want 1 to 1000: 1001" --ticks 1 --speed 1001 || vrok=0
     vw_refused "hamlet-view: bad delay, want 20 to 60000 ms: 19" --ticks 1 --delay 19 || vrok=0
     vw_refused "hamlet-view: bad delay, want 20 to 60000 ms: 60001" --ticks 1 --delay 60001 || vrok=0
+    vw_refused "hamlet-view: bad frames-per-tick, want 1 to 32: 0" --ticks 1 --frames-per-tick 0 || vrok=0
+    vw_refused "hamlet-view: bad frames-per-tick, want 1 to 32: 33" --ticks 1 --frames-per-tick 33 || vrok=0
     vw_refused "hamlet-view: bad size, want WxH: 640" --ticks 1 -s 640 || vrok=0
     vw_refused "hamlet-view: bad place, want X,Y: 3" --ticks 1 --at 3 || vrok=0
     vw_refused "hamlet-view: bad hint, want ppm:-, ppm:PATH, shm:, shm:PATH or gif:PATH: window:" --ticks 1 -o window: || vrok=0
@@ -5115,6 +5120,23 @@ if [ -f test/plate_features.c ] && [ -f hamlet_plate_work.c ]; then
     else
         fail plate-features "harness did not compile"
         $hcc -I. -Werror -o "$dir/plate_features" test/plate_features.c $plate_c -lm 2>&1 | sed -n "1,8p"
+    fi
+fi
+
+# The walk rate future movement animations sync to, and the integer
+# pose between two ticks. The tick itself is unchanged.
+if [ -f test/plate_glide.c ]; then
+    if $hcc -I. -Werror -o "$dir/plate_glide" test/plate_glide.c $plate_c -lm
+    then
+        if "$dir/plate_glide"
+        then
+            pass plate-glide
+        else
+            fail plate-glide "case failed"
+        fi
+    else
+        fail plate-glide "harness did not compile"
+        $hcc -I. -Werror -o "$dir/plate_glide" test/plate_glide.c $plate_c -lm 2>&1 | sed -n "1,8p"
     fi
 fi
 

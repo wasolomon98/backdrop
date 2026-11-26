@@ -396,6 +396,9 @@ void plate_view_at(const hamlet_plate *p, int tile, int x, int y,
 #ifdef HAMLET_TRI_GRAD
     v->dither_bits = 0;
 #endif
+    v->prev_id = v->prev_mx = v->prev_my = v->prev_mz = NULL;
+    v->nprev = 0;
+    v->phase = v->phases = 0;
 }
 
 void plate_view_home(const hamlet_plate *p, int tile, plate_view *v)
@@ -1641,7 +1644,7 @@ static int by_heap(const void *a, const void *b)
 }
 
 /* Everything that stands or lies on the plate, as items. */
-static void gather(items *s, const hamlet_plate *p)
+static void gather(items *s, const hamlet_plate *p, const plate_view *v)
 {
     const hamlet_ground *g = &p->ground;
     lying *heap;
@@ -1710,27 +1713,30 @@ static void gather(items *s, const hamlet_plate *p)
         if (c->id == 0)
             continue;
         m = hamlet_tab_mark_of(HAMLET_MARK_CREATURE, c->kind);
-        add(s, p, m, c->mx, c->my,
-            hamlet_plate_surface_mm(p, c->mx, c->my) == LLONG_MIN
-                ? (long long)c->z * TILE_MM
-                : hamlet_plate_surface_mm(p, c->mx, c->my),
-            PLATE_DRAW_FULL);
-        if (c->holds == 0 || m == NULL)
-            continue;
-        /* What it holds, over its head. */
-        for (j = 0; j < p->nthing; j++) {
-            if (p->thing[j].id == c->holds)
-                break;
-        }
-        if (j == p->nthing)
-            continue;
-        hm = hamlet_tab_mark_of(HAMLET_MARK_HELD, p->thing[j].form);
         {
-            long long foot = hamlet_plate_surface_mm(p, c->mx, c->my);
+            int gx = c->mx, gy = c->my, gz = c->mz;
+            long long foot;
 
+            if (v != NULL && v->phases >= 2 && v->prev_id != NULL &&
+                i < v->nprev)
+                hamlet_plate_glide_point(c, v->prev_id[i], v->prev_mx[i],
+                                         v->prev_my[i], v->prev_mz[i],
+                                         v->phase, v->phases, &gx, &gy, &gz);
+            foot = hamlet_plate_surface_mm(p, gx, gy);
             if (foot == LLONG_MIN)
-                foot = (long long)c->z * TILE_MM;
-            add(s, p, hm, c->mx, c->my, foot + m->size[2], PLATE_DRAW_FULL);
+                foot = gz;
+            add(s, p, m, gx, gy, foot, PLATE_DRAW_FULL);
+            if (c->holds == 0 || m == NULL)
+                continue;
+            /* What it holds, over its head. */
+            for (j = 0; j < p->nthing; j++) {
+                if (p->thing[j].id == c->holds)
+                    break;
+            }
+            if (j == p->nthing)
+                continue;
+            hm = hamlet_tab_mark_of(HAMLET_MARK_HELD, p->thing[j].form);
+            add(s, p, hm, gx, gy, foot + m->size[2], PLATE_DRAW_FULL);
         }
     }
 }
@@ -2504,7 +2510,7 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
         ss.head[k] = -1;
     t.sh = &ss;
     t.dim = &dim;
-    gather(&s, p);
+    gather(&s, p, v);
     if (!s.failed)
         spawn_decals(&s, &t);
     if (!s.failed)

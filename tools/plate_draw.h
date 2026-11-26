@@ -66,6 +66,15 @@ typedef struct {
 #ifdef HAMLET_TRI_GRAD
     int dither_bits;                /* 0: sigl_tri_grad_fx; 1-8: dither */
 #endif
+    /* Sub-tick (or last-emitted to now) pose, drawing only. Each body
+     * is already drawn at its millimetre point, not the tile centre.
+     * With phases >= 2 these fields interpolate from a previous point
+     * to the current one (hamlet_plate_glide_point). phases < 2, or
+     * prev_id == NULL, draws the plate as ticked. phase is 1..phases;
+     * phase == phases is the current point exactly. */
+    const int *prev_id, *prev_mx, *prev_my, *prev_mz;
+    int nprev;
+    int phase, phases;
 } plate_view;
 
 /* Loads the marks (and the tables under them). 0, or -1 with the

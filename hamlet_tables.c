@@ -1496,6 +1496,13 @@ int hamlet_tab_edition_id(const char *name)
     return -1;
 }
 
+int hamlet_tab_glide_mm_s(int kind)
+{
+    const hamlet_kind *k = hamlet_defs_kind(kind);
+
+    return k != NULL && k->speed > 0 ? k->speed : 0;
+}
+
 /* ---------------------------------------------------------------- */
 /* The tables as text                                                */
 
