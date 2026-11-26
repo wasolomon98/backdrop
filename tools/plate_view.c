@@ -54,6 +54,7 @@ typedef struct {
     uint32_t seed;
     long long ticks, days;      /* -1: not given */
     long every;                 /* ticks between two frames */
+    long long from;             /* the first tick drawn (0) */
     long speed;                 /* times the pace of bodies */
     long delay;                 /* ms a frame is shown; -1: from every/speed */
     int loop;                   /* 1: restart the seed when the plate halts */
@@ -100,6 +101,7 @@ static void usage(FILE *out)
           "                   [--delay N] [--loop] [--frames-per-tick N]"
           " [--tile N]\n"
           "                   [--at X,Y] [-s WxH] [-o HINT] [--edition NAME]\n"
+          "                   [--from N]\n"
           "       hamlet-view -h | --help\n", out);
 }
 
@@ -122,6 +124,10 @@ static void help(void)
           "  --delay N   milliseconds a frame is held (20 to 60000).\n"
           "              The default is --every times a tick, over\n"
           "              --speed. 240 is a calm watch of the demo.\n"
+          "  --from N    the plate runs from the seed, but frames are\n"
+          "              drawn only from tick N on (0), then every\n"
+          "              --every ticks after it: to watch one thing\n"
+          "              without the long wait before it\n"
           "  --loop      when the stockpile is full and every creature\n"
           "              has halted, restart from the seed after a\n"
           "              short settle, and say so on stderr\n"
@@ -271,7 +277,7 @@ static void pose_hold(int *id, int *mx, int *my, int *mz, int *n,
 
 static void pose_bind(plate_view *v, const int *id, const int *mx,
                       const int *my, const int *mz, int n, int phase,
-                      int phases)
+                      int phases, long every)
 {
     v->prev_id = id;
     v->prev_mx = mx;
@@ -280,6 +286,7 @@ static void pose_bind(plate_view *v, const int *id, const int *mx,
     v->nprev = n;
     v->phase = phase;
     v->phases = phases;
+    v->every = (int)every;
 }
 
 static void pose_clear(plate_view *v)
@@ -287,6 +294,7 @@ static void pose_clear(plate_view *v)
     v->prev_id = v->prev_mx = v->prev_my = v->prev_mz = NULL;
     v->nprev = 0;
     v->phase = v->phases = 0;
+    v->every = 0;
 }
 
 static int out_kind(const char *hint)
@@ -580,7 +588,8 @@ static int gif_push_glide(const options *o, sigl_canvas *own, hamlet_plate *p,
         return gif_push(own, p, v, frame, nframe, cap, pal, overflow);
     }
     for (k = 1; k <= phases; k++) {
-        pose_bind(v, prev_id, prev_mx, prev_my, prev_mz, nprev, k, phases);
+        pose_bind(v, prev_id, prev_mx, prev_my, prev_mz, nprev, k, phases,
+                  o->every);
         rc = gif_push(own, p, v, frame, nframe, cap, pal, overflow);
         if (rc != 0) {
             pose_clear(v);
@@ -617,6 +626,8 @@ static int run_gif_grad(const options *o)
     if (o->days >= 0 && o->days > HAMLET_PLATE_TICKS_MAX / tm->ticks_per_day)
         return refuse("bad days", "too many");
     ticks = o->days >= 0 ? o->days * tm->ticks_per_day : o->ticks;
+    if (o->from > ticks)
+        return refuse("bad from", "past the last tick");
     frame_ms = view_frame_ms(o, tm);
     cs = gif_cs(frame_ms);
     own = sigl_canvas_alloc(o->w, o->h);
@@ -637,7 +648,7 @@ static int run_gif_grad(const options *o)
             rc = 1;
             break;
         }
-        if (i % o->every == 0) {
+        if (i >= o->from && (i - o->from) % o->every == 0) {
             rc = gif_push_glide(o, own, &p, &v, &frame, &nframe, &cap, &pal,
                                 &overflow, have_prev, prev_id, prev_mx,
                                 prev_my, prev_mz, nprev);
@@ -754,7 +765,8 @@ static int run_emit_glide(const options *o, int kind, hamlet_plate *p,
                         frame_ms, next);
     }
     for (k = 1; k <= phases; k++) {
-        pose_bind(v, prev_id, prev_mx, prev_my, prev_mz, nprev, k, phases);
+        pose_bind(v, prev_id, prev_mx, prev_my, prev_mz, nprev, k, phases,
+                  o->every);
         rc = run_emit(o, kind, p, v, surface, target, own, path, ino,
                       frame_ms, next);
         if (rc != 0) {
@@ -793,6 +805,8 @@ static int run(const options *o)
     if (o->days >= 0 && o->days > HAMLET_PLATE_TICKS_MAX / tm->ticks_per_day)
         return refuse("bad days", "too many");
     ticks = o->days >= 0 ? o->days * tm->ticks_per_day : o->ticks;
+    if (o->from > ticks)
+        return refuse("bad from", "past the last tick");
     if (hamlet_plate_open(&p, o->seed, o->edition, &why) != 0)
         return refuse("no plate for that seed", hamlet_plate_error_text(why));
     aim_view(o, &p, &v);
@@ -828,7 +842,8 @@ static int run(const options *o)
             break;
         }
         /* A file holds its latest frame: the last is the one drawn. */
-        if (kind == OUT_PPM_FILE ? i == ticks : i % o->every == 0) {
+        if (kind == OUT_PPM_FILE ? i == ticks
+                                 : i >= o->from && (i - o->from) % o->every == 0) {
             rc = run_emit_glide(o, kind, &p, &v, &surface, target, &own,
                                 path, &ino, frame_ms, &next, have_prev,
                                 prev_id, prev_mx, prev_my, prev_mz, nprev);
@@ -896,6 +911,7 @@ int main(int argc, char **argv)
         }
         if (strcmp(f, "--seed") != 0 && strcmp(f, "--ticks") != 0 &&
             strcmp(f, "--days") != 0 && strcmp(f, "--every") != 0 &&
+            strcmp(f, "--from") != 0 &&
             strcmp(f, "--speed") != 0 && strcmp(f, "--delay") != 0 &&
             strcmp(f, "--frames-per-tick") != 0 && strcmp(f, "--tile") != 0 &&
             strcmp(f, "--at") != 0 && strcmp(f, "-s") != 0 &&
@@ -917,6 +933,9 @@ int main(int argc, char **argv)
         } else if (strcmp(f, "--days") == 0) {
             if (number(val, 0, INT_MAX, &o.days) != 0)
                 return refuse("bad days", val);
+        } else if (strcmp(f, "--from") == 0) {
+            if (number(val, 0, HAMLET_PLATE_TICKS_MAX, &o.from) != 0)
+                return refuse("bad from", val);
         } else if (strcmp(f, "--every") == 0) {
             if (number(val, 1, 1000000, &a) != 0)
                 return refuse("bad every, want 1 to 1000000 ticks", val);

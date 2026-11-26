@@ -75,6 +75,11 @@ typedef struct {
     const int *prev_id, *prev_mx, *prev_my, *prev_mz;
     int nprev;
     int phase, phases;
+    /* With phases >= 2: the ticks between the frame before and this
+     * one (--every), so that a frame k of phases is the moment
+     * (phases - k) / phases of that stretch before the plate's tick.
+     * A tree going over reads it. 0 is 1. */
+    int every;
 } plate_view;
 
 /* Loads the marks (and the tables under them). 0, or -1 with the

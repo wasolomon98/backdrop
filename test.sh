@@ -4789,7 +4789,7 @@ elif $pcc -I. -Itools -I"$vw_sigl/include" -o "$dir/view" test/view.c $vw_c \
     $pcc -I. -Itools -I"$vw_sigl/include" -o "$dir/hamlet-view" tools/plate_view.c \
         $vw_c "$vw_sigl/libsigl.a" -lm 2>> "$dir/view.cc"
 then
-    for m in geometry scale board texture; do
+    for m in geometry scale board texture fall; do
         if [ "$("$dir/view" "$m" 2> "$dir/view.err" | sed -n '1p')" = "$m 0" ]; then
             pass "view-$m"
         else
@@ -4845,6 +4845,23 @@ then
         fail view-gold "a frame is not the one pinned"
     fi
 
+    # Three golds of a tree going over (seed 1's first fell, tick 1757,
+    # tree (-5, 2)): four ticks after the cut, and frame 3 of an
+    # 8-frame glide two ticks after it; and tick 1942, where three
+    # trees are going over among standing ones and the bar must be
+    # painted with the nearer of its two ends' columns. They move with
+    # the fall, the look or the plate. Every other frame of view-gold
+    # is a tick at which no tree is going over, and does not move with
+    # the fall.
+    if [ "$("$dir/view" frame-at 1 1762 48 720 480 -5 2 0 0 1 2> /dev/null)" = "$(cat test/gold/plate-seed1-fall.view.sha256 2> /dev/null)" ] &&
+        [ "$("$dir/view" frame-at 1 1760 48 720 480 -5 2 3 8 1 2> /dev/null)" = "$(cat test/gold/plate-seed1-fall-glide.view.sha256 2> /dev/null)" ] &&
+        [ "$("$dir/view" frame-at 1 1942 32 960 540 0 -10 0 0 1 2> /dev/null)" = "$(cat test/gold/plate-seed1-fall-order.view.sha256 2> /dev/null)" ]
+    then
+        pass view-fall-gold
+    else
+        fail view-fall-gold "a frame of a tree going over is not the one pinned"
+    fi
+
     # The command. A stream of frames is P6 pictures back to back, one
     # as the plate is made and one after every --every ticks, the same
     # bytes on a second run; a file holds the last of them; the shared
@@ -4884,6 +4901,17 @@ then
     # --frames-per-tick 1 is the default: the same bytes as omitting it.
     "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --frames-per-tick 1 --tile 8         -s 320x200 -o "gif:$dir/view-f1.gif" > /dev/null 2> /dev/null || vcok=0
     cmp -s "$dir/view.gif" "$dir/view-f1.gif" || vcok=0
+    # --from N draws only from tick N on, every --every after it: the
+    # same bytes as the tail of the whole run; 0 is the whole run.
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --from 4 --tile 8 -s 320x200 -o ppm:- \
+        > "$dir/view.from" 2> /dev/null || vcok=0
+    tail -c $((2 * vw_frame)) "$dir/view.ppms" | cmp -s - "$dir/view.from" || vcok=0
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --from 0 --tile 8 -s 320x200 -o ppm:- \
+        > "$dir/view.from0" 2> /dev/null || vcok=0
+    cmp -s "$dir/view.ppms" "$dir/view.from0" || vcok=0
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --from 6 --tile 8 -s 320x200 -o ppm:- \
+        > "$dir/view.from6" 2> /dev/null || vcok=0
+    [ "$(wc -c < "$dir/view.from6")" -eq "$vw_frame" ] || vcok=0
     "$dir/hamlet-view" --help > "$dir/view.help" 2> /dev/null || vcok=0
     [ "$(sed -n '1p' "$dir/view.help")" = "usage: hamlet-view [--seed N] (--ticks N | --days N) [--every N] [--speed N]" ] || vcok=0
     if [ "$vcok" -eq 1 ]; then
@@ -4940,6 +4968,8 @@ then
     vw_refused "hamlet-view: bad tile, want 8 to 128 in eights: 12" --ticks 1 --tile 12 || vrok=0
     vw_refused "hamlet-view: bad tile, want 8 to 128 in eights: 136" --ticks 1 --tile 136 || vrok=0
     vw_refused "hamlet-view: bad every, want 1 to 1000000 ticks: 0" --ticks 1 --every 0 || vrok=0
+    vw_refused "hamlet-view: bad from: past the last tick" --ticks 4 --from 5 -o "ppm:$dir/x.ppm" || vrok=0
+    vw_refused "hamlet-view: bad from: x" --ticks 4 --from x -o "ppm:$dir/x.ppm" || vrok=0
     vw_refused "hamlet-view: bad speed, want 1 to 1000: 1001" --ticks 1 --speed 1001 || vrok=0
     vw_refused "hamlet-view: bad delay, want 20 to 60000 ms: 19" --ticks 1 --delay 19 || vrok=0
     vw_refused "hamlet-view: bad delay, want 20 to 60000 ms: 60001" --ticks 1 --delay 60001 || vrok=0
@@ -5000,7 +5030,7 @@ then
         sed -n '1,6p' "$dir/view.static" "$dir/vwwarn.err"
     fi
 else
-    for m in geometry scale board texture silent palette names gold cli follows cli-refusals static; do
+    for m in geometry scale board texture fall silent palette names gold fall-gold cli follows cli-refusals static; do
         fail "view-$m" "harness did not compile"
     done
     sed -n '1,6p' "$dir/view.cc"
@@ -5137,6 +5167,24 @@ if [ -f test/plate_glide.c ]; then
     else
         fail plate-glide "harness did not compile"
         $hcc -I. -Werror -o "$dir/plate_glide" test/plate_glide.c $plate_c -lm 2>&1 | sed -n "1,8p"
+    fi
+fi
+
+# A felled tree's fall: the stepper against a plain integration and
+# libm, and the plate's record of each cut against the events. The
+# tick is unchanged: the record is no state.
+if [ -f test/plate_fall.c ]; then
+    if $hcc -I. -Werror -o "$dir/plate_fall" test/plate_fall.c $plate_c -lm
+    then
+        if "$dir/plate_fall"
+        then
+            pass plate-fall
+        else
+            fail plate-fall "case failed"
+        fi
+    else
+        fail plate-fall "harness did not compile"
+        $hcc -I. -Werror -o "$dir/plate_fall" test/plate_fall.c $plate_c -lm 2>&1 | sed -n "1,8p"
     fi
 fi
 

@@ -19,7 +19,11 @@
 /* Not book numbers. Open until Solomon fills them. */
 enum {
     HAMLET_FELL_BASE_SPREAD = 4000, /* 1/65536 of a turn; working formula */
-    HAMLET_FELL_TILT = 0,           /* starting tilt; unused by the stub */
+    HAMLET_FELL_TILT = 6554,        /* 0.1 rad: the least first lean, 1/65536
+                                     * rad; the lean adds up to 0.125 more.
+                                     * The stub's landing ignores it; the
+                                     * drawn fall (hamlet_hinge_fall_*)
+                                     * uses it */
     HAMLET_FELL_WHY = 7,            /* hamlet_roll why-token for a cut */
     HAMLET_MINE_UNITS = 1,
     HAMLET_EDITION_STOCK_EAST_MAX = 64
@@ -453,6 +457,7 @@ int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
     hamlet_pevent *e;
     int32_t cx, cy;
     const hamlet_creature *chopper;
+    int rec_form = -1, rec_ntrunk = 0, rec_stump = 0;
 
     if (p == NULL)
         return -1;
@@ -494,7 +499,7 @@ int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
     in.hinge_y = y * PL_TILE_MM + PL_TILE_MM / 2;
     in.hinge_z = pl_z(p, col) * PL_TILE_MM;
     in.heading = heading;
-    in.tilt = HAMLET_FELL_TILT;
+    in.tilt = (uint16_t)(HAMLET_FELL_TILT + lean.magnitude / 8);
     in.length_mm = tf != NULL && tf->size[2] > 0 ? (uint32_t)tf->size[2]
                                                  : (uint32_t)PL_TILE_MM;
     in.nlogs = 1;
@@ -612,6 +617,9 @@ int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
             }
         }
         (void)st;
+        rec_form = trunk_form;
+        rec_ntrunk = ntrunk;
+        rec_stump = stf->size[2];
         n = hamlet_pl_node_touch(p, col);
         if (n == NULL)
             return -1;
@@ -649,6 +657,23 @@ int hamlet_plate_fell_at(hamlet_plate *p, int x, int y, int who,
     n->reserved = 0;
     p->spent++;
     hamlet_pl_col_changed(p, col);
+    {
+        hamlet_pfall *f = &p->fall[p->nfall % HAMLET_PLATE_FALLS];
+
+        f->tick = tick;
+        f->x = x;
+        f->y = y;
+        f->kind = kind;
+        f->ml = left;
+        f->heading = heading;
+        f->tilt = in.tilt;
+        f->stump_mm = rec_stump;
+        f->tx = pl_x(p, dest);
+        f->ty = pl_y(p, dest);
+        f->trunk_form = rec_form;
+        f->ntrunk = rec_ntrunk;
+        p->nfall++;
+    }
     return 0;
 }
 

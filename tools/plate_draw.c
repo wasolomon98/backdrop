@@ -34,6 +34,7 @@
 
 /* Local Headers */
 #include "plate_draw.h"
+#include "hamlet_hinge.h"
 
 /* Standard Headers */
 #include <errno.h>
@@ -399,6 +400,7 @@ void plate_view_at(const hamlet_plate *p, int tile, int x, int y,
     v->prev_id = v->prev_mx = v->prev_my = v->prev_mz = NULL;
     v->nprev = 0;
     v->phase = v->phases = 0;
+    v->every = 0;
 }
 
 void plate_view_home(const hamlet_plate *p, int tile, plate_view *v)
@@ -508,6 +510,13 @@ typedef struct {
     int decal;                  /* 1: seeded surface decal with explicit hx,hy,hz */
     long long hx, hy, hz;
     long long ax, ay, az, bx, by, bz, cx, cy, cz;
+    /* A felled tree in the air (it->fall): x, y, z is the middle of
+     * its base, and it runs flen mm along fa, a drum fr mm in radius
+     * whose ring is turned out by fu and fw (all Q16 unit vectors).
+     * fgz is the ground under the cut. */
+    int fall;
+    long long fgz, fr, flen;
+    long long fa[3], fu[3], fw[3];
 } item;
 
 static sigl_ptfx at(const painter *t, long long x, long long y, long long z)
@@ -1508,9 +1517,16 @@ static void drum(const painter *t, const item *it, long long hx, long long hy,
                 fx[i + 1], fy[i + 1], it->z + hz, it->m->fill);
 }
 
+static void draw_fall(const painter *t, const item *it);
+
 static void draw_item(const painter *t, const item *it)
 {
     long long hx, hy, hz;
+
+    if (it->fall) {
+        draw_fall(t, it);
+        return;
+    }
 
     if (it->shade) {
         sigl_tri_fx(t->f, at(t, it->ax, it->ay, it->az),
@@ -1643,6 +1659,238 @@ static int by_heap(const void *a, const void *b)
     return (x->id > y->id) - (x->id < y->id);
 }
 
+/* ---------------------------------------------------------------- */
+/* A felled tree going over (hamlet_pfall). The sim laid the trunk and
+ * the stump at the cut; this is the picture of the time between. The
+ * tree's own bar tips about the cut's edge as hamlet_hinge_fall_theta
+ * says, lands, lies a moment (FALL_HOLD_MS), and is then the trunk. */
+
+enum { FALL_HOLD_MS = 1000 };
+
+/* The pose of the fall f at this view's moment: 1 and the bar's tilt
+ * (Q16 rad) while it is drawn, else 0. A pose of the same tree at the
+ * cut is the stump's top, so the bar is its length less the stump. */
+static int fall_pose(const hamlet_plate *p, const plate_view *v,
+                     const hamlet_pfall *f, int *k, long long *len,
+                     long long *rad, int32_t *theta)
+{
+    const hamlet_tab_time *tm = hamlet_tab_time_get();
+    const hamlet_mark *m = hamlet_tab_mark_of(HAMLET_MARK_NODE_FULL, f->kind);
+    const hamlet_node_kind *nk = hamlet_tab_node(f->kind);
+    long long age_ms, ramp_ms = 0, total;
+    uint32_t land;
+
+    if (tm == NULL || tm->tick_ms <= 0 || m == NULL || nk == NULL ||
+        f->trunk_form < 0)
+        return 0;
+    /* Long done, whatever the tree: no fall is run past the cap. */
+    if ((p->tick - (f->tick + 1)) * tm->tick_ms >=
+        (long long)HAMLET_HINGE_MS_MAX + FALL_HOLD_MS)
+        return 0;
+    *k = plate_draw_scale(m, f->ml, nk->amount);
+    total = (long long)m->size[2] * *k / PLATE_DRAW_FULL;
+    *len = total - f->stump_mm;
+    *rad = (long long)m->size[0] * *k / (2 * PLATE_DRAW_FULL);
+    if (*len < 500 || *rad < 1)
+        return 0;
+    land = hamlet_hinge_fall_ms((uint32_t)*len, (uint32_t)f->stump_mm, f->tilt);
+    if (land == 0)
+        return 0;
+    age_ms = (p->tick - (f->tick + 1)) * tm->tick_ms;
+    if (v != NULL && v->phases >= 2 && v->every >= 1) {
+        ramp_ms = (long long)v->every * tm->tick_ms;
+        age_ms -= (long long)(v->phases - v->phase) * ramp_ms / v->phases;
+    }
+    if (age_ms >= (long long)land + FALL_HOLD_MS)
+        return 0;
+    if (age_ms < 0) {
+        /* A glide's frames before the cut's own tick: the tree leans
+         * in from upright to its first tilt. */
+        long long t = ramp_ms > 0 ? ramp_ms + age_ms : 0;
+
+        *theta = (int32_t)(t > 0 ? (long long)f->tilt * t / ramp_ms : 0);
+        return 1;
+    }
+    *theta = hamlet_hinge_fall_theta((uint32_t)*len, (uint32_t)f->stump_mm,
+                                     f->tilt, (uint32_t)age_ms);
+    return 1;
+}
+
+/* 1 if the trunk laid by f is still hidden under its fall. */
+static int fall_hides(const hamlet_plate *p, const plate_view *v,
+                      const hamlet_pfall *f)
+{
+    int k, ok;
+    long long len, rad;
+    int32_t th;
+
+    ok = fall_pose(p, v, f, &k, &len, &rad, &th);
+    return ok && f->ntrunk > 0;
+}
+
+/* The two rings of a fall item, 24 corners each, at its base and tip. */
+static void fall_rings(const item *it, long long bx[RING], long long by[RING],
+                       long long bz[RING], long long tx[RING],
+                       long long ty[RING], long long tz[RING])
+{
+    int i;
+    long long ex = it->x + rdiv(it->flen * it->fa[0], 65536);
+    long long ey = it->y + rdiv(it->flen * it->fa[1], 65536);
+    long long ez = it->z + rdiv(it->flen * it->fa[2], 65536);
+
+    for (i = 0; i < RING; i++) {
+        long long c = ring_cos(i), s = ring_sin(i);
+        long long ox = rdiv(it->fr * (c * it->fu[0] + s * it->fw[0]), 4294967296LL);
+        long long oy = rdiv(it->fr * (c * it->fu[1] + s * it->fw[1]), 4294967296LL);
+        long long oz = rdiv(it->fr * (c * it->fu[2] + s * it->fw[2]), 4294967296LL);
+
+        bx[i] = it->x + ox;
+        by[i] = it->y + oy;
+        bz[i] = it->z + oz;
+        tx[i] = ex + ox;
+        ty[i] = ey + oy;
+        tz[i] = ez + oz;
+    }
+}
+
+/* Where the observer is, from a point: south-west and thirty degrees
+ * up, in the units of a drum's facing test (a normal's dot with this
+ * is positive for a face the view can see). */
+static long long faces_view(long long nx, long long ny, long long nz)
+{
+    return -1000 * nx - 1000 * ny + 816 * nz;
+}
+
+/* A triangle lit from the normal on the side of n, whichever way its
+ * corners were given. */
+static void tri_out(const painter *t, const long long *a, const long long *b,
+                    const long long *c, const long long n[3],
+                    unsigned long rgb)
+{
+    long long ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    long long wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
+    long long cx = uy * wz - uz * wy, cy = uz * wx - ux * wz;
+    long long cz = ux * wy - uy * wx;
+    /* The cross product is up to ~1e13 and n is Q16 (~1e5): scale n
+     * down so the sign test cannot overflow. */
+    long long dot = (cx >> 12) * (n[0] >> 4) + (cy >> 12) * (n[1] >> 4) +
+                    (cz >> 12) * (n[2] >> 4);
+
+    if (dot >= 0)
+        tri_lit(t, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], rgb);
+    else
+        tri_lit(t, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], rgb);
+}
+
+/* The bar: the wall that faces the observer, each facet lit from its
+ * own outward normal, and the tip's end if it faces the observer. */
+static void draw_fall(const painter *t, const item *it)
+{
+    long long bx[RING], by[RING], bz[RING], tx[RING], ty[RING], tz[RING];
+    int i;
+
+    fall_rings(it, bx, by, bz, tx, ty, tz);
+    for (i = 0; i < RING; i++) {
+        int j = (i + 1) % RING;
+        long long c = ring_cos(i) + ring_cos(j), s = ring_sin(i) + ring_sin(j);
+        long long n[3], p0[3], p1[3], p2[3], p3[3];
+
+        n[0] = (c * it->fu[0] + s * it->fw[0]) >> 17;
+        n[1] = (c * it->fu[1] + s * it->fw[1]) >> 17;
+        n[2] = (c * it->fu[2] + s * it->fw[2]) >> 17;
+        if (faces_view(n[0], n[1], n[2]) <= 0)
+            continue;
+        p0[0] = bx[i]; p0[1] = by[i]; p0[2] = bz[i];
+        p1[0] = bx[j]; p1[1] = by[j]; p1[2] = bz[j];
+        p2[0] = tx[j]; p2[1] = ty[j]; p2[2] = tz[j];
+        p3[0] = tx[i]; p3[1] = ty[i]; p3[2] = tz[i];
+        tri_out(t, p0, p1, p2, n, it->m->fill);
+        tri_out(t, p0, p2, p3, n, it->m->fill);
+    }
+    if (faces_view(it->fa[0], it->fa[1], it->fa[2]) > 0) {
+        long long mid[3], a[3], b[3];
+
+        mid[0] = it->x + rdiv(it->flen * it->fa[0], 65536);
+        mid[1] = it->y + rdiv(it->flen * it->fa[1], 65536);
+        mid[2] = it->z + rdiv(it->flen * it->fa[2], 65536);
+        for (i = 0; i < RING; i++) {
+            int j = (i + 1) % RING;
+
+            a[0] = tx[i]; a[1] = ty[i]; a[2] = tz[i];
+            b[0] = tx[j]; b[1] = ty[j]; b[2] = tz[j];
+            tri_out(t, mid, a, b, it->fa, it->m->fill);
+        }
+    }
+}
+
+/* Adds the item for a fall, and none for one the view has done with. */
+static void add_fall(items *s, const hamlet_plate *p, const plate_view *v,
+                     const hamlet_pfall *f)
+{
+    const hamlet_mark *m = hamlet_tab_mark_of(HAMLET_MARK_NODE_FULL, f->kind);
+    long long len, rad, gz, px, py, pz;
+    int k;
+    int32_t th, sn, cs, dx, dy;
+    item *it;
+
+    if (s->failed || !fall_pose(p, v, f, &k, &len, &rad, &th))
+        return;
+    px = (long long)f->x * TILE_MM + TILE_MM / 2;
+    py = (long long)f->y * TILE_MM + TILE_MM / 2;
+    gz = hamlet_plate_surface_mm(p, px, py);
+    if (gz == LLONG_MIN)
+        return;
+    if (s->n == s->cap) {
+        int cap = s->cap ? 2 * s->cap : 512;
+        item *list = realloc(s->list, (size_t)cap * sizeof *list);
+
+        if (list == NULL) {
+            s->failed = 1;
+            return;
+        }
+        s->list = list;
+        s->cap = cap;
+    }
+    hamlet_hinge_sincos(th, &sn, &cs);
+    hamlet_hinge_dir(f->heading, &dx, &dy);
+    /* The pivot is the cut's edge on the side it falls toward, at the
+     * stump's top; the bar's base middle turns about it. */
+    px += rdiv(rad * dx, 65536);
+    py += rdiv(rad * dy, 65536);
+    pz = gz + f->stump_mm;
+    it = &s->list[s->n];
+    memset(it, 0, sizeof *it);
+    it->m = m;
+    it->k = PLATE_DRAW_FULL;
+    it->fall = 1;
+    it->fgz = gz;
+    it->fr = rad;
+    it->flen = len;
+    it->x = px - rdiv(rad * cs, 65536) * dx / 65536;
+    it->y = py - rdiv(rad * cs, 65536) * dy / 65536;
+    it->z = pz + rdiv(rad * sn, 65536);
+    it->fa[0] = (long long)sn * dx / 65536;
+    it->fa[1] = (long long)sn * dy / 65536;
+    it->fa[2] = cs;
+    it->fu[0] = -dy;
+    it->fu[1] = dx;
+    it->fu[2] = 0;
+    it->fw[0] = (long long)cs * dx / 65536;
+    it->fw[1] = (long long)cs * dy / 65536;
+    it->fw[2] = -sn;
+    it->far = it->x + it->y;
+    it->layer = m->depth;
+    it->seq = s->n++;
+    /* Painted with the nearer of its two ends' columns. */
+    {
+        long a = turn_of(p, it->x, it->y, rad, rad);
+        long b = turn_of(p, it->x + rdiv(len * it->fa[0], 65536),
+                    it->y + rdiv(len * it->fa[1], 65536), rad, rad);
+
+        it->turn = a > b ? a : b;
+    }
+}
+
 /* Everything that stands or lies on the plate, as items. */
 static void gather(items *s, const hamlet_plate *p, const plate_view *v)
 {
@@ -1668,6 +1916,14 @@ static void gather(items *s, const hamlet_plate *p, const plate_view *v)
             ml > 0 ? plate_draw_scale(m, ml, hamlet_tab_node(kind)->amount)
                    : PLATE_DRAW_FULL);
     }
+    /* A tree in the air: its bar, and its trunk not yet down. */
+    {
+        long long first = p->nfall > HAMLET_PLATE_FALLS
+                              ? p->nfall - HAMLET_PLATE_FALLS : 0, q;
+
+        for (q = first; q < p->nfall; q++)
+            add_fall(s, p, v, &p->fall[q % HAMLET_PLATE_FALLS]);
+    }
     /* Stacks in one tile lie in a heap: each on the one before it, in
      * the order of their marks' depths. */
     heap = malloc((size_t)(p->nthing > 0 ? p->nthing : 1) * sizeof *heap);
@@ -1679,15 +1935,32 @@ static void gather(items *s, const hamlet_plate *p, const plate_view *v)
         const hamlet_thing *t = &p->thing[i];
         const hamlet_form *form = hamlet_tab_form(t->form);
         const hamlet_mark *m = hamlet_tab_mark_of(HAMLET_MARK_THING, t->form);
+        long count = t->count;
 
         if (t->id == 0 || t->holder != 0 || m == NULL || form == NULL ||
             !hamlet_ground_has(g, t->x, t->y))
+            continue;
+        /* What lies in the tile of a tree still going over is not
+         * drawn yet: its pieces, taken off this stack from the top. */
+        {
+            long long first = p->nfall > HAMLET_PLATE_FALLS
+                                  ? p->nfall - HAMLET_PLATE_FALLS : 0, q;
+
+            for (q = first; q < p->nfall; q++) {
+                const hamlet_pfall *f = &p->fall[q % HAMLET_PLATE_FALLS];
+
+                if (f->tx == t->x && f->ty == t->y &&
+                    f->trunk_form == t->form && fall_hides(p, v, f))
+                    count -= f->ntrunk;
+            }
+        }
+        if (count < 1)
             continue;
         heap[n].col = (t->y - g->y0) * g->nx + (t->x - g->x0);
         heap[n].layer = m->depth;
         heap[n].id = t->id;
         heap[n].m = m;
-        heap[n].k = plate_draw_scale(m, (long long)t->count * form->ml,
+        heap[n].k = plate_draw_scale(m, (long long)count * form->ml,
                                      HAMLET_ML_PER_TILE);
         heap[n].x = (long long)t->x * TILE_MM + TILE_MM / 2;
         heap[n].y = (long long)t->y * TILE_MM + TILE_MM / 2;
@@ -2093,6 +2366,26 @@ static void spawn_shadows(items *s, shade_set *ss, const painter *t)
         const hamlet_mark *gm;
         int tile_x, tile_y;
 
+        if (it->fall) {
+            long long bx[RING], by[RING], bz[RING], tx[RING], ty[RING];
+            long long tz[RING], mx, my;
+            shade_xy pts[2 * RING];
+            int q;
+
+            fall_rings(it, bx, by, bz, tx, ty, tz);
+            for (q = 0; q < RING; q++) {
+                project_sun(bx[q], by[q], bz[q], it->fgz, &pts[q].x,
+                            &pts[q].y);
+                project_sun(tx[q], ty[q], tz[q], it->fgz,
+                            &pts[q + RING].x, &pts[q + RING].y);
+            }
+            mx = (pts[0].x + pts[RING].x) / 2;
+            my = (pts[0].y + pts[RING].y) / 2;
+            gm = column_mark(t, (int)fdiv(mx, TILE_MM), (int)fdiv(my, TILE_MM));
+            if (gm != NULL)
+                shade_poly_on_ground(s, ss, t, gm, pts, 2 * RING);
+            continue;
+        }
         if (it->shade || it->decal || !casts_shade(it->m))
             continue;
         hx = (long long)it->m->size[0] * it->k / (2 * PLATE_DRAW_FULL);

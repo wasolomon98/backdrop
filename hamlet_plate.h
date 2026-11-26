@@ -137,6 +137,26 @@ typedef struct {
     int reserved;                   /* the creature working it, or 0 */
 } hamlet_pnode;
 
+/* A tree that was cut: what a view needs to show it going over. It is
+ * written once, when the cut is made, and nothing in the plate reads
+ * it back: the trunk and the stump are laid at that tick, and the fall
+ * is a picture (hamlet_hinge_fall_theta) of the time between the cut
+ * and the trunk lying. Not state: it is no part of hamlet_plate_write
+ * or the hash, and a plate made fresh has none. */
+enum { HAMLET_PLATE_FALLS = 32 };
+typedef struct {
+    long long tick;                 /* the tick that made the cut */
+    int x, y;                       /* the tree's column */
+    int kind;                       /* its node's kind */
+    long long ml;                   /* what it held, in ml */
+    uint16_t heading;               /* 1/65536 turn; 0 is east */
+    uint16_t tilt;                  /* the first lean, 1/65536 rad */
+    int stump_mm;                   /* the cut's height above the ground */
+    int tx, ty;                     /* the tile the trunk was laid in */
+    int trunk_form;                 /* its form, or -1 */
+    int ntrunk;                     /* and how many pieces were laid */
+} hamlet_pfall;
+
 /* A thing, or a stack of things alike (THING-5, THING-6). */
 typedef struct {
     int id;                         /* 0: the slot is free */
@@ -293,6 +313,12 @@ typedef struct hamlet_plate {
     long long drops;                /* jobs given up */
     long long spent, sprouts;       /* nodes gone, and come up */
     long long searches;             /* route searches run */
+
+    /* The newest cuts, for a view (see hamlet_pfall); nfall counts all
+     * cuts ever, and the one numbered n is fall[n % HAMLET_PLATE_FALLS]
+     * while it is among the newest HAMLET_PLATE_FALLS. Not state. */
+    hamlet_pfall fall[HAMLET_PLATE_FALLS];
+    long long nfall;
 
     /* Matter core (H2): per-material counts for every tile, the
      * neighbour-update queue, and harm records. The land rule fills

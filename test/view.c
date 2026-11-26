@@ -21,8 +21,17 @@
  *   palette SEED TICKS EVERY
  *                every pixel of every frame is a colour of the
  *                palette, and the frames are not all one picture
+ *   fall         a tree going over, on a board laid by hand: where its
+ *                bar is at each tick and each frame of a glide, from
+ *                the stepper's angle and the geometry worked here in
+ *                doubles; the trunk not drawn until it has landed and
+ *                lain; and the same picture as a plate that never cut
+ *                the tree once it is done
  *   frame SEED TICKS TILE W H
  *                the sha256 of one frame's pixels, for a gold
+ *   frame-at SEED TICKS TILE W H X Y PHASE PHASES EVERY
+ *                the same, about the tile X, Y, and from frame PHASE
+ *                of PHASES through EVERY ticks (PHASES 0: a plain frame)
  *   canvas PATH W H
  *                makes sigl's shared canvas at a path, as frame does:
  *                a new file put in the old one's place
@@ -34,11 +43,13 @@
 
 /* Local Headers */
 #include "board.h"
+#include "hamlet_hinge.h"
 #include "hamlet_plate.h"
 #include "hamlet_sha256.h"
 #include "plate_draw.h"
 
 /* Standard Headers */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -741,6 +752,285 @@ static int mode_frame(int seed, long long ticks, int tile, int w, int h)
     return 0;
 }
 
+/* ---------------------------------------------------------------- */
+/* A tree going over                                                 */
+
+/* The middle of the bar at a tilt (Q16 rad), in millimetres, worked in
+ * doubles from the cut's record: the pivot is the cut's edge on the
+ * side it falls toward, at the stump's top. */
+static void bar_middle(const hamlet_pfall *f, double gz, double len,
+                       double rad, int32_t theta, double out[3])
+{
+    double a = (double)f->heading * 2.0 * 3.14159265358979 / 65536.0;
+    double th = (double)theta / 65536.0;
+    double dx = cos(a), dy = sin(a);
+    double px = ((double)f->x + 0.5) * MM + rad * dx;
+    double py = ((double)f->y + 0.5) * MM + rad * dy;
+    double pz = gz + (double)f->stump_mm;
+    double bx = px - rad * cos(th) * dx, by = py - rad * cos(th) * dy;
+    double bz = pz + rad * sin(th);
+
+    out[0] = bx + len / 2.0 * sin(th) * dx;
+    out[1] = by + len / 2.0 * sin(th) * dy;
+    out[2] = bz + len / 2.0 * cos(th);
+}
+
+/* The sha of a shot, with the plate's cuts forgotten when asked. */
+static int fall_sha(shot *s, int forget, char hex[65])
+{
+    long long n = s->p.nfall;
+    int rc;
+
+    if (forget)
+        s->p.nfall = 0;
+    rc = shoot(s);
+    s->p.nfall = n;
+    canvas_sha(s->f, hex);
+    return rc;
+}
+
+/* The bar's middle is on the tree's colour ramp. */
+static void want_bar(shot *s, const char *what, const hamlet_pfall *f,
+                     double gz, double len, double rad, int32_t theta,
+                     unsigned long fill, int should)
+{
+    double m[3];
+    uint32_t px;
+
+    bar_middle(f, gz, len, rad, theta, m);
+    px = seen(s, (long long)llround(m[0]), (long long)llround(m[1]),
+              (long long)llround(m[2]));
+    if ((on_ramp(fill, px) >= 0) != should) {
+        fprintf(stderr, "view: %s: the bar's middle is %06lX, which %s the tree's colours\n",
+                what, (unsigned long)px, should ? "is not among" : "is among");
+        s->bad++;
+    }
+}
+
+static int mode_fall(void)
+{
+    const hamlet_node_kind *tree = board_kind(0);
+    const hamlet_mark *mtree, *mtrunk, *mstump;
+    const hamlet_tab_time *tm = hamlet_tab_time_get();
+    const hamlet_pfall *f;
+    shot s;
+    char with[65], without[65], other[65], lean[7][65];
+    double gz, len, rad;
+    long long cut = 10, age, last_age;
+    uint32_t land;
+    int who, kind, k, ph;
+    int32_t th;
+    long long ml;
+
+    memset(&s, 0, sizeof s);
+    s.f = sigl_canvas_alloc(640, 480);
+    if (s.f == NULL || tree == NULL || tm == NULL)
+        return die("no canvas, or no tree to lay a board with");
+    if (board_new(&s.p, 1, 16, 12) != 0 ||
+        hamlet_board_node(&s.p, 6, 5, tree->name, tree->amount) != 0 ||
+        (who = hamlet_board_creature(&s.p, 5, 5)) < 1)
+        return die("a board could not be laid");
+    kind = hamlet_tab_node_id(tree->name);
+    mtree = hamlet_tab_mark_of(HAMLET_MARK_NODE_FULL, kind);
+    if (mtree == NULL || hamlet_plate_fell_at(&s.p, 6, 5, who, cut, 0) != 0 ||
+        s.p.nfall != 1)
+        return die("the tree could not be cut");
+    f = &s.p.fall[0];
+    mtrunk = hamlet_tab_mark_of(HAMLET_MARK_THING, f->trunk_form);
+    mstump = hamlet_tab_mark_of(HAMLET_MARK_THING,
+                                hamlet_tab_form_id("stump"));
+    if (mtrunk == NULL || mstump == NULL || f->ntrunk < 1 ||
+        f->tick != cut || f->x != 6 || f->y != 5)
+        return die("the cut was not recorded as made");
+    plate_view_at(&s.p, 32, 7, 5, &s.v);
+    gz = (double)hamlet_plate_surface_mm(&s.p, 6500, 5500);
+    len = (double)mtree->size[2] - (double)f->stump_mm;
+    rad = (double)mtree->size[0] / 2.0;
+    land = hamlet_hinge_fall_ms((uint32_t)len, (uint32_t)f->stump_mm, f->tilt);
+    if (land < 1000 || land > 4000)
+        return die("a fall of this tree is not between one and four seconds");
+    last_age = (long long)(land + 1000) / tm->tick_ms;
+
+    /* 1. Each tick from the cut's own on: the bar is where the stepper's
+     * angle puts it; the standing tree is not where it stood. */
+    for (age = 0; age <= last_age + 2; age++) {
+        char what[64];
+        int inside = age * tm->tick_ms < (long long)land + 1000;
+
+        s.p.tick = cut + 1 + age;
+        if (shoot(&s) != 0)
+            return die("a board could not be drawn");
+        snprintf(what, sizeof what, "age %lld ticks", age);
+        th = hamlet_hinge_fall_theta((uint32_t)len, (uint32_t)f->stump_mm,
+                                     f->tilt, (uint32_t)(age * tm->tick_ms));
+        if (inside) {
+            want_bar(&s, what, f, gz, len, rad, th, mtree->fill, 1);
+            if (th > 100000 &&
+                on_ramp(mtree->fill,
+                        seen(&s, 6500, 5500, (long long)gz + 3000)) >= 0) {
+                fprintf(stderr, "view: the tree still stands where it was cut, at age %lld\n",
+                        age);
+                s.bad++;
+            }
+        } else {
+            want_bar(&s, what, f, gz, len, rad,
+                     hamlet_hinge_theta_ground((uint32_t)len,
+                                               (uint32_t)f->stump_mm),
+                     mtree->fill, 0);
+        }
+    }
+
+    /* 2. The picture of a plate that never cut the tree has the stump
+     * and the trunk only once the fall is done: the same pixels then,
+     * and not before. */
+    s.p.tick = cut + 1 + last_age + 2;
+    if (fall_sha(&s, 0, with) != 0 || fall_sha(&s, 1, without) != 0 ||
+        strcmp(with, without) != 0) {
+        fprintf(stderr, "view: a tree that has lain is still drawn falling\n");
+        s.bad++;
+    }
+    for (age = 0; age * tm->tick_ms < (long long)land + 1000; age++) {
+        s.p.tick = cut + 1 + age;
+        if (fall_sha(&s, 0, with) != 0 || fall_sha(&s, 1, without) != 0)
+            return die("a board could not be drawn");
+        if (strcmp(with, without) == 0) {
+            fprintf(stderr, "view: age %lld: a tree going over is not drawn\n",
+                    age);
+            s.bad++;
+        }
+    }
+
+    /* 3. The trunk is not drawn under its fall, and is drawn after. */
+    ml = (long long)f->ntrunk * hamlet_tab_form(f->trunk_form)->ml;
+    k = want_scale(mtrunk, ml, HAMLET_ML_PER_TILE);
+    {
+        long long tx = (long long)f->tx * MM + MM / 2;
+        long long ty = (long long)f->ty * MM + MM / 2;
+        long long tz = (long long)gz + (long long)mtrunk->size[2] * k / 50;
+        int same = f->tx == f->x && f->ty == f->y;
+
+        s.p.tick = cut + 1;
+        if (shoot(&s) != 0)
+            return die("a board could not be drawn");
+        if (!same && on_ramp(mtrunk->fill, seen(&s, tx, ty, tz)) >= 0) {
+            fprintf(stderr, "view: the trunk is drawn while the tree is going over\n");
+            s.bad++;
+        }
+        s.p.tick = cut + 1 + last_age + 2;
+        if (shoot(&s) != 0)
+            return die("a board could not be drawn");
+        if (on_ramp(mtrunk->fill, seen(&s, tx, ty, tz)) < 0) {
+            fprintf(stderr, "view: the trunk is not drawn once it has lain\n");
+            s.bad++;
+        }
+        /* The stump stands the whole time, its lower side in view. */
+        s.p.tick = cut + 1;
+        if (shoot(&s) != 0)
+            return die("a board could not be drawn");
+        if (on_ramp(mstump->fill, seen(&s, 6500, 5500 - mstump->size[1] / 2 + 20,
+                                       (long long)gz + 100)) < 0) {
+            fprintf(stderr, "view: the stump is not drawn at the cut\n");
+            s.bad++;
+        }
+    }
+
+    /* 4. A glide: frame k of 8 through a tick, every 1, is the moment
+     * (8 - k) / 8 of a tick before the plate's; the last frame is the
+     * plate's own moment, the same pixels as a plain frame; and before
+     * the cut's own tick the tree leans in from upright. */
+    s.p.tick = cut + 1 + 2;
+    if (fall_sha(&s, 0, with) != 0)
+        return die("a board could not be drawn");
+    s.v.phases = 8;
+    s.v.every = 1;
+    for (ph = 1; ph <= 8; ph++) {
+        long long ms = 2 * (long long)tm->tick_ms -
+                       (long long)(8 - ph) * tm->tick_ms / 8;
+        char what[64];
+
+        s.v.phase = ph;
+        if (shoot(&s) != 0)
+            return die("a board could not be drawn");
+        snprintf(what, sizeof what, "glide frame %d of 8", ph);
+        th = hamlet_hinge_fall_theta((uint32_t)len, (uint32_t)f->stump_mm,
+                                     f->tilt, (uint32_t)ms);
+        want_bar(&s, what, f, gz, len, rad, th, mtree->fill, 1);
+        canvas_sha(s.f, other);
+        if (ph == 8 && strcmp(other, with) != 0) {
+            fprintf(stderr, "view: the last frame of a glide is not the plain frame\n");
+            s.bad++;
+        }
+        if (ph < 8 && strcmp(other, with) == 0) {
+            fprintf(stderr, "view: glide frame %d is the plain frame\n", ph);
+            s.bad++;
+        }
+    }
+    s.p.tick = cut + 1;
+    for (ph = 1; ph <= 7; ph++) {
+        long long age_ms = -(long long)(8 - ph) * tm->tick_ms / 8;
+        long long t = tm->tick_ms + age_ms;
+        char what[64];
+
+        s.v.phase = ph;
+        if (shoot(&s) != 0)
+            return die("a board could not be drawn");
+        snprintf(what, sizeof what, "lean-in frame %d of 8", ph);
+        th = (int32_t)((long long)f->tilt * t / tm->tick_ms);
+        want_bar(&s, what, f, gz, len, rad, th, mtree->fill, 1);
+        /* The tip is on the bar's axis, and each frame of the lean is
+         * a picture of its own: the tree is moving. */
+        {
+            double m[3];
+
+            bar_middle(f, gz, 2.0 * (len - 100.0), rad, th, m);
+            if (on_ramp(mtree->fill, seen(&s, llround(m[0]), llround(m[1]),
+                                          llround(m[2]))) < 0) {
+                fprintf(stderr, "view: %s: the tip is not where the lean puts it\n", what);
+                s.bad++;
+            }
+            canvas_sha(s.f, lean[ph - 1]);
+            for (k = 0; k < ph - 1; k++) {
+                if (strcmp(lean[k], lean[ph - 1]) == 0) {
+                    fprintf(stderr, "view: %s is the picture of frame %d\n", what, k + 1);
+                    s.bad++;
+                }
+            }
+        }
+    }
+    hamlet_plate_close(&s.p);
+    sigl_canvas_free(s.f);
+    printf("fall %ld\n", s.bad);
+    return 0;
+}
+
+/* One frame of seed SEED at TICKS, at the tile X, Y, from a glide's
+ * frame PHASE of PHASES through EVERY ticks (PHASES 0 for a plain
+ * frame): the sha of its pixels, for a gold. */
+static int mode_frame_at(int seed, long long ticks, int tile, int w, int h,
+                         int x, int y, int phase, int phases, int every)
+{
+    hamlet_plate p;
+    plate_view v;
+    sigl_canvas *f = sigl_canvas_alloc(w, h);
+    char hex[65];
+
+    if (f == NULL || hamlet_plate_open(&p, (uint32_t)seed, NULL, NULL) != 0)
+        return die("a plate could not be made");
+    if (hamlet_plate_run(&p, ticks) != ticks)
+        return die("a plate stopped");
+    plate_view_at(&p, tile, x, y, &v);
+    v.phase = phase;
+    v.phases = phases;
+    v.every = every;
+    if (plate_draw(&p, &v, f) != 0)
+        return die("a frame could not be drawn");
+    canvas_sha(f, hex);
+    printf("%s\n", hex);
+    hamlet_plate_close(&p);
+    sigl_canvas_free(f);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -776,10 +1066,18 @@ int main(int argc, char **argv)
         return mode_silent(atoi(argv[2]), atoll(argv[3]));
     if (strcmp(mode, "palette") == 0 && argc == 5)
         return mode_palette(atoi(argv[2]), atoll(argv[3]), atol(argv[4]));
+    if (strcmp(mode, "fall") == 0 && argc == 2)
+        return mode_fall();
+    if (strcmp(mode, "frame-at") == 0 && argc == 12)
+        return mode_frame_at(atoi(argv[2]), atoll(argv[3]), atoi(argv[4]),
+                             atoi(argv[5]), atoi(argv[6]), atoi(argv[7]),
+                             atoi(argv[8]), atoi(argv[9]), atoi(argv[10]),
+                             atoi(argv[11]));
     if (strcmp(mode, "frame") == 0 && argc == 7)
         return mode_frame(atoi(argv[2]), atoll(argv[3]), atoi(argv[4]),
                           atoi(argv[5]), atoi(argv[6]));
     return die("usage: view geometry | scale | board | texture | silent SEED TICKS | "
                "palette SEED TICKS EVERY | frame SEED TICKS TILE W H | "
+               "fall | frame-at SEED TICKS TILE W H X Y PHASE PHASES EVERY | "
                "canvas PATH W H | canvas-seq PATH");
 }

@@ -888,6 +888,44 @@ pawn marks. A smooth watch of a walk is `--every 1 --frames-per-tick 4
 --delay 240`. Omitting the flag, or passing `--frames-per-tick 1`,
 keeps existing view golds byte-identical.
 
+`--from N` runs the plate from the seed as ever but draws frames only
+from tick N on, then every `--every` ticks after it (`--from 0`, the
+default, is the whole run). It is for watching one thing without the
+wait before it; N past the last tick is refused.
+
+**A tree going over.** Felling is still one tick: the cut lays the
+trunk and the stump and spends the node. What the plate adds is a
+record of the cut (`hamlet_pfall`: the tick, the tree, the heading,
+the first lean, the stump's height, the tile and form of the trunk,
+and how many pieces), the newest 32 in `fall[]` with `nfall` counting
+all. It is no state: it is not written, not hashed, and nothing reads
+it back, so every state hash and event is as before. The view reads
+it and draws the time between the cut and the trunk lying, with the
+tree's own green bar: it tips about the cut's edge on the side it
+falls toward (the heading the fell already rolls), turning as a
+hinged rod does, theta'' = k sin theta with k = 3 g / 2L, until its
+tip meets the ground at pi / 2 + asin(stump / length); lies there a
+second; and is then the trunk. The stump is drawn from the cut. A
+cut leans from upright to its first lean (0.1 to 0.225 rad, from the
+tree's seeded lean) over the stretch of `--every` ticks before it,
+when a glide is on, and the trunk is left out of the picture until
+the bar is gone. A 5.6 m bar from 0.1 rad takes 2190 ms, nearly nine
+ticks. Under `--frames-per-tick N` every frame is the moment its
+number says, so the fall is as smooth as the walk is; the watch is
+`--from 1754 --every 1 --frames-per-tick 8 --delay 120 --tile 48
+--at -5,2` for seed 1's first fell (tick 1757).
+
+The stepper is `hamlet_hinge_fall_*` in `hamlet_hinge.c`: integer
+only (theta and omega in Q30, a fixed 5 ms step, a 129-point sine
+table, no libm), and the law is athanor's hinged rod, which GREY GOO
+owns: athanor is not called, vendored or touched, and the
+placeholder landing `hamlet_hinge_land` is unchanged. The picture is
+not the sim: a trunk lies in the plate from the cut, and a body can
+be sent at it (reserved as soon as two ticks after) before the bar is
+down. None is chopped until at least 48 ticks after, against a
+fall of nine and the second it lies (twelve ticks in all), in any cut
+of seed 1's first six days (`test/plate_fall.c`).
+
 `-s WxH` is the picture where the surface has no size of its own
 (1280x720). The flags are refused by name; the form reads no stdin.
 
