@@ -819,9 +819,16 @@ Terrain is painted by a per-sample integer rasterizer that follows
 of their two largest materials; cavity AO and slope contours grade
 the Lambert light (a fixed sun plus ambient); triplanar 8x8
 ramp-shift patterns; and seeded decals sit on dry level ground.
-Items, drums and boxes stay on solid `sigl_tri_fx`. Opaque drop
-shadows sit on the ground along the sun. Every pixel is one of 188
-exact colours (68 free), which is what sigl's gif target asks of a
+Items, drums and boxes stay on solid `sigl_tri_fx`. Shadows fall
+*onto* the surface: each is a polygon on the ground along the sun,
+and a terrain sample inside it is lit 30 per cent lower on its own
+material's ramp (floor 40), so grain, dither and contours stay
+readable. The sea is a layer over its bed: the bed is painted first,
+then the sea surface is written over it through a world-space Bayer
+mask whose opacity runs from 10/64 at the shore to 48/64 at four
+metres deep (a palettized frame has no partial alpha, so the blend is
+a screen door and takes no palette entry). Every pixel is one of 222
+exact colours (34 free), which is what sigl's gif target asks of a
 frame. It reads the plate through its public header and changes
 nothing; it looks into no chunk.
 

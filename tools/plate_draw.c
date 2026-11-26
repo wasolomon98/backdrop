@@ -16,9 +16,17 @@
  * ramp-shift patterns; and seeded decals sit on dry level ground.
  * Items, drums and boxes stay on solid sigl_tri_fx, which has no
  * per-vertex colour. The opt-in HAMLET_TRI_GRAD path is unchanged.
- * This file does not grow a Gouraud interpolator of its own. Drop
- * shadows are opaque blots on the ground, projected along the sun;
- * there is no alpha in sigl_tri_fx.
+ * This file does not grow a Gouraud interpolator of its own.
+ * Drop shadows fall onto the surface, not over it: each shadow is a
+ * convex polygon on the ground, projected along the sun, and every
+ * terrain sample whose world position is inside one is lit LIGHT_DIM_DROP
+ * lower on its own material's ramp (floor LIGHT_DIM_MIN), so grain,
+ * dither and contours stay readable. Water is a layer over its bed:
+ * the bed is painted first, then the sea surface is written over it
+ * with an ordered (Bayer) alpha whose opacity grows with the depth
+ * beneath the sample. The canvas is palettized and a GIF has no
+ * partial alpha, so the blend is a screen door in world space and
+ * needs no new palette entries.
  * Assumptions: ISO C99; sigl's public contract (include/sigl.h) and
  * the plate's public header. A tool's file: it may not change the
  * plate, and does not.
@@ -56,7 +64,14 @@ enum {
     LIGHT_DIFF = 56,
     LIGHT_MIN = 55,             /* Lambert, after the step below */
     LIGHT_STEP = 5,
-    LIGHT_SHADE = 32,           /* an opaque drop-shadow on the ground */
+    LIGHT_SHADE = 32,           /* HAMLET_TRI_GRAD only: opaque blot */
+    LIGHT_DIM_DROP = 30,        /* a shadowed sample: this much lower */
+    LIGHT_DIM_MIN = 40,         /* ... but never below this (ramp floor) */
+    WATER_A_MIN = 10,           /* opacity of the sea at zero depth, of 64 */
+    WATER_A_MAX = 48,           /* ... and at WATER_DEEP_MM and below */
+    WATER_DEEP_MM = 4000,
+    WATER_CELL_MM = 125,        /* the sea's mask cell: tile / 8 pixels */
+    WATER_CELL_SMALL_MM = 250,  /* ... doubled below 16 pixels a tile */
     TEX_STEP_MM = 100,          /* world-space texture cell (10 per m) */
     PATCH = 4,                  /* subdivisions of a tile's top */
     RING = 24,                  /* corners of a drum */
@@ -271,6 +286,17 @@ static int lambert(long long nx, long long ny, long long nz)
     return quantize_light(lambert_raw(nx, ny, nz));
 }
 
+/* The light of a sample in shadow: LIGHT_DIM_DROP lower on its own
+ * ramp, never below LIGHT_DIM_MIN. Every result is a step of the ramp
+ * plate_draw_palette adds (LIGHT_DIM_MIN to 100 by LIGHT_STEP). */
+static int dim_light(int light)
+{
+    light -= LIGHT_DIM_DROP;
+    if (light < LIGHT_DIM_MIN)
+        light = LIGHT_DIM_MIN;
+    return light;
+}
+
 /* Pattern tag from numeric material properties alone (never record names). */
 static int mat_pattern(int mat, int is_stock)
 {
@@ -308,8 +334,9 @@ static unsigned long mat_fill(int mat)
     return m != NULL ? m->fill : 0;
 }
 
-/* Pick the two largest material counts in a fill at their true ratio. */
-static void fill_pair(const hamlet_fill *f, int fallback_mat,
+/* Pick the two largest material counts in a fill at their true ratio.
+ * skip is a material to leave out (the sea's, for a bed), or -1. */
+static void fill_pair(const hamlet_fill *f, int fallback_mat, int skip,
                       int *mat_a, unsigned *na, int *mat_b, unsigned *nb)
 {
     int i, a = -1, b = -1;
@@ -324,7 +351,7 @@ static void fill_pair(const hamlet_fill *f, int fallback_mat,
     for (i = 0; i < f->nmat; i++) {
         unsigned n = f->slot[i].n;
 
-        if (f->slot[i].mat == 0 || n == 0)
+        if (f->slot[i].mat == 0 || n == 0 || (int)f->slot[i].mat == skip)
             continue;
         if (n > ca) {
             b = a;
@@ -416,11 +443,48 @@ int plate_draw_scale(const hamlet_mark *m, long long num, long long den)
 
 /* ---------------------------------------------------------------- */
 
+/* A point on the ground, world millimetres. */
+typedef struct {
+    long long x, y;
+} shade_xy;
+
+/* One shadow on one tile: a convex polygon, counter-clockwise, already
+ * clipped to the tile, with its bounding box. */
+enum { SHADE_MAXV = 56 };
+typedef struct {
+    long long xmin, xmax, ymin, ymax;
+    int n;
+    shade_xy v[SHADE_MAXV];
+} shade_poly;
+
+/* Every shadow of a frame, binned by the tile it falls on. head[] is
+ * the first polygon of a tile (-1 for none); next[] chains them. */
+typedef struct {
+    shade_poly *poly;
+    int *next;
+    int *head;
+    int n, cap, ntile;
+    int failed;
+} shade_set;
+
+/* What a terrain triangle needs to know about its column: the shadows
+ * that fall on it and, for a water surface, how deep it is. */
+typedef struct {
+    const shade_set *sh;
+    int head;                   /* first shadow of the tile, or -1 */
+    int wet;                    /* 1: a sea surface over a painted bed */
+    long long x0, y0;           /* the tile's south-west corner, mm */
+    long long d00, d10, d01, d11;   /* depth of the sea at the corners */
+} terr_ctx;
+
 typedef struct {
     const hamlet_plate *p;
     const plate_view *v;
     sigl_canvas *f;
     int sea;                    /* the sea's top tile */
+    const shade_set *sh;        /* the frame's shadows */
+    int *dim;                   /* set while a shadowed decal is drawn */
+    const long long *bed_cor_mm;    /* (nx + 1) * (ny + 1): sea bed corners */
     const hamlet_mark *ground[HAMLET_TAB_KINDS];    /* by athanor's kind */
     const hamlet_mark *stock;
     const hamlet_mark *decal_tuft;
@@ -446,6 +510,57 @@ typedef struct {
 static sigl_ptfx at(const painter *t, long long x, long long y, long long z)
 {
     return plate_view_fx(t->v, t->f->w, t->f->h, x, y, z);
+}
+
+/* 1 if the world point (x, y) is inside a shadow of the tile chain
+ * starting at head. Edges count as inside. */
+static int in_shadow(const shade_set *sh, int head, long long x, long long y)
+{
+    int i;
+
+    for (i = head; i >= 0; i = sh->next[i]) {
+        const shade_poly *q = &sh->poly[i];
+        int k, inside = 1;
+
+        if (x < q->xmin || x > q->xmax || y < q->ymin || y > q->ymax)
+            continue;
+        for (k = 0; k < q->n && inside; k++) {
+            const shade_xy *a = &q->v[k];
+            const shade_xy *b = &q->v[k + 1 == q->n ? 0 : k + 1];
+
+            if ((b->x - a->x) * (y - a->y) - (b->y - a->y) * (x - a->x) < 0)
+                inside = 0;
+        }
+        if (inside)
+            return 1;
+    }
+    return 0;
+}
+
+/* The opacity of the sea over its bed at (x, y), of 64: the depth at
+ * the sample, bilinear on the tile's four corners, from WATER_A_MIN at
+ * the shore to WATER_A_MAX at WATER_DEEP_MM. */
+static int water_alpha(const terr_ctx *c, long long x, long long y)
+{
+    long long u = x - c->x0, v = y - c->y0, d;
+
+    if (u < 0)
+        u = 0;
+    if (u > TILE_MM)
+        u = TILE_MM;
+    if (v < 0)
+        v = 0;
+    if (v > TILE_MM)
+        v = TILE_MM;
+    d = (c->d00 * (TILE_MM - u) * (TILE_MM - v) +
+         c->d10 * u * (TILE_MM - v) +
+         c->d01 * (TILE_MM - u) * v +
+         c->d11 * u * v) / ((long long)TILE_MM * TILE_MM);
+    if (d < 0)
+        d = 0;
+    if (d > WATER_DEEP_MM)
+        d = WATER_DEEP_MM;
+    return WATER_A_MIN + (int)(d * (WATER_A_MAX - WATER_A_MIN) / WATER_DEEP_MM);
 }
 
 
@@ -583,6 +698,8 @@ static void tri_lit(const painter *t, long long x0, long long y0, long long z0,
     ny = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0);
     nz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
     light = lambert(nx, ny, nz);
+    if (t->dim != NULL && *t->dim)
+        light = dim_light(light);
 #ifdef HAMLET_TRI_GRAD
     emit_grad(t, x0, y0, z0, x1, y1, z1, x2, y2, z2, rgb, 0, light, light,
               light);
@@ -715,7 +832,7 @@ static void tri_terrain(const painter *t,
                         long long x2, long long y2, long long z2,
                         unsigned long rgb_a, int pat_a, unsigned na,
                         unsigned long rgb_b, int pat_b, unsigned nb,
-                        int has_ao, long long avg_nb_mm)
+                        int has_ao, long long avg_nb_mm, const terr_ctx *cx)
 {
     sigl_ptfx p0 = at(t, x0, y0, z0);
     sigl_ptfx p1 = at(t, x1, y1, z1);
@@ -724,6 +841,7 @@ static void tri_terrain(const painter *t,
     long long area, ymin, ymax, first, last, j;
     unsigned long long h2, z2s;
     int base_light, steep_major, steep_minor, axis;
+    long long wcell = t->v->tile < 16 ? WATER_CELL_SMALL_MM : WATER_CELL_MM;
     tri_edge e[3];
 
     if (!fx_in_range(p0) || !fx_in_range(p1) || !fx_in_range(p2))
@@ -830,19 +948,6 @@ static void tri_terrain(const painter *t,
             int light = base_light, pat, shift;
             unsigned long rgb;
 
-            if (has_ao && avg_nb_mm > wz) {
-                long long ao = (avg_nb_mm - wz) * 35 / TILE_MM;
-
-                if (ao > 15)
-                    ao = 15;
-                light -= (int)ao;
-            }
-            if (steep_major && pos_mod(wz, 1000) < 50)
-                light -= 10;
-            else if (steep_minor && pos_mod(wz, 250) < 30)
-                light -= 5;
-            light = quantize_light(light);
-
             if (axis == 0) {
                 u_mm = wx;
                 v_mm = wy;
@@ -855,6 +960,28 @@ static void tri_terrain(const painter *t,
             }
             tx = fdiv(u_mm, TEX_STEP_MM);
             ty = fdiv(v_mm, TEX_STEP_MM);
+
+            /* A sea surface is written over its bed through a world-
+             * space Bayer mask: where the mask is not under the depth's
+             * opacity the bed already in the canvas shows through. */
+            if (cx != NULL && cx->wet &&
+                (int)BAYER8[mod8(fdiv(v_mm, wcell))][mod8(fdiv(u_mm, wcell))] >=
+                    water_alpha(cx, wx, wy)) {
+                dst++;
+                goto next;
+            }
+            if (has_ao && avg_nb_mm > wz) {
+                long long ao = (avg_nb_mm - wz) * 35 / TILE_MM;
+
+                if (ao > 15)
+                    ao = 15;
+                light -= (int)ao;
+            }
+            if (steep_major && pos_mod(wz, 1000) < 50)
+                light -= 10;
+            else if (steep_minor && pos_mod(wz, 250) < 30)
+                light -= 5;
+            light = quantize_light(light);
 
             if (nb > 0) {
                 unsigned b8 = BAYER8[mod8(ty)][mod8(tx)];
@@ -879,7 +1006,11 @@ static void tri_terrain(const painter *t,
                 if (light > 100)
                     light = 100;
             }
+            if (cx != NULL && cx->head >= 0 &&
+                in_shadow(cx->sh, cx->head, wx, wy))
+                light = dim_light(light);
             *dst++ = lit(rgb, light);
+        next:
             rx += rsx;
             qx += qsx;
             if (rx >= area) {
@@ -909,12 +1040,12 @@ static void face_terrain(const painter *t,
                          long long x3, long long y3, long long z3,
                          unsigned long rgb_a, int pat_a, unsigned na,
                          unsigned long rgb_b, int pat_b, unsigned nb,
-                         int has_ao, long long avg_nb_mm)
+                         int has_ao, long long avg_nb_mm, const terr_ctx *cx)
 {
     tri_terrain(t, x0, y0, z0, x1, y1, z1, x2, y2, z2,
-                rgb_a, pat_a, na, rgb_b, pat_b, nb, has_ao, avg_nb_mm);
+                rgb_a, pat_a, na, rgb_b, pat_b, nb, has_ao, avg_nb_mm, cx);
     tri_terrain(t, x0, y0, z0, x2, y2, z2, x3, y3, z3,
-                rgb_a, pat_a, na, rgb_b, pat_b, nb, has_ao, avg_nb_mm);
+                rgb_a, pat_a, na, rgb_b, pat_b, nb, has_ao, avg_nb_mm, cx);
 }
 
 static long long cached_corner(const painter *t, int cx, int cy)
@@ -1085,7 +1216,7 @@ static void skirt(const painter *t, int x, int y, int south)
             unsigned na, nb;
             unsigned long rgb_a, rgb_b = 0;
 
-            fill_pair(f, m->ref, &mat_a, &na, &mat_b, &nb);
+            fill_pair(f, m->ref, -1, &mat_a, &na, &mat_b, &nb);
             rgb_a = mat_fill(mat_a);
             if (rgb_a == 0)
                 rgb_a = m->fill;
@@ -1113,7 +1244,7 @@ static void skirt(const painter *t, int x, int y, int south)
                             rgb_a, 0);
 #else
                 face_terrain(t, x0, y0, lo, x1, y1, lo, x1, y1, a1, x0, y0, a0,
-                             rgb_a, pat_a, na, rgb_b, pat_b, nb, 0, 0);
+                             rgb_a, pat_a, na, rgb_b, pat_b, nb, 0, 0, NULL);
 #endif
             else
 #ifdef HAMLET_TRI_GRAD
@@ -1121,22 +1252,141 @@ static void skirt(const painter *t, int x, int y, int south)
                             rgb_a, 0);
 #else
                 face_terrain(t, x1, y1, lo, x0, y0, lo, x0, y0, a0, x1, y1, a1,
-                             rgb_a, pat_a, na, rgb_b, pat_b, nb, 0, 0);
+                             rgb_a, pat_a, na, rgb_b, pat_b, nb, 0, 0, NULL);
 #endif
         }
     }
 }
 
+/* The terrain context of the column (x, y): the shadows that fall on
+ * it, and no sea. */
+static void column_ctx(const painter *t, int x, int y, terr_ctx *cx)
+{
+    const hamlet_ground *g = &t->p->ground;
+
+    memset(cx, 0, sizeof *cx);
+    cx->sh = t->sh;
+    cx->head = t->sh != NULL
+                   ? t->sh->head[(y - g->y0) * g->nx + (x - g->x0)]
+                   : -1;
+    cx->x0 = (long long)x * TILE_MM;
+    cx->y0 = (long long)y * TILE_MM;
+}
+
+/* The solid under a column's sea: the mark and the fill of its topmost
+ * tile that is not water (or air). NULL if there is none. */
+static const hamlet_mark *bed_mark(const painter *t, int x, int y,
+                                   const hamlet_fill **fill)
+{
+    const hamlet_ground *g = &t->p->ground;
+    int z, kind;
+
+    for (z = g->z0 + g->nz - 1; z >= g->z0; z--) {
+        const hamlet_fill *f = hamlet_plate_fill(t->p, x, y, z);
+        const hamlet_mark *m;
+
+        if (f != NULL) {
+            if (!solid_enough(t->p, x, y, z))
+                continue;
+            m = tile_mark(t, x, y, z);
+        } else {
+            kind = hamlet_ground_kind(g, x, y, z);
+            if (kind == CHUNK_WATER)
+                continue;
+            m = tile_mark(t, x, y, z);
+        }
+        if (m != NULL && m != t->ground[CHUNK_WATER]) {
+            *fill = f;
+            return m;
+        }
+    }
+    return NULL;
+}
+
+/* Paint the bed of a sea column, with the same world-space texture as
+ * land, and fill cx with the sea's depth at its corners. 0 if the
+ * column has no bed to show (the sea is then opaque, as it was). */
+static int draw_bed(const painter *t, int x, int y, terr_ctx *cx)
+{
+    const hamlet_ground *g = &t->p->ground;
+    long long sea_mm = (long long)(t->sea + 1) * TILE_MM;
+    long long x0 = (long long)x * TILE_MM, y0 = (long long)y * TILE_MM;
+    long long b00, b10, b01, b11;
+    const hamlet_fill *f = NULL;
+    const hamlet_mark *m;
+    int mat_a, mat_b, pat_a, pat_b = PAT_NONE, ix, iy;
+    unsigned na, nb;
+    unsigned long rgb_a, rgb_b = 0;
+    size_t stride = (size_t)g->nx + 1;
+    size_t c0 = (size_t)(y - g->y0) * stride + (size_t)(x - g->x0);
+
+    if (t->bed_cor_mm == NULL)
+        return 0;
+    b00 = t->bed_cor_mm[c0];
+    b10 = t->bed_cor_mm[c0 + 1];
+    b01 = t->bed_cor_mm[c0 + stride];
+    b11 = t->bed_cor_mm[c0 + stride + 1];
+    if (b00 == LLONG_MIN || b10 == LLONG_MIN || b01 == LLONG_MIN ||
+        b11 == LLONG_MIN)
+        return 0;
+    m = bed_mark(t, x, y, &f);
+    if (m == NULL)
+        return 0;
+    fill_pair(f, m->ref, t->ground[CHUNK_WATER] != NULL
+                         ? t->ground[CHUNK_WATER]->ref : -1,
+              &mat_a, &na, &mat_b, &nb);
+    rgb_a = mat_fill(mat_a);
+    if (rgb_a == 0)
+        rgb_a = m->fill;
+    if (nb > 0) {
+        rgb_b = mat_fill(mat_b);
+        if (rgb_b == 0)
+            nb = 0;
+    }
+    pat_a = mat_pattern(mat_a, 0);
+    if (nb > 0)
+        pat_b = mat_pattern(mat_b, 0);
+    for (iy = 0; iy < PATCH; iy++) {
+        for (ix = 0; ix < PATCH; ix++) {
+            long long xa = x0 + (long long)ix * TILE_MM / PATCH;
+            long long xb = x0 + (long long)(ix + 1) * TILE_MM / PATCH;
+            long long ya = y0 + (long long)iy * TILE_MM / PATCH;
+            long long yb = y0 + (long long)(iy + 1) * TILE_MM / PATCH;
+            long long za = patch_h(b00, b10, b01, b11, ix, iy);
+            long long zb = patch_h(b00, b10, b01, b11, ix + 1, iy);
+            long long zc = patch_h(b00, b10, b01, b11, ix + 1, iy + 1);
+            long long zd = patch_h(b00, b10, b01, b11, ix, iy + 1);
+
+            face_terrain(t, xa, ya, za, xb, ya, zb, xb, yb, zc, xa, yb, zd,
+                         rgb_a, pat_a, na, rgb_b, pat_b, nb, 0, 0, cx);
+        }
+    }
+    cx->wet = 1;
+    cx->d00 = sea_mm - b00;
+    cx->d10 = sea_mm - b10;
+    cx->d01 = sea_mm - b01;
+    cx->d11 = sea_mm - b11;
+    return 1;
+}
+
 /* A column of ground: a sloped top from its four corners (the count
  * of this tile and its neighbours), and a skirt at the box's west or
- * south edge. Interior steps are the one surface, not cliffs. */
+ * south edge. Interior steps are the one surface, not cliffs. A sea
+ * column paints its bed first, so the sea can be laid over it. */
 static void column(const painter *t, int x, int y)
 {
     const hamlet_ground *g = &t->p->ground;
     long long x0 = (long long)x * TILE_MM, y0 = (long long)y * TILE_MM;
     long long h00, h10, h01, h11;
     const hamlet_mark *m = column_mark(t, x, y);
+    terr_ctx cx;
 
+    column_ctx(t, x, y, &cx);
+#ifndef HAMLET_TRI_GRAD
+    if (m != NULL && !hamlet_ground_dry(g, x, y) &&
+        !(t->stock != NULL && hamlet_plate_is_stock(t->p, x, y)))
+        draw_bed(t, x, y, &cx);
+#endif
     if (x == g->x0)
         skirt(t, x, y, 0);
     if (y == g->y0)
@@ -1165,7 +1415,7 @@ static void column(const painter *t, int x, int y)
                 const hamlet_fill *f = hamlet_plate_fill(t->p, x, y, topz);
 
                 if (f != NULL && f->used > 0) {
-                    fill_pair(f, m->ref, &mat_a, &na, &mat_b, &nb);
+                    fill_pair(f, m->ref, -1, &mat_a, &na, &mat_b, &nb);
                     rgb_a = mat_fill(mat_a);
                     if (rgb_a == 0)
                         rgb_a = m->fill;
@@ -1202,7 +1452,7 @@ static void column(const painter *t, int x, int y)
 #else
                 face_terrain(t, xa, ya, za, xb, ya, zb, xb, yb, zc, xa, yb, zd,
                              rgb_a, pat_a, na, rgb_b, pat_b, nb,
-                             has_ao, avg_nb);
+                             has_ao, avg_nb, &cx);
 #endif
             }
         }
@@ -1276,10 +1526,24 @@ static void draw_item(const painter *t, const item *it)
         hz = (long long)it->m->size[2] * it->k / PLATE_DRAW_FULL;
     }
 
+    /* A decal lying in a shadow is lit as the ground under it is. */
+    if (it->decal && t->sh != NULL && t->dim != NULL) {
+        const hamlet_ground *g = &t->p->ground;
+        long long tx = fdiv(it->x, TILE_MM), ty = fdiv(it->y, TILE_MM);
+
+        if (tx >= g->x0 && tx < g->x0 + g->nx &&
+            ty >= g->y0 && ty < g->y0 + g->ny)
+            *t->dim = in_shadow(t->sh,
+                                t->sh->head[(ty - g->y0) * g->nx +
+                                            (tx - g->x0)],
+                                it->x, it->y);
+    }
     if (it->m->shape == HAMLET_SHAPE_RECT)
         box(t, it, hx, hy, hz);
     else
         drum(t, it, hx, hy, hz);
+    if (t->dim != NULL)
+        *t->dim = 0;
 }
 
 /* ---------------------------------------------------------------- */
@@ -1487,6 +1751,7 @@ static int casts_shade(const hamlet_mark *m)
     return k != NULL && k->piece >= 0 && k->bears <= 0;
 }
 
+#ifdef HAMLET_TRI_GRAD
 static void add_shade_tri(items *s, const hamlet_plate *p, const hamlet_mark *m,
                           long long x0, long long y0, long long z0,
                           long long x1, long long y1, long long z1,
@@ -1533,60 +1798,316 @@ static void add_shade_tri(items *s, const hamlet_plate *p, const hamlet_mark *m,
     it->seq = s->n++;
     it->turn = turn_of(p, cx, cy, 0, 0);
 }
+#endif
 
-/* Opaque ellipses on the ground, from the foot toward the sun's
- * opposite, one for each tree, founder and lying stack. */
-static void spawn_shadows(items *s, const painter *t)
+/* Project a world point along the fixed sun onto the plane z = zg.
+ * The light comes from (SUN_X, SUN_Y, SUN_Z), so a shadow falls the
+ * other way. Later this will sit under the real lighting model. */
+static void project_sun(long long x, long long y, long long z, long long zg,
+                        long long *ox, long long *oy)
+{
+    long long dz = z - zg;
+
+    *ox = x - rdiv(dz * SUN_X, SUN_Z);
+    *oy = y - rdiv(dz * SUN_Y, SUN_Z);
+}
+
+/* Keep the side of the line coord <= a (axis 0: x, 1: y). */
+static int clip_le(shade_xy *dst, const shade_xy *src, int n,
+                   int axis, long long a)
+{
+    int i, m = 0;
+
+    if (n <= 0)
+        return 0;
+    for (i = 0; i < n; i++) {
+        shade_xy p = src[i], q = src[(i + 1) % n];
+        long long cp = axis ? p.y : p.x, cq = axis ? q.y : q.x;
+        int pin = cp <= a, qin = cq <= a;
+
+        if (pin)
+            dst[m++] = p;
+        if (pin != qin) {
+            long long d = cq - cp;
+
+            if (d == 0)
+                continue;
+            dst[m].x = p.x + rdiv((a - cp) * (q.x - p.x), d);
+            dst[m].y = p.y + rdiv((a - cp) * (q.y - p.y), d);
+            m++;
+        }
+    }
+    return m;
+}
+
+static int clip_ge(shade_xy *dst, const shade_xy *src, int n,
+                   int axis, long long a)
+{
+    int i, m = 0;
+
+    if (n <= 0)
+        return 0;
+    for (i = 0; i < n; i++) {
+        shade_xy p = src[i], q = src[(i + 1) % n];
+        long long cp = axis ? p.y : p.x, cq = axis ? q.y : q.x;
+        int pin = cp >= a, qin = cq >= a;
+
+        if (pin)
+            dst[m++] = p;
+        if (pin != qin) {
+            long long d = cq - cp;
+
+            if (d == 0)
+                continue;
+            dst[m].x = p.x + rdiv((a - cp) * (q.x - p.x), d);
+            dst[m].y = p.y + rdiv((a - cp) * (q.y - p.y), d);
+            m++;
+        }
+    }
+    return m;
+}
+
+/* In-place monotone chain. pts must have room for n points, n <= 64. */
+static int xy_cmp(const void *a, const void *b)
+{
+    const shade_xy *p = a, *q = b;
+
+    if (p->x != q->x)
+        return (p->x > q->x) - (p->x < q->x);
+    return (p->y > q->y) - (p->y < q->y);
+}
+
+static long long xy_cross(shade_xy o, shade_xy a, shade_xy b)
+{
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+static int convex_hull(shade_xy *pts, int n)
+{
+    shade_xy tmp[64];
+    int i, k, m;
+
+    if (n < 3)
+        return n;
+    if (n > 64)
+        n = 64;
+    qsort(pts, (size_t)n, sizeof *pts, xy_cmp);
+    k = 0;
+    for (i = 0; i < n; i++) {
+        while (k >= 2 && xy_cross(tmp[k - 2], tmp[k - 1], pts[i]) <= 0)
+            k--;
+        tmp[k++] = pts[i];
+    }
+    m = k + 1;
+    for (i = n - 2; i >= 0; i--) {
+        while (k >= m && xy_cross(tmp[k - 2], tmp[k - 1], pts[i]) <= 0)
+            k--;
+        tmp[k++] = pts[i];
+    }
+    k--;
+    for (i = 0; i < k; i++)
+        pts[i] = tmp[i];
+    return k;
+}
+
+/* Keep a convex polygon (counter-clockwise, already clipped to the
+ * tile) on that tile's chain of shadows. */
+static void shade_add(shade_set *ss, int tile, const shade_xy *v, int n)
+{
+    shade_poly *q;
+    int i;
+
+    if (ss->failed || n < 3 || n > SHADE_MAXV)
+        return;
+    if (ss->n == ss->cap) {
+        int cap = ss->cap ? 2 * ss->cap : 256;
+        shade_poly *poly = realloc(ss->poly, (size_t)cap * sizeof *poly);
+        int *next;
+
+        if (poly == NULL) {
+            ss->failed = 1;
+            return;
+        }
+        ss->poly = poly;
+        next = realloc(ss->next, (size_t)cap * sizeof *next);
+        if (next == NULL) {
+            ss->failed = 1;
+            return;
+        }
+        ss->next = next;
+        ss->cap = cap;
+    }
+    q = &ss->poly[ss->n];
+    q->n = n;
+    q->xmin = q->xmax = v[0].x;
+    q->ymin = q->ymax = v[0].y;
+    for (i = 0; i < n; i++) {
+        q->v[i] = v[i];
+        if (v[i].x < q->xmin) q->xmin = v[i].x;
+        if (v[i].x > q->xmax) q->xmax = v[i].x;
+        if (v[i].y < q->ymin) q->ymin = v[i].y;
+        if (v[i].y > q->ymax) q->ymax = v[i].y;
+    }
+    ss->next[ss->n] = ss->head[tile];
+    ss->head[tile] = ss->n;
+    ss->n++;
+}
+
+/* Clip a ground polygon to each tile it covers. On the default path
+ * the pieces are kept per tile, and the column that owns a tile
+ * darkens its own samples inside them, so painter's order is the
+ * terrain's. With HAMLET_TRI_GRAD (terrain is not sampled) each piece
+ * is an opaque blot instead, painted with that column. */
+static void shade_poly_on_ground(items *s, shade_set *ss, const painter *t,
+                                 const hamlet_mark *gm,
+                                 shade_xy *pts, int npts)
 {
     const hamlet_plate *p = t->p;
+    const hamlet_ground *g = &p->ground;
+    long long xmin, xmax, ymin, ymax;
+    int tx0, ty0, tx1, ty1, tx, ty, i;
+
+    npts = convex_hull(pts, npts);
+    if (npts < 3)
+        return;
+    xmin = xmax = pts[0].x;
+    ymin = ymax = pts[0].y;
+    for (i = 1; i < npts; i++) {
+        if (pts[i].x < xmin) xmin = pts[i].x;
+        if (pts[i].x > xmax) xmax = pts[i].x;
+        if (pts[i].y < ymin) ymin = pts[i].y;
+        if (pts[i].y > ymax) ymax = pts[i].y;
+    }
+    tx0 = (int)fdiv(xmin, TILE_MM);
+    ty0 = (int)fdiv(ymin, TILE_MM);
+    tx1 = (int)fdiv(xmax, TILE_MM);
+    ty1 = (int)fdiv(ymax, TILE_MM);
+    if (tx0 < g->x0) tx0 = g->x0;
+    if (ty0 < g->y0) ty0 = g->y0;
+    if (tx1 > g->x0 + g->nx - 1) tx1 = g->x0 + g->nx - 1;
+    if (ty1 > g->y0 + g->ny - 1) ty1 = g->y0 + g->ny - 1;
+    for (ty = ty0; ty <= ty1; ty++) {
+        for (tx = tx0; tx <= tx1; tx++) {
+            const hamlet_mark *tm = column_mark(t, tx, ty);
+            shade_xy a[64], b[64], *src, *dst;
+            long long xlo = (long long)tx * TILE_MM;
+            long long ylo = (long long)ty * TILE_MM;
+            long long xhi = xlo + TILE_MM;
+            long long yhi = ylo + TILE_MM;
+            int n, k;
+
+            if (tm == NULL)
+                tm = gm;
+            if (tm == NULL)
+                continue;
+            for (i = 0; i < npts; i++)
+                a[i] = pts[i];
+            n = npts;
+            src = a;
+            dst = b;
+            n = clip_ge(dst, src, n, 0, xlo);
+            src = dst; dst = (dst == a) ? b : a;
+            n = clip_le(dst, src, n, 0, xhi);
+            src = dst; dst = (dst == a) ? b : a;
+            n = clip_ge(dst, src, n, 1, ylo);
+            src = dst; dst = (dst == a) ? b : a;
+            n = clip_le(dst, src, n, 1, yhi);
+            src = dst;
+            if (n < 3)
+                continue;
+#ifndef HAMLET_TRI_GRAD
+            (void)s;
+            (void)k;
+            shade_add(ss, (ty - g->y0) * g->nx + (tx - g->x0), src, n);
+#else
+            (void)ss;
+            for (k = 1; k + 1 < n; k++)
+                add_shade_tri(s, p, tm,
+                              src[0].x, src[0].y,
+                              hamlet_plate_surface_mm(p, src[0].x, src[0].y),
+                              src[k].x, src[k].y,
+                              hamlet_plate_surface_mm(p, src[k].x, src[k].y),
+                              src[k + 1].x, src[k + 1].y,
+                              hamlet_plate_surface_mm(p, src[k + 1].x,
+                                                      src[k + 1].y));
+#endif
+        }
+    }
+}
+
+/* Opaque blots: the sun-projection of a disc (the cylinder drum()
+ * draws: trunk and crown are that one solid today) onto the foot
+ * plane, then lifted to the ground. */
+static void shade_disc(items *s, shade_set *ss, const painter *t, const hamlet_mark *gm,
+                       long long x, long long y, long long z,
+                       long long hx, long long hy, long long hz)
+{
+    shade_xy pts[2 * RING];
+    int i;
+
+    for (i = 0; i < RING; i++) {
+        long long px = x + rdiv(hx * ring_cos(i), 65536);
+        long long py = y + rdiv(hy * ring_sin(i), 65536);
+
+        project_sun(px, py, z, z, &pts[i].x, &pts[i].y);
+        project_sun(px, py, z + hz, z, &pts[i + RING].x, &pts[i + RING].y);
+    }
+    shade_poly_on_ground(s, ss, t, gm, pts, 2 * RING);
+}
+
+/* Opaque blots: the sun-projection of a box, as box() draws it. */
+static void shade_rect(items *s, shade_set *ss, const painter *t, const hamlet_mark *gm,
+                       long long x, long long y, long long z,
+                       long long hx, long long hy, long long hz)
+{
+    shade_xy pts[8];
+    int i = 0, xi, yi, zi;
+
+    for (xi = 0; xi < 2; xi++) {
+        for (yi = 0; yi < 2; yi++) {
+            for (zi = 0; zi < 2; zi++) {
+                project_sun(x + (xi ? hx : -hx), y + (yi ? hy : -hy),
+                            z + (zi ? hz : 0), z, &pts[i].x, &pts[i].y);
+                i++;
+            }
+        }
+    }
+    shade_poly_on_ground(s, ss, t, gm, pts, 8);
+}
+
+/* Opaque blots on the ground: the sun-projection of each tree,
+ * founder and lying stack, as that item is drawn. */
+static void spawn_shadows(items *s, shade_set *ss, const painter *t)
+{
     int i, n0 = s->n;
 
     for (i = 0; i < n0 && !s->failed; i++) {
         const item *it = &s->list[i];
-        long long hx, hy, hz, sx, sy, cx, cy, hl, hw, mx, my, mz;
+        long long hx, hy, hz, sx, sy, cx, cy;
         const hamlet_mark *gm;
-        int tile_x, tile_y, j;
+        int tile_x, tile_y;
 
         if (it->shade || it->decal || !casts_shade(it->m))
             continue;
         hx = (long long)it->m->size[0] * it->k / (2 * PLATE_DRAW_FULL);
         hy = (long long)it->m->size[1] * it->k / (2 * PLATE_DRAW_FULL);
         hz = (long long)it->m->size[2] * it->k / PLATE_DRAW_FULL;
-        if (hx < 50)
-            hx = 50;
-        if (hy < 50)
-            hy = 50;
-        sx = it->x - rdiv(hz * SUN_X, SUN_Z);
-        sy = it->y - rdiv(hz * SUN_Y, SUN_Z);
+        if (hx < 1)
+            hx = 1;
+        if (hy < 1)
+            hy = 1;
+        project_sun(it->x, it->y, it->z + hz, it->z, &sx, &sy);
         cx = (it->x + sx) / 2;
         cy = (it->y + sy) / 2;
-        hl = rdiv(hz * SUN_XY, SUN_Z * 2) + (hx > hy ? hx : hy);
-        hw = ((hx > hy ? hx : hy) * 5 + 2) / 4;
         tile_x = (int)fdiv(cx, TILE_MM);
         tile_y = (int)fdiv(cy, TILE_MM);
         gm = column_mark(t, tile_x, tile_y);
         if (gm == NULL)
             continue;
-        mx = cx;
-        my = cy;
-        mz = hamlet_plate_surface_mm(p, mx, my);
-        for (j = 0; j < RING; j++) {
-            long long x1, y1, z1, x2, y2, z2;
-            long c1 = ring_cos(j), s1 = ring_sin(j);
-            long c2 = ring_cos(j + 1), s2 = ring_sin(j + 1);
-
-            x1 = cx + rdiv((-SUN_X) * hl * c1 + (SUN_Y) * hw * s1,
-                           (long long)SUN_XY * 65536);
-            y1 = cy + rdiv((-SUN_Y) * hl * c1 + (-SUN_X) * hw * s1,
-                           (long long)SUN_XY * 65536);
-            x2 = cx + rdiv((-SUN_X) * hl * c2 + (SUN_Y) * hw * s2,
-                           (long long)SUN_XY * 65536);
-            y2 = cy + rdiv((-SUN_Y) * hl * c2 + (-SUN_X) * hw * s2,
-                           (long long)SUN_XY * 65536);
-            z1 = hamlet_plate_surface_mm(p, x1, y1);
-            z2 = hamlet_plate_surface_mm(p, x2, y2);
-            add_shade_tri(s, p, gm, mx, my, mz, x1, y1, z1, x2, y2, z2);
-        }
+        if (it->m->shape == HAMLET_SHAPE_RECT)
+            shade_rect(s, ss, t, gm, it->x, it->y, it->z, hx, hy, hz);
+        else
+            shade_disc(s, ss, t, gm, it->x, it->y, it->z, hx, hy, hz);
     }
 }
 
@@ -1810,13 +2331,26 @@ static int column_may_show(const painter *t, int x, int y)
     return 1;
 }
 
+/* Let go of everything plate_draw made for one frame. */
+static void draw_free(painter *t, items *s, shade_set *ss)
+{
+    free((void *)t->col_ao_mm);
+    free((void *)t->corner_mm);
+    free((void *)t->bed_cor_mm);
+    free(s->list);
+    free(ss->poly);
+    free(ss->next);
+    free(ss->head);
+}
+
 int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
 {
     const hamlet_tab_world *wd = hamlet_tab_world_get();
     const hamlet_ground *g;
     painter t;
     items s;
-    int x, y, k, next = 0;
+    shade_set ss;
+    int x, y, k, next = 0, dim = 0;
     long turn = 0;
 
     if (p == NULL || v == NULL || f == NULL || wd == NULL ||
@@ -1860,14 +2394,19 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
         long long *col_raw = malloc(ncol * sizeof *col_raw);
         long long *col_ao = malloc(ncol * sizeof *col_ao);
         long long *cor = malloc(ncor * sizeof *cor);
+        long long *bcor = malloc(ncor * sizeof *bcor);
+        long long *bed = malloc(ncol * sizeof *bed);
         unsigned char *dry = malloc(ncol * sizeof *dry);
         long long sea_mm = (long long)(t.sea + 1) * TILE_MM;
         int cy, cx;
 
-        if (col_raw == NULL || col_ao == NULL || cor == NULL || dry == NULL) {
+        if (col_raw == NULL || col_ao == NULL || cor == NULL ||
+            bcor == NULL || bed == NULL || dry == NULL) {
             free(col_raw);
             free(col_ao);
             free(cor);
+            free(bcor);
+            free(bed);
             free(dry);
             errno = ENOMEM;
             return -1;
@@ -1881,6 +2420,18 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
 
                 dry[idx] = (unsigned char)(is_dry ? 1 : 0);
                 col_raw[idx] = h;
+                /* The solid under a sea column, never above the sea. With
+                 * no matter grid the column's solid is the land's top. */
+                if (is_dry) {
+                    bed[idx] = LLONG_MIN;
+                } else {
+                    long long b = p->matter.tile != NULL
+                                      ? h
+                                      : (long long)(hamlet_ground_top(g, x, y) + 1) *
+                                            TILE_MM;
+
+                    bed[idx] = (b == LLONG_MIN || b > sea_mm) ? sea_mm : b;
+                }
                 col_ao[idx] = (!is_dry && h != LLONG_MIN && h < sea_mm)
                                   ? sea_mm
                                   : h;
@@ -1891,8 +2442,8 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
                 static const int off[4][2] = {
                     { -1, -1 }, { 0, -1 }, { -1, 0 }, { 0, 0 }
                 };
-                int i, land_n = 0, wet = 0;
-                long long sum = 0;
+                int i, land_n = 0, wet = 0, bed_n = 0;
+                long long sum = 0, bsum = 0;
                 size_t cidx = (size_t)(cy - g->y0) * (size_t)(g->nx + 1) +
                               (size_t)(cx - g->x0);
 
@@ -1907,6 +2458,8 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
                           (size_t)(nx - g->x0);
                     if (!dry[idx]) {
                         wet = 1;
+                        bsum += bed[idx];
+                        bed_n++;
                         continue;
                     }
                     h = col_raw[idx];
@@ -1921,35 +2474,43 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
                     cor[cidx] = sea_mm;
                 else
                     cor[cidx] = sum / land_n;
+                /* A corner of the sea bed meets the land at the shore, at
+                 * sea level; wholly under water it is the mean of the beds. */
+                if (land_n > 0 && wet)
+                    bcor[cidx] = sea_mm;
+                else if (bed_n > 0 && land_n == 0)
+                    bcor[cidx] = bsum / bed_n;
+                else
+                    bcor[cidx] = LLONG_MIN;
             }
         }
         free(col_raw);
         free(dry);
+        free(bed);
         t.col_ao_mm = col_ao;
         t.corner_mm = cor;
+        t.bed_cor_mm = bcor;
     }
     memset(&s, 0, sizeof s);
+    memset(&ss, 0, sizeof ss);
+    ss.ntile = g->nx * g->ny;
+    ss.head = malloc((size_t)ss.ntile * sizeof *ss.head);
+    if (ss.head == NULL) {
+        draw_free(&t, &s, &ss);
+        errno = ENOMEM;
+        return -1;
+    }
+    for (k = 0; k < ss.ntile; k++)
+        ss.head[k] = -1;
+    t.sh = &ss;
+    t.dim = &dim;
     gather(&s, p);
-    if (s.failed) {
-        free((void *)t.col_ao_mm);
-        free((void *)t.corner_mm);
-        free(s.list);
-        errno = ENOMEM;
-        return -1;
-    }
-    spawn_decals(&s, &t);
-    if (s.failed) {
-        free((void *)t.col_ao_mm);
-        free((void *)t.corner_mm);
-        free(s.list);
-        errno = ENOMEM;
-        return -1;
-    }
-    spawn_shadows(&s, &t);
-    if (s.failed) {
-        free((void *)t.col_ao_mm);
-        free((void *)t.corner_mm);
-        free(s.list);
+    if (!s.failed)
+        spawn_decals(&s, &t);
+    if (!s.failed)
+        spawn_shadows(&s, &ss, &t);
+    if (s.failed || ss.failed) {
+        draw_free(&t, &s, &ss);
         errno = ENOMEM;
         return -1;
     }
@@ -1967,9 +2528,7 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
                 draw_item(&t, &s.list[next]);
         }
     }
-    free((void *)t.col_ao_mm);
-    free((void *)t.corner_mm);
-    free(s.list);
+    draw_free(&t, &s, &ss);
     return 0;
 }
 
@@ -1983,9 +2542,13 @@ int plate_draw_palette(sigl_palette *pal)
     for (i = 0; i < hamlet_tab_mark_count(); i++) {
         unsigned long fill = hamlet_tab_mark(i)->fill;
 
+#ifdef HAMLET_TRI_GRAD
         if (sigl_palette_add(pal, lit(fill, LIGHT_SHADE)) < 0)
             return -1;
-        for (light = LIGHT_MIN; light <= 100; light += LIGHT_STEP) {
+#endif
+        /* The ramp, and below it the shadowed steps (a sample in a
+         * shadow is lit LIGHT_DIM_DROP lower, down to LIGHT_DIM_MIN). */
+        for (light = LIGHT_DIM_MIN; light <= 100; light += LIGHT_STEP) {
             if (sigl_palette_add(pal, lit(fill, light)) < 0)
                 return -1;
         }

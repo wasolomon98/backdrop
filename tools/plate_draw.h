@@ -24,14 +24,23 @@
  * gap and no overlap, and the same plate gives the same pixels on
  * any machine. Fills are exact: every pixel is one of the colours
  * plate_draw_palette names, which is what sigl's gif target asks
- * for (188 colours, 68 free). Terrain is painted by a per-sample
+ * for (222 colours, 34 free). Terrain is painted by a per-sample
  * integer rasterizer that follows sigl_tri_fx's fill rule: mixed
  * tiles are a world-space Bayer mix of their two largest materials;
  * cavity AO and slope contours grade the Lambert light (a fixed sun
  * plus ambient); triplanar 8x8 ramp-shift patterns; and seeded
  * decals sit on dry level ground. Items, drums and boxes stay on
- * solid sigl_tri_fx. Opaque drop shadows sit on the ground along
- * the sun.
+ * solid sigl_tri_fx.
+ *
+ * Shadows fall onto the surface, not over it: a tree's or a body's
+ * shadow is a polygon on the ground along the sun, and each terrain
+ * sample inside it is lit 30 per cent lower on its own material's
+ * ramp (not below 40), so its grain, dither and contours still show.
+ * The sea is a layer over its bed: the bed is painted first, then the
+ * sea surface is written over it through an ordered (Bayer) mask,
+ * a world-space screen door whose opacity runs from 10/64 at the
+ * shore to 48/64 at four metres of depth. A palettized frame (and a
+ * GIF) has no partial alpha, so this needs no colour of its own.
  *
  * Reads the plate and changes nothing; looks into no chunk
  * (GAME-50i). Needs sigl (../sigl, a sibling house library).
@@ -83,8 +92,9 @@ int plate_draw_scale(const hamlet_mark *m, long long num, long long den);
  * or out of memory (ENOMEM), with nothing promised of the canvas. */
 int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f);
 /* Every colour a picture can hold: the paper, plus each unique mark
- * fill at the drop-shadow shade and at the 5% light ramp from 55 to
- * 100 (188 colours, 68 free). 0, or -1 if there are more than a
+ * fill at the 5% light ramp from 40 to 100: 55 to 100 for the lit
+ * ground and 40 to 50 for a sample in a shadow (222 colours, 34
+ * free). 0, or -1 if there are more than a
  * palette holds. */
 int plate_draw_palette(sigl_palette *pal);
 
