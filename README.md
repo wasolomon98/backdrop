@@ -34,7 +34,7 @@ To look at the plate locally:
 
     make -C ../sigl libsigl.a && make view     # or: make view SIGL=DIR
     bin/hamlet-view --seed 1 --ticks 0 --tile 16 -s 640x360 -o ppm:plate.ppm
-    bin/hamlet-view --seed 1 --ticks 200 --tile 16 -s 640x360 -o gif:plate.gif
+    bin/hamlet-view --seed 1 --days 3 --every 192 --delay 240 --loop --tile 8 -s 640x360 -o gif:plate.gif
 
 `ppm:PATH` is the last frame; `gif:PATH` is the run. A live window uses
 spellbook's `frame` and `-o shm:...` (see The plate in the round).
@@ -786,9 +786,9 @@ the requests after this one.
 
     make -C ../sigl libsigl.a && make view    # or: make view SIGL=DIR
     bin/hamlet-view --seed 1 --ticks 0 --tile 8 -o ppm:plate.ppm
-    bin/hamlet-view --seed 1 --days 2 --every 96 --speed 400 -o gif:two-days.gif
+    bin/hamlet-view --seed 1 --days 3 --every 192 --delay 240 --loop -o gif:three-days.gif
     frame -w -c "$XDG_RUNTIME_DIR/sigl/hamlet" &
-    bin/hamlet-view --seed 1 --days 3 -o "shm:$XDG_RUNTIME_DIR/sigl/hamlet"
+    bin/hamlet-view --seed 1 --days 3 --loop -o "shm:$XDG_RUNTIME_DIR/sigl/hamlet"
 
 Request E1-01a. The plate is a grid of cubes a metre on a side, and
 `hamlet-view` draws it as one: every column of ground with its top
@@ -862,7 +862,17 @@ target (`include/sigl.h`):
   may start in either order. Ctrl-C finishes the frame in hand. This
   reads the wall clock for its pace; the plate does not.
 - `gif:PATH`: every frame as a looping GIF at that pace, through
-  sigl's gif target.
+  sigl's gif target, or at `--delay N` milliseconds a frame when
+  that flag is given. 240 ms is a calm watch (half of the 120 ms
+  that `--every 192 --speed 400` had been producing).
+
+`--loop` is a demo watch: when the stockpile is full and cannot grow,
+and every creature has halted (idle, with nothing to do) for four
+waits, the plate is closed and opened again from the same seed, and a
+line is written on stderr. The tick itself is unchanged; a run
+without `--loop` stays byte-identical to one from before this flag.
+`--days` and `--ticks` still bound the whole run, including after a
+reset.
 
 `-s WxH` is the picture where the surface has no size of its own
 (1280x720). The flags are refused by name; the form reads no stdin.

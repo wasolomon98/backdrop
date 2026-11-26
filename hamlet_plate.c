@@ -865,6 +865,34 @@ long long hamlet_plate_idle_ticks(const hamlet_plate *p)
     return sum;
 }
 
+int hamlet_plate_halted(const hamlet_plate *p)
+{
+    int i, n, bodies;
+
+    if (p == NULL || hamlet_pl_nstock(p) == 0)
+        return 0;
+    if (hamlet_plate_stock_can_grow(p))
+        return 0;
+    n = hamlet_pl_nstock(p);
+    for (i = 0; i < n; i++) {
+        if (hamlet_pl_stock_free(p, i) > 0)
+            return 0;
+    }
+    bodies = 0;
+    for (i = 0; i < p->ncreature; i++) {
+        const hamlet_creature *c = &p->creature[i];
+
+        if (c->id == 0)
+            continue;
+        bodies++;
+        if (!c->idle || c->job != HAMLET_JOB_NONE)
+            return 0;
+        if (c->act != HAMLET_ACT_NONE && c->act != HAMLET_ACT_WAITING)
+            return 0;
+    }
+    return bodies > 0;
+}
+
 int hamlet_plate_look(hamlet_plate *p, int x, int y, int z, hamlet_look *out)
 {
     int count[HAMLET_TAB_KINDS], col = pl_col(p, x, y), k, i;

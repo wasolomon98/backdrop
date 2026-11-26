@@ -7,7 +7,9 @@
  * canvas, which spellbook's frame presents on the Wayland display,
  * or a GIF. The drawing is tools/plate_draw.c's. This file is flags,
  * the loop and the pace; with the shared canvas it reads the wall
- * clock to keep the pace, and the plate does not.
+ * clock to keep the pace, and the plate does not. --delay sets a
+ * frame's time in milliseconds; --loop restarts the seed when the
+ * plate is halted, after a short settle, and says so on stderr.
  *
  * The shared canvas is written as backdrop writes it, which is the
  * house's way: the canvas that is there is taken at its own size;
@@ -50,6 +52,8 @@ typedef struct {
     long long ticks, days;      /* -1: not given */
     long every;                 /* ticks between two frames */
     long speed;                 /* times the pace of bodies */
+    long delay;                 /* ms a frame is shown; -1: from every/speed */
+    int loop;                   /* 1: restart the seed when the plate halts */
     int tile;
     int have_at, at_x, at_y;
     int w, h;
@@ -89,8 +93,9 @@ static void usage(FILE *out)
 {
     fputs("usage: hamlet-view [--seed N] (--ticks N | --days N) [--every N]"
           " [--speed N]\n"
-          "                   [--tile N] [--at X,Y] [-s WxH] [-o HINT]"
-          " [--edition NAME]\n"
+          "                   [--delay N] [--loop] [--tile N] [--at X,Y]"
+          " [-s WxH] [-o HINT]\n"
+          "                   [--edition NAME]\n"
           "       hamlet-view -h | --help\n", out);
 }
 
@@ -109,7 +114,13 @@ static void help(void)
           "                           size, at --speed times the pace of\n"
           "                           bodies (40; 1 to 1000)\n"
           "                gif:PATH   every frame, as a looping GIF at\n"
-          "                           that pace\n"
+          "                           that pace, or at --delay\n"
+          "  --delay N   milliseconds a frame is held (20 to 60000).\n"
+          "              The default is --every times a tick, over\n"
+          "              --speed. 240 is a calm watch of the demo.\n"
+          "  --loop      when the stockpile is full and every creature\n"
+          "              has halted, restart from the seed after a\n"
+          "              short settle, and say so on stderr\n"
           "  -s WxH      the picture, in pixels (1280x720), where the\n"
           "              surface has no size of its own\n"
           "  --tile N    pixels across a tile: 8 to 128, a multiple of 8\n"
@@ -157,6 +168,79 @@ static int pair(const char *s, char mark, long long lo, long long hi,
     left[m - s] = '\0';
     return number(left, lo, hi, a) != 0 || number(m + 1, lo, hi, b) != 0
                ? -1 : 0;
+}
+
+enum {
+    DELAY_MIN_MS = 20,
+    DELAY_MAX_MS = 60000
+};
+
+/* A frame lasts as long as its ticks do, at the pace asked for, or
+ * --delay milliseconds when that flag is given. */
+static long view_frame_ms(const options *o, const hamlet_tab_time *tm)
+{
+    long frame_ms;
+
+    if (o->delay >= 0)
+        return o->delay;
+    frame_ms = o->every * tm->tick_ms / o->speed;
+    if (frame_ms < 1)
+        frame_ms = 1;
+    return frame_ms;
+}
+
+static unsigned gif_cs(long frame_ms)
+{
+    long cs = frame_ms / 10;
+
+    return (unsigned)(cs < 2 ? 2 : cs);
+}
+
+static void aim_view(const options *o, const hamlet_plate *p, plate_view *v)
+{
+    if (o->have_at)
+        plate_view_at(p, o->tile, o->at_x, o->at_y, v);
+    else
+        plate_view_home(p, o->tile, v);
+}
+
+/* Four waits: long enough that a brief all-idle tick is not a reset,
+ * and taken from the plate (the wait verb), not from the clock of
+ * the run. */
+static long settle_ticks(void)
+{
+    const hamlet_verb *v = hamlet_tab_verb(HAMLET_DO_WAIT);
+    long t = (v != NULL && v->time_ticks > 0) ? v->time_ticks : 4;
+
+    return t * 4;
+}
+
+/* 0: no reset. 1: the seed was opened again. -1: the reopen failed. */
+static int demo_reset(const options *o, hamlet_plate *p, plate_view *v,
+                      long *settled, int *loops)
+{
+    int why;
+
+    if (!o->loop)
+        return 0;
+    if (!hamlet_plate_halted(p)) {
+        *settled = 0;
+        return 0;
+    }
+    (*settled)++;
+    if (*settled < settle_ticks())
+        return 0;
+    fprintf(stderr, PROG ": reset at tick %lld, loop %d\n",
+            p->tick, *loops + 1);
+    hamlet_plate_close(p);
+    if (hamlet_plate_open(p, o->seed, o->edition, &why) != 0) {
+        refuse("no plate for that seed", hamlet_plate_error_text(why));
+        return -1;
+    }
+    aim_view(o, p, v);
+    *settled = 0;
+    (*loops)++;
+    return 1;
 }
 
 static int out_kind(const char *hint)
@@ -415,8 +499,9 @@ static int run_gif_grad(const options *o)
     sigl_palette pal;
     sigl_target *target = NULL;
     long long ticks, i;
-    long frame_ms, cs;
-    int why, rc = 0, overflow = 0, nframe = 0, cap = 0, k;
+    long frame_ms, settled = 0;
+    unsigned cs;
+    int why, rc = 0, overflow = 0, nframe = 0, cap = 0, k, loops = 0;
     char pngpath[4096];
 
     if (plate_draw_load() != 0)
@@ -427,12 +512,8 @@ static int run_gif_grad(const options *o)
     if (o->days >= 0 && o->days > HAMLET_PLATE_TICKS_MAX / tm->ticks_per_day)
         return refuse("bad days", "too many");
     ticks = o->days >= 0 ? o->days * tm->ticks_per_day : o->ticks;
-    frame_ms = o->every * tm->tick_ms / o->speed;
-    if (frame_ms < 1)
-        frame_ms = 1;
-    cs = frame_ms / 10;
-    if (cs < 2)
-        cs = 2;
+    frame_ms = view_frame_ms(o, tm);
+    cs = gif_cs(frame_ms);
     own = sigl_canvas_alloc(o->w, o->h);
     if (own == NULL)
         return refuse("cannot open the target", o->out);
@@ -440,10 +521,7 @@ static int run_gif_grad(const options *o)
         sigl_canvas_free(own);
         return refuse("no plate for that seed", hamlet_plate_error_text(why));
     }
-    if (o->have_at)
-        plate_view_at(&p, o->tile, o->at_x, o->at_y, &v);
-    else
-        plate_view_home(&p, o->tile, &v);
+    aim_view(o, &p, &v);
     v.dither_bits = 4;
     sigl_palette_init(&pal);
     for (i = 0; rc == 0 && i <= ticks; i++) {
@@ -457,8 +535,7 @@ static int run_gif_grad(const options *o)
             rc = 1;
             break;
         }
-        if (i % o->every != 0)
-            continue;
+        if (i % o->every == 0) {
         if (plate_draw(&p, &v, own) != 0) {
             rc = refuse("cannot draw", strerror(errno));
             break;
@@ -485,6 +562,47 @@ static int run_gif_grad(const options *o)
             memcpy(sigl_px(snap, 0, y), sigl_px(own, 0, y),
                    (size_t)own->w * 4);
         frame[nframe++] = snap;
+        }
+        k = demo_reset(o, &p, &v, &settled, &loops);
+        if (k < 0) {
+            rc = 1;
+            break;
+        }
+        if (k == 1)
+            v.dither_bits = 4;
+        /* A reset mid-stride still writes the fresh plate, so the
+         * GIF shows the restart. */
+        if (k == 1) {
+            sigl_canvas *snap;
+            int y;
+
+            if (plate_draw(&p, &v, own) != 0) {
+                rc = refuse("cannot draw", strerror(errno));
+                break;
+            }
+            if (!overflow && pal_add_canvas(&pal, own) != 0)
+                overflow = 1;
+            if (nframe == cap) {
+                int ncap = cap ? cap * 2 : 16;
+                sigl_canvas **list = realloc(frame, (size_t)ncap * sizeof *list);
+
+                if (list == NULL) {
+                    rc = refuse("cannot draw", "out of memory");
+                    break;
+                }
+                frame = list;
+                cap = ncap;
+            }
+            snap = sigl_canvas_alloc(own->w, own->h);
+            if (snap == NULL) {
+                rc = refuse("cannot draw", "out of memory");
+                break;
+            }
+            for (y = 0; y < own->h; y++)
+                memcpy(sigl_px(snap, 0, y), sigl_px(own, 0, y),
+                       (size_t)own->w * 4);
+            frame[nframe++] = snap;
+        }
     }
     hamlet_plate_close(&p);
     if (rc == 0 && overflow) {
@@ -515,6 +633,51 @@ static int run_gif_grad(const options *o)
 
 #endif
 
+/* One frame to the surface or the GIF target. 0, or 1 after a refusal. */
+static int run_emit(const options *o, int kind, hamlet_plate *p, plate_view *v,
+                    sigl_surface **surface, sigl_target *target,
+                    sigl_canvas **own, char *path, ino_t *ino, long frame_ms,
+                    struct timespec *next)
+{
+    sigl_canvas *f;
+
+    if (kind == OUT_SHM && canvas_inode(path) != *ino) {
+        /* frame made a new canvas: follow it. */
+        *ino = canvas_inode(path);
+        sigl_close(*surface);
+        *surface = sigl_open(o->w, o->h, o->out);
+        if (*surface == NULL)
+            return refuse("cannot reopen the surface", o->out);
+    }
+    f = kind == OUT_GIF ? *own : sigl_surface_canvas(*surface);
+    if (kind == OUT_SHM) {
+        if (*own == NULL || (*own)->w != f->w || (*own)->h != f->h) {
+            sigl_canvas_free(*own);
+            *own = sigl_canvas_alloc(f->w, f->h);
+        }
+        if (*own == NULL)
+            return refuse("cannot draw", "out of memory");
+        if (plate_draw(p, v, *own) == 0)
+            copy_in(f, *own);
+        else
+            return refuse("cannot draw", strerror(errno));
+        if (sigl_present(*surface) != 0)
+            return refuse("cannot present a frame", strerror(errno));
+        pace(next, frame_ms);
+        return 0;
+    }
+    if (plate_draw(p, v, f) != 0)
+        return refuse("cannot draw", strerror(errno));
+    if (kind == OUT_GIF) {
+        if (sigl_target_write(target, f, gif_cs(frame_ms)) != 0)
+            return refuse("cannot write a frame", o->out);
+        return 0;
+    }
+    if (sigl_present(*surface) != 0)
+        return refuse("cannot present a frame", strerror(errno));
+    return 0;
+}
+
 static int run(const options *o)
 {
     const hamlet_tab_time *tm;
@@ -528,8 +691,8 @@ static int run(const options *o)
     char *path = NULL;          /* the shared canvas's file, to watch */
     ino_t ino = 0;
     long long ticks, i;
-    long frame_ms;
-    int kind = out_kind(o->out), why, rc = 0;
+    long frame_ms, settled = 0;
+    int kind = out_kind(o->out), why, rc = 0, loops = 0;
 
     if (plate_draw_load() != 0)
         return refuse("failed to load defs", NULL);
@@ -541,14 +704,10 @@ static int run(const options *o)
     ticks = o->days >= 0 ? o->days * tm->ticks_per_day : o->ticks;
     if (hamlet_plate_open(&p, o->seed, o->edition, &why) != 0)
         return refuse("no plate for that seed", hamlet_plate_error_text(why));
-    if (o->have_at)
-        plate_view_at(&p, o->tile, o->at_x, o->at_y, &v);
-    else
-        plate_view_home(&p, o->tile, &v);
-    /* A frame lasts as long as its ticks do, at the pace asked for. */
-    frame_ms = o->every * tm->tick_ms / o->speed;
-    if (frame_ms < 1)
-        frame_ms = 1;
+    aim_view(o, &p, &v);
+    /* A frame lasts as long as its ticks do, at the pace asked for,
+     * or --delay milliseconds when that flag is given. */
+    frame_ms = view_frame_ms(o, tm);
     if (kind == OUT_GIF) {
         own = sigl_canvas_alloc(o->w, o->h);
         if (own == NULL || plate_draw_palette(&pal) != 0 ||
@@ -570,8 +729,6 @@ static int run(const options *o)
     }
     clock_gettime(CLOCK_MONOTONIC, &next);
     for (i = 0; rc == 0 && !stop && i <= ticks; i++) {
-        sigl_canvas *f;
-
         if (i > 0 && hamlet_plate_tick(&p) != 0) {
             fprintf(stderr, PROG ": the plate stopped at tick %lld: %s\n",
                     p.tick,
@@ -580,49 +737,28 @@ static int run(const options *o)
             break;
         }
         /* A file holds its latest frame: the last is the one drawn. */
-        if (kind == OUT_PPM_FILE ? i != ticks : i % o->every != 0)
-            continue;
-        if (kind == OUT_SHM && canvas_inode(path) != ino) {
-            /* frame made a new canvas: follow it. */
-            ino = canvas_inode(path);
-            sigl_close(surface);
-            surface = sigl_open(o->w, o->h, o->out);
-            if (surface == NULL) {
-                rc = refuse("cannot reopen the surface", o->out);
+        if (kind == OUT_PPM_FILE ? i == ticks : i % o->every == 0) {
+            rc = run_emit(o, kind, &p, &v, &surface, target, &own, path,
+                          &ino, frame_ms, &next);
+            if (rc != 0)
                 break;
-            }
         }
-        /* The surface's canvas is asked for afresh: a shared one has
-         * its own size, and another page after each present. */
-        f = kind == OUT_GIF ? own : sigl_surface_canvas(surface);
-        if (kind == OUT_SHM) {
-            /* Off to the side, then in at once. */
-            if (own == NULL || own->w != f->w || own->h != f->h) {
-                sigl_canvas_free(own);
-                own = sigl_canvas_alloc(f->w, f->h);
-            }
-            if (own == NULL) {
-                rc = refuse("cannot draw", "out of memory");
-                break;
-            }
-            if (plate_draw(&p, &v, own) == 0)
-                copy_in(f, own);
-            else
-                rc = refuse("cannot draw", strerror(errno));
-            if (rc == 0 && sigl_present(surface) != 0)
-                rc = refuse("cannot present a frame", strerror(errno));
-        } else if (plate_draw(&p, &v, f) != 0) {
-            rc = refuse("cannot draw", strerror(errno));
-        } else if (kind == OUT_GIF) {
-            long cs = frame_ms / 10;
+        {
+            int r = demo_reset(o, &p, &v, &settled, &loops);
 
-            if (sigl_target_write(target, f, (unsigned)(cs < 2 ? 2 : cs)) != 0)
-                rc = refuse("cannot write a frame", o->out);
-        } else if (sigl_present(surface) != 0) {
-            rc = refuse("cannot present a frame", strerror(errno));
+            if (r < 0) {
+                rc = 1;
+                break;
+            }
+            /* A reset mid-stride still writes the fresh plate, so a
+             * watch or a GIF shows the restart. */
+            if (r == 1) {
+                rc = run_emit(o, kind, &p, &v, &surface, target, &own,
+                              path, &ino, frame_ms, &next);
+                if (rc != 0)
+                    break;
+            }
         }
-        if (kind == OUT_SHM && rc == 0)
-            pace(&next, frame_ms);
     }
     if (target != NULL && sigl_target_close(target) != 0 && rc == 0)
         rc = refuse("cannot finish the target", o->out);
@@ -644,6 +780,7 @@ int main(int argc, char **argv)
     o.ticks = o.days = -1;
     o.every = 4;
     o.speed = 40;
+    o.delay = -1;
     o.tile = 16;
     o.w = 1280;
     o.h = 720;
@@ -655,9 +792,14 @@ int main(int argc, char **argv)
             help();
             return 0;
         }
+        if (strcmp(f, "--loop") == 0) {
+            o.loop = 1;
+            continue;
+        }
         if (strcmp(f, "--seed") != 0 && strcmp(f, "--ticks") != 0 &&
             strcmp(f, "--days") != 0 && strcmp(f, "--every") != 0 &&
-            strcmp(f, "--speed") != 0 && strcmp(f, "--tile") != 0 &&
+            strcmp(f, "--speed") != 0 && strcmp(f, "--delay") != 0 &&
+            strcmp(f, "--tile") != 0 &&
             strcmp(f, "--at") != 0 && strcmp(f, "-s") != 0 &&
             strcmp(f, "-o") != 0 && strcmp(f, "--edition") != 0) {
             refuse(f[0] == '-' ? "unknown flag" : "unexpected operand", f);
@@ -685,6 +827,10 @@ int main(int argc, char **argv)
             if (number(val, 1, 1000, &a) != 0)
                 return refuse("bad speed, want 1 to 1000", val);
             o.speed = (long)a;
+        } else if (strcmp(f, "--delay") == 0) {
+            if (number(val, DELAY_MIN_MS, DELAY_MAX_MS, &a) != 0)
+                return refuse("bad delay, want 20 to 60000 ms", val);
+            o.delay = (long)a;
         } else if (strcmp(f, "--tile") == 0) {
             if (number(val, PLATE_DRAW_TILE_MIN, PLATE_DRAW_TILE_MAX, &a) != 0 ||
                 a % 8 != 0)

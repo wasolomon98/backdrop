@@ -389,6 +389,10 @@ int hamlet_plate_standable(const hamlet_plate *p, int x, int y);
 int hamlet_plate_reach(hamlet_plate *p, int x, int y);
 /* Creature-ticks spent waiting with nothing to do, up to now. */
 long long hamlet_plate_idle_ticks(const hamlet_plate *p);
+/* 1 if the stockpile cannot take more and every living creature has
+ * said it has nothing to do: the stockpile is full and cannot grow,
+ * and each body is idle with no job. A read; it changes nothing. */
+int hamlet_plate_halted(const hamlet_plate *p);
 /* Looks at one tile: reads it out of athanor's box, which makes its
  * chunk if nobody has looked there yet, and counts what is in it. A
  * chunk made by looking is not state (GAME-50i). 0, or -1 outside the

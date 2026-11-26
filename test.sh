@@ -4875,6 +4875,12 @@ then
     "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --tile 8 -s 320x200 \
         -o "gif:$dir/view.gif" > /dev/null 2> /dev/null || vcok=0
     [ "$(head -c 6 "$dir/view.gif" 2> /dev/null)" = "GIF89a" ] || vcok=0
+    "$dir/hamlet-view" --seed 1 --ticks 8 --every 4 --delay 240 --loop --tile 8 \
+        -s 320x200 -o "gif:$dir/view-loop.gif" > /dev/null 2> "$dir/view.loop.err" || vcok=0
+    [ "$(head -c 6 "$dir/view-loop.gif" 2> /dev/null)" = "GIF89a" ] || vcok=0
+    if grep -q reset "$dir/view.loop.err"; then
+        vcok=0
+    fi
     "$dir/hamlet-view" --help > "$dir/view.help" 2> /dev/null || vcok=0
     [ "$(sed -n '1p' "$dir/view.help")" = "usage: hamlet-view [--seed N] (--ticks N | --days N) [--every N] [--speed N]" ] || vcok=0
     if [ "$vcok" -eq 1 ]; then
@@ -4932,6 +4938,8 @@ then
     vw_refused "hamlet-view: bad tile, want 8 to 128 in eights: 136" --ticks 1 --tile 136 || vrok=0
     vw_refused "hamlet-view: bad every, want 1 to 1000000 ticks: 0" --ticks 1 --every 0 || vrok=0
     vw_refused "hamlet-view: bad speed, want 1 to 1000: 1001" --ticks 1 --speed 1001 || vrok=0
+    vw_refused "hamlet-view: bad delay, want 20 to 60000 ms: 19" --ticks 1 --delay 19 || vrok=0
+    vw_refused "hamlet-view: bad delay, want 20 to 60000 ms: 60001" --ticks 1 --delay 60001 || vrok=0
     vw_refused "hamlet-view: bad size, want WxH: 640" --ticks 1 -s 640 || vrok=0
     vw_refused "hamlet-view: bad place, want X,Y: 3" --ticks 1 --at 3 || vrok=0
     vw_refused "hamlet-view: bad hint, want ppm:-, ppm:PATH, shm:, shm:PATH or gif:PATH: window:" --ticks 1 -o window: || vrok=0
@@ -5107,6 +5115,23 @@ if [ -f test/plate_features.c ] && [ -f hamlet_plate_work.c ]; then
     else
         fail plate-features "harness did not compile"
         $hcc -I. -Werror -o "$dir/plate_features" test/plate_features.c $plate_c -lm 2>&1 | sed -n "1,8p"
+    fi
+fi
+
+# The demo's end state: a full stockpile that cannot grow, and every
+# creature idle with nothing to do. The tick is unchanged.
+if [ -f test/plate_halt.c ]; then
+    if $hcc -I. -Werror -o "$dir/plate_halt" test/plate_halt.c $plate_c -lm
+    then
+        if "$dir/plate_halt"
+        then
+            pass plate-halt
+        else
+            fail plate-halt "case failed"
+        fi
+    else
+        fail plate-halt "harness did not compile"
+        $hcc -I. -Werror -o "$dir/plate_halt" test/plate_halt.c $plate_c -lm 2>&1 | sed -n "1,8p"
     fi
 fi
 
