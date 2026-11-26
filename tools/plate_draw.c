@@ -2558,3 +2558,23 @@ int plate_draw_palette(sigl_palette *pal)
      * blends are needed in the palette (188 colours total, 68 free). */
     return 0;
 }
+
+int plate_draw_rect(const hamlet_plate *p, const plate_view *v,
+                    sigl_canvas *f, int x, int y, int w, int h)
+{
+    sigl_canvas *tmp;
+    int rc;
+
+    if (p == NULL || v == NULL || f == NULL || w < 1 || h < 1) {
+        errno = EINVAL;
+        return -1;
+    }
+    tmp = sigl_canvas_alloc(w, h);
+    if (tmp == NULL)
+        return -1;
+    rc = plate_draw(p, v, tmp);
+    if (rc == 0)
+        sigl_blit(f, x, y, tmp);
+    sigl_canvas_free(tmp);
+    return rc;
+}

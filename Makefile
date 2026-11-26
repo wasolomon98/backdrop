@@ -64,6 +64,34 @@ view: bin/hamlet-view
 bin/hamlet-view: $(VIEW_SRC) tools/plate_draw.h $(HDR) $(EMBED) $(TEMBED) $(SIGL)/libsigl.a | bin
 	$(CC) $(CFLAGS) $(VENDOR_FLAGS) -I. -Itools -I$(SIGL)/include -o $@ $(VIEW_SRC) $(SIGL)/libsigl.a $(LDLIBS)
 
+# Optional; not part of make test. A linkable plate plus plate_draw,
+# including plate_draw_rect, for a host that draws the plate into a
+# sub-rectangle. SIGL as for view. Not vendored, not part of make test.
+PLATE_LIB_SRC = tools/plate_draw.c hamlet_roll.c hamlet_defs.c hamlet_sha256.c \
+	hamlet_tables.c hamlet_ground.c hamlet_path.c hamlet_plate_matter.c \
+	hamlet_matter.c hamlet_fell.c hamlet_hinge.c hamlet_skill.c \
+	hamlet_plate_work.c hamlet_plate.c hamlet_plate_tick.c \
+	hamlet_plate_text.c vendor/athanor/chunk.c
+PLATE_LIB_OBJ = $(PLATE_LIB_SRC:%.c=bin/lib/%.o)
+
+bin/lib/%.o: %.c $(HDR) tools/plate_draw.h $(EMBED) $(TEMBED) | bin
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(VENDOR_FLAGS) -I. -Itools -I$(SIGL)/include -c -o $@ $<
+
+bin/libhamlet_plate.a: $(PLATE_LIB_OBJ)
+	ar rcs $@ $(PLATE_LIB_OBJ)
+
+# Optional; not part of make test. plate_draw_rect on a canvas with a
+# sentinel surround, against the sibling sigl archive.
+bin/plate_draw_rect_test: test/plate_draw_rect.c bin/libhamlet_plate.a \
+		tools/plate_draw.h $(HDR) $(EMBED) $(TEMBED) $(SIGL)/libsigl.a
+	$(CC) $(CFLAGS) $(VENDOR_FLAGS) -I. -Itools -I$(SIGL)/include \
+		-o $@ test/plate_draw_rect.c bin/libhamlet_plate.a \
+		$(SIGL)/libsigl.a $(LDLIBS)
+
+draw-rect-check: bin/plate_draw_rect_test
+	bin/plate_draw_rect_test
+
 # Optional; not part of make test. Gradient terrain, against a sigl that
 # provides sigl_tri_grad_fx (tree 2ea15c14). The default view stays on SIGL.
 SIGL_GRAD ?= ../sigl-trigrad
@@ -98,6 +126,8 @@ check:
 
 clean:
 	rm -f bin/hamlet bin/hamlet-sanitize bin/hamlet-batch \
-		bin/hamlet-batch-sanitize bin/hamlet-view $(EMBED) $(TEMBED)
+		bin/hamlet-batch-sanitize bin/hamlet-view $(EMBED) $(TEMBED) \
+		bin/libhamlet_plate.a bin/plate_draw_rect_test
+	rm -rf bin/lib
 
-.PHONY: all test view batch sanitize check clean
+.PHONY: all test view batch sanitize check clean draw-rect-check

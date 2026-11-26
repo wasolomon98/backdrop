@@ -91,6 +91,12 @@ int plate_draw_scale(const hamlet_mark *m, long long num, long long den);
  * whose tile is out of range or marks that are not loaded (EINVAL),
  * or out of memory (ENOMEM), with nothing promised of the canvas. */
 int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f);
+/* Draws the plate into the rectangle (x, y, w, h) of f, as if that
+ * rectangle were the canvas. Clipped to f. Pixels of f outside the
+ * rectangle are not written. 0; or -1 as plate_draw, and then f is
+ * left as it was. w or h under 1 is EINVAL. */
+int plate_draw_rect(const hamlet_plate *p, const plate_view *v,
+                    sigl_canvas *f, int x, int y, int w, int h);
 /* Every colour a picture can hold: the paper, plus each unique mark
  * fill at the 5% light ramp from 40 to 100: 55 to 100 for the lit
  * ground and 40 to 50 for a sample in a shadow (222 colours, 34
