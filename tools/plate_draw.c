@@ -560,15 +560,25 @@ static void face_height(const painter *t,
 }
 #endif
 
+/* 1 if the triangle's 24.8 bounding box cannot cover a canvas pixel
+ * under the same top-left walk tri_terrain uses. */
+static int fx_off_canvas(const painter *t, sigl_ptfx p0, sigl_ptfx p1,
+                         sigl_ptfx p2);
+
 /* A triangle in world millimetres, one colour from its face normal. */
 static void tri_lit(const painter *t, long long x0, long long y0, long long z0,
                     long long x1, long long y1, long long z1,
                     long long x2, long long y2, long long z2,
                     unsigned long rgb)
 {
+    sigl_ptfx p0 = at(t, x0, y0, z0);
+    sigl_ptfx p1 = at(t, x1, y1, z1);
+    sigl_ptfx p2 = at(t, x2, y2, z2);
     long long nx, ny, nz;
     int light;
 
+    if (fx_off_canvas(t, p0, p1, p2))
+        return;
     nx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0);
     ny = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0);
     nz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
@@ -577,8 +587,7 @@ static void tri_lit(const painter *t, long long x0, long long y0, long long z0,
     emit_grad(t, x0, y0, z0, x1, y1, z1, x2, y2, z2, rgb, 0, light, light,
               light);
 #else
-    sigl_tri_fx(t->f, at(t, x0, y0, z0), at(t, x1, y1, z1),
-                at(t, x2, y2, z2), lit(rgb, light));
+    sigl_tri_fx(t->f, p0, p1, p2, lit(rgb, light));
 #endif
 }
 
@@ -620,6 +629,42 @@ static int fx_in_range(sigl_ptfx p)
     const long long lim = (long long)1 << 29;
 
     return p.x >= -lim && p.x <= lim && p.y >= -lim && p.y <= lim;
+}
+
+/* 1 if the triangle's 24.8 bounding box cannot cover a canvas pixel
+ * under the same top-left walk tri_terrain uses. */
+static int fx_off_canvas(const painter *t, sigl_ptfx p0, sigl_ptfx p1,
+                         sigl_ptfx p2)
+{
+    long long ymin, ymax, xmin, xmax, first, last, lo, hi;
+
+    ymin = p0.y;
+    ymax = p0.y;
+    xmin = p0.x;
+    xmax = p0.x;
+    if (p1.y < ymin) ymin = p1.y;
+    if (p2.y < ymin) ymin = p2.y;
+    if (p1.y > ymax) ymax = p1.y;
+    if (p2.y > ymax) ymax = p2.y;
+    if (p1.x < xmin) xmin = p1.x;
+    if (p2.x < xmin) xmin = p2.x;
+    if (p1.x > xmax) xmax = p1.x;
+    if (p2.x > xmax) xmax = p2.x;
+    first = sdiv_ceil(ymin - SIGL_SUBPX / 2, SIGL_SUBPX);
+    last = sdiv_floor(ymax - SIGL_SUBPX / 2, SIGL_SUBPX);
+    if (first < 0)
+        first = 0;
+    if (last > t->f->h - 1)
+        last = t->f->h - 1;
+    if (first > last)
+        return 1;
+    lo = sdiv_ceil(xmin - SIGL_SUBPX / 2, SIGL_SUBPX);
+    hi = sdiv_floor(xmax - SIGL_SUBPX / 2, SIGL_SUBPX);
+    if (lo < 0)
+        lo = 0;
+    if (hi > t->f->w - 1)
+        hi = t->f->w - 1;
+    return lo > hi;
 }
 
 static long long fx_orient(sigl_ptfx a, sigl_ptfx b, sigl_ptfx c)
@@ -683,6 +728,8 @@ static void tri_terrain(const painter *t,
 
     if (!fx_in_range(p0) || !fx_in_range(p1) || !fx_in_range(p2))
         return;
+    if (fx_off_canvas(t, p0, p1, p2))
+        return;
     area = fx_orient(p0, p1, p2);
     if (area == 0)
         return;
@@ -735,11 +782,15 @@ static void tri_terrain(const painter *t,
         first = 0;
     if (last > t->f->h - 1)
         last = t->f->h - 1;
+    if (first > last)
+        return;
 
     for (j = first; j <= last; j++) {
         long long py = j * SIGL_SUBPX + SIGL_SUBPX / 2;
         long long lo = 0, hi = t->f->w - 1, px0;
         long long w1, w2, dw1, dw2, i;
+        long long nx0, ny0, nz0, dnx, dny, dnz;
+        long long qx, qy, qz, rx, ry, rz, qsx, qsy, qsz, rsx, rsy, rsz;
         uint32_t *dst;
         int k;
 
@@ -754,11 +805,27 @@ static void tri_terrain(const painter *t,
              ((long long)p1.y - p0.y) * (px0 - p0.x);
         dw1 = -((long long)p0.y - p2.y) * SIGL_SUBPX;
         dw2 = -((long long)p1.y - p0.y) * SIGL_SUBPX;
+        nx0 = (x1 - x0) * w1 + (x2 - x0) * w2;
+        ny0 = (y1 - y0) * w1 + (y2 - y0) * w2;
+        nz0 = (z1 - z0) * w1 + (z2 - z0) * w2;
+        dnx = (x1 - x0) * dw1 + (x2 - x0) * dw2;
+        dny = (y1 - y0) * dw1 + (y2 - y0) * dw2;
+        dnz = (z1 - z0) * dw1 + (z2 - z0) * dw2;
+        qx = fdiv(nx0, area);
+        qy = fdiv(ny0, area);
+        qz = fdiv(nz0, area);
+        rx = nx0 - qx * area;
+        ry = ny0 - qy * area;
+        rz = nz0 - qz * area;
+        qsx = fdiv(dnx, area);
+        qsy = fdiv(dny, area);
+        qsz = fdiv(dnz, area);
+        rsx = dnx - qsx * area;
+        rsy = dny - qsy * area;
+        rsz = dnz - qsz * area;
         dst = sigl_px(t->f, (int)lo, (int)j);
-        for (i = lo; i <= hi; i++, w1 += dw1, w2 += dw2) {
-            long long wx = x0 + fdiv((x1 - x0) * w1 + (x2 - x0) * w2, area);
-            long long wy = y0 + fdiv((y1 - y0) * w1 + (y2 - y0) * w2, area);
-            long long wz = z0 + fdiv((z1 - z0) * w1 + (z2 - z0) * w2, area);
+        for (i = lo; i <= hi; i++) {
+            long long wx = x0 + qx, wy = y0 + qy, wz = z0 + qz;
             long long u_mm, v_mm, tx, ty;
             int light = base_light, pat, shift;
             unsigned long rgb;
@@ -813,6 +880,24 @@ static void tri_terrain(const painter *t,
                     light = 100;
             }
             *dst++ = lit(rgb, light);
+            rx += rsx;
+            qx += qsx;
+            if (rx >= area) {
+                rx -= area;
+                qx++;
+            }
+            ry += rsy;
+            qy += qsy;
+            if (ry >= area) {
+                ry -= area;
+                qy++;
+            }
+            rz += rsz;
+            qz += qsz;
+            if (rz >= area) {
+                rz -= area;
+                qz++;
+            }
         }
     }
 }
@@ -1633,6 +1718,98 @@ static void spawn_decals(items *s, const painter *t)
     }
 }
 
+
+/* 1 if this column's terrain (top and any west/south skirt) may cover
+ * a canvas pixel. Items on the column are still drawn even if this
+ * returns 0. The x test is the one used before; the y test is a
+ * conservative bound of the four plan corners at the surface and, at
+ * a map edge, the skirt floor. */
+static int column_may_show(const painter *t, int x, int y)
+{
+    const plate_view *v = t->v;
+    const sigl_canvas *f = t->f;
+    const hamlet_ground *g = &t->p->ground;
+    long long slop = (long long)v->tile * SIGL_SUBPX;
+    long long x0 = (long long)x * TILE_MM;
+    long long y0 = (long long)y * TILE_MM;
+    sigl_ptfx w, e, p;
+    long long h00, h10, h01, h11, zmin, zmax, ymin, ymax, first, last;
+    long long xs[4], ys[4];
+    int i;
+
+    w = plate_view_fx(v, f->w, f->h, x0, y0 + TILE_MM, 0);
+    e = plate_view_fx(v, f->w, f->h, x0 + TILE_MM, y0, 0);
+    if (e.x < -slop || w.x > (long long)f->w * SIGL_SUBPX + slop)
+        return 0;
+
+    h00 = cached_corner(t, x, y);
+    h10 = cached_corner(t, x + 1, y);
+    h01 = cached_corner(t, x, y + 1);
+    h11 = cached_corner(t, x + 1, y + 1);
+    zmin = LLONG_MAX;
+    zmax = LLONG_MIN;
+    if (h00 != LLONG_MIN) {
+        zmin = h00;
+        zmax = h00;
+    }
+    if (h10 != LLONG_MIN) {
+        if (h10 < zmin)
+            zmin = h10;
+        if (h10 > zmax)
+            zmax = h10;
+    }
+    if (h01 != LLONG_MIN) {
+        if (h01 < zmin)
+            zmin = h01;
+        if (h01 > zmax)
+            zmax = h01;
+    }
+    if (h11 != LLONG_MIN) {
+        if (h11 < zmin)
+            zmin = h11;
+        if (h11 > zmax)
+            zmax = h11;
+    }
+    if (x == g->x0 || y == g->y0) {
+        long long floor_z = (long long)g->z0 * TILE_MM;
+
+        if (floor_z < zmin)
+            zmin = floor_z;
+        if (zmax == LLONG_MIN)
+            zmax = floor_z;
+    }
+    if (zmin == LLONG_MAX)
+        return 0;
+
+    xs[0] = x0;
+    ys[0] = y0;
+    xs[1] = x0 + TILE_MM;
+    ys[1] = y0;
+    xs[2] = x0;
+    ys[2] = y0 + TILE_MM;
+    xs[3] = x0 + TILE_MM;
+    ys[3] = y0 + TILE_MM;
+    ymin = LLONG_MAX;
+    ymax = LLONG_MIN;
+    for (i = 0; i < 4; i++) {
+        p = plate_view_fx(v, f->w, f->h, xs[i], ys[i], zmin);
+        if (p.y < ymin)
+            ymin = p.y;
+        if (p.y > ymax)
+            ymax = p.y;
+        p = plate_view_fx(v, f->w, f->h, xs[i], ys[i], zmax);
+        if (p.y < ymin)
+            ymin = p.y;
+        if (p.y > ymax)
+            ymax = p.y;
+    }
+    first = sdiv_ceil(ymin - SIGL_SUBPX / 2, SIGL_SUBPX);
+    last = sdiv_floor(ymax - SIGL_SUBPX / 2, SIGL_SUBPX);
+    if (last < -v->tile || first > f->h - 1 + v->tile)
+        return 0;
+    return 1;
+}
+
 int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
 {
     const hamlet_tab_world *wd = hamlet_tab_world_get();
@@ -1781,18 +1958,10 @@ int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f)
     sigl_fill(f, PAPER);
     for (y = g->y0 + g->ny - 1; y >= g->y0; y--) {
         for (x = g->x0 + g->nx - 1; x >= g->x0; x--, turn++) {
-            /* A column wholly off the canvas to a side is left out,
-             * with nothing on it lost: what stands on it is no wider
-             * than it. Above and below it is sigl that clips. */
-            sigl_ptfx w = plate_view_fx(v, f->w, f->h,
-                                        (long long)x * TILE_MM,
-                                        (long long)(y + 1) * TILE_MM, 0);
-            sigl_ptfx e = plate_view_fx(v, f->w, f->h,
-                                        (long long)(x + 1) * TILE_MM,
-                                        (long long)y * TILE_MM, 0);
-
-            if (e.x >= -v->tile * SIGL_SUBPX &&
-                w.x <= (f->w + v->tile) * SIGL_SUBPX)
+            /* A column wholly off the canvas, in x or in y, is left
+             * out, with nothing on it lost: what stands on it is no
+             * wider than it, and is still drawn in the item pass. */
+            if (column_may_show(&t, x, y))
                 column(&t, x, y);
             for (; next < s.n && s.list[next].turn == turn; next++)
                 draw_item(&t, &s.list[next]);
