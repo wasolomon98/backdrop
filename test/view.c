@@ -276,19 +276,20 @@ static int mode_board(void)
     plate_view_at(&s.p, 32, 4, 2, &s.v);
     if (s.v.x != 4500 || s.v.y != 2500 || s.v.z != 1000 || shoot(&s) != 0)
         return die("the bare board could not be drawn");
-    want(&s, "a tile's top", seen(&s, 1500, 1500, 1000), lit(dirt->fill, TOP));
-    want(&s, "the far corner's top", seen(&s, 7900, 4900, 1000),
-         lit(dirt->fill, TOP));
-    want(&s, "the south side, in soil", seen(&s, 1500, 0, 500),
-         lit(dirt->fill, SOUTH));
-    want(&s, "the south side, a tile down", seen(&s, 1500, 0, -500),
-         lit(dirt->fill, SOUTH));
-    want(&s, "the south side, in stone", seen(&s, 1500, 0, -1500),
-         lit(stone->fill, SOUTH));
-    want(&s, "the west side, in soil", seen(&s, 0, 1500, 500),
-         lit(dirt->fill, WEST));
-    want(&s, "the west side, in stone", seen(&s, 0, 1500, -2500),
-         lit(stone->fill, WEST));
+    want_one_of(&s, "a tile's top", seen(&s, 1500, 1500, 1000),
+                lit(dirt->fill, 95), lit(dirt->fill, TOP));
+    want_one_of(&s, "the far corner's top", seen(&s, 7900, 4900, 1000),
+                lit(dirt->fill, 95), lit(dirt->fill, TOP));
+    want_one_of(&s, "the south side, in soil", seen(&s, 1500, 0, 500),
+                lit(dirt->fill, SOUTH), lit(dirt->fill, SOUTH + 5));
+    want_one_of(&s, "the south side, a tile down", seen(&s, 1500, 0, -500),
+                lit(dirt->fill, SOUTH), lit(dirt->fill, SOUTH + 5));
+    want_one_of(&s, "the south side, in stone", seen(&s, 1500, 0, -1500),
+                lit(stone->fill, SOUTH), lit(stone->fill, SOUTH + 5));
+    want_one_of(&s, "the west side, in soil", seen(&s, 0, 1500, 500),
+                lit(dirt->fill, WEST), lit(dirt->fill, WEST + 5));
+    want_one_of(&s, "the west side, in stone", seen(&s, 0, 1500, -2500),
+                lit(stone->fill, WEST), lit(stone->fill, WEST + 5));
     want(&s, "the canvas's corner", *sigl_px(s.f, 0, 0) & 0xFFFFFFu, PAPER);
     want(&s, "the canvas's far corner", *sigl_px(s.f, 639, 0) & 0xFFFFFFu,
          PAPER);
@@ -316,8 +317,8 @@ static int mode_board(void)
     want(&s, "a founder's south side",
          seen(&s, 2500, 2500 - folk->size[1] / 2 + 20, 1000 + 800),
          lit(folk->fill, SOUTH));
-    want(&s, "the ground beside a founder", seen(&s, 3500, 1500, 1000),
-         lit(dirt->fill, TOP));
+    want_one_of(&s, "the ground beside a founder", seen(&s, 3500, 1500, 1000),
+                lit(dirt->fill, 95), lit(dirt->fill, TOP));
     /* 3. A body at a tile's edge is painted with the nearer tile, so
      * that tile's top does not cover its foot. */
     c = &s.p.creature[0];
@@ -511,6 +512,214 @@ static int mode_palette(int seed, long long ticks, long every)
     return 0;
 }
 
+static int on_ramp(unsigned long rgb, uint32_t px)
+{
+    int l;
+
+    for (l = 55; l <= 100; l += 5) {
+        if (px == lit(rgb, l))
+            return l;
+    }
+    return -1;
+}
+
+static int mode_texture(void)
+{
+    const hamlet_tab_world *wd = hamlet_tab_world_get();
+    const hamlet_mark *dirt, *sand, *stone, *water, *stock;
+    hamlet_plate p, q;
+    plate_view v1, v2;
+    sigl_canvas *f1 = sigl_canvas_alloc(640, 360);
+    sigl_canvas *f2 = sigl_canvas_alloc(640, 360);
+    sigl_canvas *fb = sigl_canvas_alloc(320, 240);
+    int dirt_m, sand_m;
+    long bad = 0;
+    int x, y;
+
+    if (wd == NULL || f1 == NULL || f2 == NULL || fb == NULL)
+        return die("no canvas or world table");
+    dirt_m = wd->kind_material[CHUNK_DIRT];
+    sand_m = wd->kind_material[CHUNK_SAND];
+    dirt = hamlet_tab_mark_of(HAMLET_MARK_GROUND, dirt_m);
+    sand = hamlet_tab_mark_of(HAMLET_MARK_GROUND, sand_m);
+    stone = hamlet_tab_mark_of(HAMLET_MARK_GROUND, wd->kind_material[CHUNK_STONE]);
+    water = hamlet_tab_mark_of(HAMLET_MARK_GROUND, wd->kind_material[CHUNK_WATER]);
+    stock = hamlet_tab_mark_of(HAMLET_MARK_STOCK, -1);
+    if (dirt == NULL || sand == NULL || stone == NULL || water == NULL ||
+        stock == NULL)
+        return die("missing ground or stock marks");
+
+    /* 1. T1: unsnapped ratio 23/64 sand + 41/64 dirt uses pure ramps (zero
+     * blended colours) and matches ~36% sand (distinct from 25% and 50%). */
+    if (board_new(&p, 1, 9, 9) != 0)
+        return die("texture board 1 failed");
+    if (hamlet_plate_fill_sub(&p, 4, 4, 0, (uint16_t)dirt_m, 64) != 0 ||
+        hamlet_plate_fill_add(&p, 4, 4, 0, (uint16_t)dirt_m, 41) != 0 ||
+        hamlet_plate_fill_add(&p, 4, 4, 0, (uint16_t)sand_m, 23) != 0)
+        return die("mixed tile setup failed");
+    plate_view_at(&p, 64, 4, 4, &v1);
+    if (plate_draw(&p, &v1, fb) != 0)
+        return die("mixed tile draw failed");
+    {
+        int n_sand = 0, n_dirt = 0, n_other = 0;
+
+        for (y = 120 - 8; y <= 120 + 8; y++) {
+            for (x = 160 - 16; x <= 160 + 16; x++) {
+                uint32_t px = *sigl_px(fb, x, y) & 0xFFFFFFu;
+
+                if (on_ramp(sand->fill, px) >= 0)
+                    n_sand++;
+                else if (on_ramp(dirt->fill, px) >= 0)
+                    n_dirt++;
+                else
+                    n_other++;
+            }
+        }
+        if (n_other > 0 || n_sand + n_dirt == 0) {
+            fprintf(stderr, "view: T1 mix had non-ramp pixels (%d)\n", n_other);
+            bad++;
+        } else {
+            int pct = (n_sand * 100) / (n_sand + n_dirt);
+
+            if (pct <= 27 || pct >= 45) {
+                fprintf(stderr, "view: T1 23/64 ratio pct=%d out of range\n",
+                        pct);
+                bad++;
+            }
+        }
+    }
+    hamlet_plate_close(&p);
+
+    /* 2. T2 + T3: dug pit cavity AO, slope contours, and exposed stone. */
+    if (board_new(&p, 1, 9, 9) != 0)
+        return die("texture board 2 failed");
+    if (hamlet_plate_fill_sub(&p, 4, 4, 0, (uint16_t)dirt_m, 64) != 0 ||
+        hamlet_plate_fill_sub(&p, 2, 4, 0, (uint16_t)dirt_m, 64) != 0 ||
+        hamlet_plate_fill_sub(&p, 2, 4, -1, (uint16_t)dirt_m, 64) != 0)
+        return die("pit setup failed");
+    plate_view_at(&p, 32, 4, 4, &v1);
+    if (plate_draw(&p, &v1, fb) != 0)
+        return die("pit draw failed");
+    {
+        sigl_ptfx pit = plate_view_fx(&v1, fb->w, fb->h, 4500, 4500,
+                                      hamlet_plate_surface_mm(&p, 4500, 4500));
+        uint32_t pit_px = *sigl_px(fb, pit.x >> 8, pit.y >> 8) & 0xFFFFFFu;
+        int pit_l = on_ramp(dirt->fill, pit_px);
+        int stone_n = 0, dark_slope = 0;
+
+        if (pit_l < 0 || pit_l > 90) {
+            fprintf(stderr, "view: T2 pit AO light=%d not darkened\n", pit_l);
+            bad++;
+        }
+        for (y = 0; y < fb->h; y++) {
+            for (x = 0; x < fb->w; x++) {
+                uint32_t px = *sigl_px(fb, x, y) & 0xFFFFFFu;
+                int dl = on_ramp(dirt->fill, px);
+
+                if (dl >= 55 && dl <= 80)
+                    dark_slope++;
+                if (on_ramp(stone->fill, px) >= 0)
+                    stone_n++;
+            }
+        }
+        if (dark_slope == 0) {
+            fprintf(stderr, "view: T2 slope contour/shading missing\n");
+            bad++;
+        }
+        if (stone_n == 0) {
+            fprintf(stderr, "view: T3 exposed stone missing\n");
+            bad++;
+        }
+    }
+    hamlet_plate_close(&p);
+
+    /* 3. Pan-shimmer world lock + T3 water/stock multi-step check. */
+    if (hamlet_plate_open(&p, 1, NULL, NULL) != 0)
+        return die("seed 1 open failed");
+    plate_view_home(&p, 16, &v1);
+    plate_view_at(&p, 16, p.found_x + 2, p.found_y - 1, &v2);
+    if (plate_draw(&p, &v1, f1) != 0 || plate_draw(&p, &v2, f2) != 0)
+        return die("pan draw failed");
+    {
+        sigl_ptfx shift = plate_view_fx(&v2, f2->w, f2->h, v1.x, v1.y, v1.z);
+        int sx = (shift.x >> 8) - f2->w / 2;
+        int sy = (shift.y >> 8) - f2->h / 2;
+        long pan_diff = 0, water_mask = 0, stock_mask = 0;
+
+        if ((shift.x & 255) != 0 || (shift.y & 255) != 0) {
+            fprintf(stderr, "view: pan shift not whole pixels\n");
+            bad++;
+        }
+        for (y = 0; y < f1->h; y++) {
+            int y2 = y + sy;
+
+            for (x = 0; x < f1->w; x++) {
+                int x2 = x + sx;
+                uint32_t c1 = *sigl_px(f1, x, y) & 0xFFFFFFu;
+                int wl = on_ramp(water->fill, c1);
+                int sl = on_ramp(stock->fill, c1);
+
+                if (wl >= 0)
+                    water_mask |= 1L << ((wl - 55) / 5);
+                if (sl >= 0)
+                    stock_mask |= 1L << ((sl - 55) / 5);
+                if (x2 >= 0 && x2 < f2->w && y2 >= 0 && y2 < f2->h) {
+                    uint32_t c2 = *sigl_px(f2, x2, y2) & 0xFFFFFFu;
+
+                    if (c1 != c2)
+                        pan_diff++;
+                }
+            }
+        }
+        if (pan_diff != 0) {
+            fprintf(stderr, "view: pan shimmer mismatch count=%ld\n", pan_diff);
+            bad++;
+        }
+        if ((water_mask & (water_mask - 1)) == 0) {
+            fprintf(stderr, "view: T3 water pattern flat (mask=%ld)\n",
+                    water_mask);
+            bad++;
+        }
+        if ((stock_mask & (stock_mask - 1)) == 0) {
+            fprintf(stderr, "view: T3 stock weave flat (mask=%ld)\n",
+                    stock_mask);
+            bad++;
+        }
+    }
+    hamlet_plate_close(&p);
+
+    /* 4. T4 seeded decals: deterministic for same seed, differs across seeds. */
+    if (board_new(&p, 1, 16, 16) != 0 || board_new(&q, 2, 16, 16) != 0)
+        return die("decal boards failed");
+    plate_view_at(&p, 24, 8, 8, &v1);
+    plate_view_at(&q, 24, 8, 8, &v2);
+    if (plate_draw(&p, &v1, f1) != 0 || plate_draw(&q, &v2, f2) != 0)
+        return die("decal draws failed");
+    {
+        long diff_seed = 0;
+
+        for (y = 0; y < f1->h; y++) {
+            for (x = 0; x < f1->w; x++) {
+                if ((*sigl_px(f1, x, y) & 0xFFFFFFu) !=
+                    (*sigl_px(f2, x, y) & 0xFFFFFFu))
+                    diff_seed++;
+            }
+        }
+        if (diff_seed == 0) {
+            fprintf(stderr, "view: T4 decals did not vary by seed\n");
+            bad++;
+        }
+    }
+    hamlet_plate_close(&p);
+    hamlet_plate_close(&q);
+
+    sigl_canvas_free(f1);
+    sigl_canvas_free(f2);
+    sigl_canvas_free(fb);
+    printf("texture %ld\n", bad);
+    return 0;
+}
+
 static int mode_frame(int seed, long long ticks, int tile, int w, int h)
 {
     hamlet_plate p;
@@ -561,6 +770,8 @@ int main(int argc, char **argv)
         return mode_scale();
     if (strcmp(mode, "board") == 0 && argc == 2)
         return mode_board();
+    if (strcmp(mode, "texture") == 0 && argc == 2)
+        return mode_texture();
     if (strcmp(mode, "silent") == 0 && argc == 4)
         return mode_silent(atoi(argv[2]), atoll(argv[3]));
     if (strcmp(mode, "palette") == 0 && argc == 5)
@@ -568,7 +779,7 @@ int main(int argc, char **argv)
     if (strcmp(mode, "frame") == 0 && argc == 7)
         return mode_frame(atoi(argv[2]), atoll(argv[3]), atoi(argv[4]),
                           atoi(argv[5]), atoi(argv[6]));
-    return die("usage: view geometry | scale | board | silent SEED TICKS | "
+    return die("usage: view geometry | scale | board | texture | silent SEED TICKS | "
                "palette SEED TICKS EVERY | frame SEED TICKS TILE W H | "
                "canvas PATH W H | canvas-seq PATH");
 }

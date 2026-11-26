@@ -811,14 +811,19 @@ later: columns from the north-east corner to the south-west one, each
 from its ground up, and a body with the nearest tile it stands in.
 
 **The drawing** (`tools/plate_draw.c`) is triangles on sigl's own
-grid: every corner is worked in whole numbers from millimetres and
-handed to `sigl_tri_fx` already snapped, so faces that share an edge
-meet with no gap and no overlap (sigl's `docs/DESIGN-TRI.md`), no
-fraction is kept and libm is not asked. Fills are flat: a face is its
-mark's colour in one of three lights, by whether it faces up, west or
-south. So every pixel is one of a few dozen exact colours, which is
-what sigl's gif target asks of a frame. It reads the plate through
-its public header and changes nothing; it looks into no chunk.
+grid: every corner is worked in whole numbers from millimetres, no
+fraction is kept and libm is not asked, and faces that share an edge
+meet with no gap and no overlap (sigl's `docs/DESIGN-TRI.md`).
+Terrain is painted by a per-sample integer rasterizer that follows
+`sigl_tri_fx`'s fill rule: mixed tiles are a world-space Bayer mix
+of their two largest materials; cavity AO and slope contours grade
+the Lambert light (a fixed sun plus ambient); triplanar 8x8
+ramp-shift patterns; and seeded decals sit on dry level ground.
+Items, drums and boxes stay on solid `sigl_tri_fx`. Opaque drop
+shadows sit on the ground along the sun. Every pixel is one of 188
+exact colours (68 free), which is what sigl's gif target asks of a
+frame. It reads the plate through its public header and changes
+nothing; it looks into no chunk.
 
 **The marks** (`defs/marks.txt`, with its `.fields`) are how each
 sort of thing is drawn, as data: the ground by its material, a tile
@@ -866,11 +871,11 @@ golds pin the whole plate of seed 1 and its founding spot after a
 day. These
 checks need sigl: where it is not built, at `../sigl` or where
 `$SIGL` says, the sheet says `SKIP view-*` and counts none of them
-(245 pass with them left out, 256 with them).
+(261 pass with them left out, 273 with them).
 
 **Not built.** A timeline of scry records: the plate written out as
 `DEF`, `PLACE` and `MOVE` for scry to compose. A first cut wrote the
 plate flat, from above, and was set aside for that; the records that
 fit this picture are boxes with their own heights, or a `TILE` once
 scry freezes one. Text on the picture (sigl has no text call). The
-sun and its shadows. The observer as a seat with a camera to move.
+observer as a seat with a camera to move.

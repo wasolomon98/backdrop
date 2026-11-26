@@ -4789,7 +4789,7 @@ elif $pcc -I. -Itools -I"$vw_sigl/include" -o "$dir/view" test/view.c $vw_c \
     $pcc -I. -Itools -I"$vw_sigl/include" -o "$dir/hamlet-view" tools/plate_view.c \
         $vw_c "$vw_sigl/libsigl.a" -lm 2>> "$dir/view.cc"
 then
-    for m in geometry scale board; do
+    for m in geometry scale board texture; do
         if [ "$("$dir/view" "$m" 2> "$dir/view.err" | sed -n '1p')" = "$m 0" ]; then
             pass "view-$m"
         else
@@ -4987,7 +4987,7 @@ then
         sed -n '1,6p' "$dir/view.static" "$dir/vwwarn.err"
     fi
 else
-    for m in geometry scale board silent palette names gold cli follows cli-refusals static; do
+    for m in geometry scale board texture silent palette names gold cli follows cli-refusals static; do
         fail "view-$m" "harness did not compile"
     done
     sed -n '1,6p' "$dir/view.cc"

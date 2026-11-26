@@ -19,15 +19,19 @@
  * cover farther ones because they are painted later: columns from
  * the north-east to the south-west, each from the ground up.
  *
- * Every vertex is worked in whole numbers and handed to sigl already
- * on its grid (sigl_tri_fx), so faces that share an edge meet with
- * no gap and no overlap, and the same plate gives the same pixels on
- * any machine. Fills are flat and exact: every pixel is one of the
- * colours plate_draw_palette names, which is what sigl's gif target
- * asks for. Terrain and drums are lit per triangle (Lambert from a
- * fixed sun plus ambient, integer arithmetic), because sigl_tri_fx
- * is solid colour only; this is a grade of facets, not a per-vertex
- * gradient. Opaque drop shadows sit on the ground along the sun.
+ * Every vertex is worked in whole numbers from millimetres and
+ * already on sigl's grid, so faces that share an edge meet with no
+ * gap and no overlap, and the same plate gives the same pixels on
+ * any machine. Fills are exact: every pixel is one of the colours
+ * plate_draw_palette names, which is what sigl's gif target asks
+ * for (188 colours, 68 free). Terrain is painted by a per-sample
+ * integer rasterizer that follows sigl_tri_fx's fill rule: mixed
+ * tiles are a world-space Bayer mix of their two largest materials;
+ * cavity AO and slope contours grade the Lambert light (a fixed sun
+ * plus ambient); triplanar 8x8 ramp-shift patterns; and seeded
+ * decals sit on dry level ground. Items, drums and boxes stay on
+ * solid sigl_tri_fx. Opaque drop shadows sit on the ground along
+ * the sun.
  *
  * Reads the plate and changes nothing; looks into no chunk
  * (GAME-50i). Needs sigl (../sigl, a sibling house library).
@@ -78,9 +82,10 @@ int plate_draw_scale(const hamlet_mark *m, long long num, long long den);
  * whose tile is out of range or marks that are not loaded (EINVAL),
  * or out of memory (ENOMEM), with nothing promised of the canvas. */
 int plate_draw(const hamlet_plate *p, const plate_view *v, sigl_canvas *f);
-/* Every colour a picture can hold: the paper, and each mark's fill
- * in the three lights a face is drawn in. 0, or -1 if there are more
- * than a palette holds. */
+/* Every colour a picture can hold: the paper, plus each unique mark
+ * fill at the drop-shadow shade and at the 5% light ramp from 55 to
+ * 100 (188 colours, 68 free). 0, or -1 if there are more than a
+ * palette holds. */
 int plate_draw_palette(sigl_palette *pal);
 
 #endif
